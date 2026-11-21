@@ -64,7 +64,7 @@ struct LocalizationCheck {
             let name = "Lluvia_雨.\(ext)"
             let input = root.appendingPathComponent(name)
             try Data("invalid audio".utf8).write(to: input)
-            let request = SearchRequest(kind: .example(input), folderID: -1)!
+            let request = SearchRequest(kind: .example(.external(input)), folderID: -1)!
             let outcome = SearchRequest.execute(request, lexicalOnly: false)
             let expected = spanish
                 ? "No se ha podido usar \(name) como ejemplo de búsqueda. Comprueba que se pueda abrir o elige otro archivo de audio."

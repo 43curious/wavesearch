@@ -94,9 +94,9 @@ final class AppStore: ObservableObject {
     @Published private(set) var storageError: String?
     @Published private(set) var isRefreshingStorage = false
     private var storageTask: Task<Void, Never>?
-    @Published var isExampleSearch: Bool = false
-    @Published var exampleSourceName: String = ""
-    private var exampleSourceURL: URL?
+    @Published private var exampleSource: SearchRequest.ExampleSource?
+    var isExampleSearch: Bool { exampleSource != nil }
+    @Published private(set) var exampleSourceName: String = ""
     @Published private(set) var favouritePaths: Set<String> = []
 
     private var nextFolderId: Int = 1
@@ -520,8 +520,7 @@ final class AppStore: ObservableObject {
     func browseSelects(kind: UInt32, name: String = "") {
         guard canUseLibrary else { return }
         query = ""
-        isExampleSearch = false
-        exampleSourceURL = nil
+        exampleSource = nil
         selectsFilter = SelectsFilter(kind: kind, name: name)
         lastSearchRequest = ""
         submitSearch(.selects(kind: kind, name: name, afterID: 0))
@@ -767,7 +766,7 @@ final class AppStore: ObservableObject {
             saveFolders()
             selectedFolderId = nil
             results = []
-            isExampleSearch = false
+            exampleSource = nil
             selectsFilter = nil
             selectsDocument = SelectsDocument()
             indexedFavouriteIDs = nil
@@ -1101,8 +1100,8 @@ final class AppStore: ObservableObject {
         Task { await refreshCategories(); await refreshSelects() }
         if let filter = selectsFilter {
             submitSearch(.selects(kind: filter.kind, name: filter.name, afterID: 0))
-        } else if isExampleSearch, let url = exampleSourceURL {
-            submitSearch(.example(url))
+        } else if let exampleSource {
+            submitSearch(.example(exampleSource))
         } else {
             search(query)
         }
@@ -1111,8 +1110,7 @@ final class AppStore: ObservableObject {
     func search(_ q: String) {
         let wasExampleSearch = isExampleSearch
         selectsFilter = nil
-        isExampleSearch = false
-        exampleSourceURL = nil
+        exampleSource = nil
         query = q
         guard canUseLibrary else { return }
         let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1168,6 +1166,7 @@ final class AppStore: ObservableObject {
 
     private func publishSearch(_ outcome: SearchOutcome, requestID: UUID, final: Bool, append: Bool = false) {
         guard canUseLibrary, currentSearchID == requestID, !outcome.cancelled else { return }
+        if let name = outcome.exampleSourceName { exampleSourceName = name }
         if let error = outcome.error {
             lastBackendError = error // Keep the lexical stage if optional hybrid work fails.
             if append { canBrowseMore = true }
@@ -1205,7 +1204,7 @@ final class AppStore: ObservableObject {
     }
 
     func searchByExample(_ file: SoundFile) {
-        searchByExample(url: file.url)
+        startExampleSearch(.indexed(Int32(file.id)), name: file.url.deletingPathExtension().lastPathComponent)
     }
 
     /// Both file-panel and drop submissions enter the same replaceable worker.
@@ -1221,14 +1220,17 @@ final class AppStore: ObservableObject {
     }
 
     func searchByExample(url: URL) {
+        startExampleSearch(.external(url), name: url.deletingPathExtension().lastPathComponent)
+    }
+
+    private func startExampleSearch(_ source: SearchRequest.ExampleSource, name: String) {
         guard canUseLibrary else { return }
         lastSearchRequest = ""
         selectsFilter = nil
-        isExampleSearch = true
-        exampleSourceURL = url
-        exampleSourceName = url.deletingPathExtension().lastPathComponent
+        exampleSource = source
+        exampleSourceName = name
         query = ""
-        submitSearch(.example(url))
+        submitSearch(.example(source))
     }
 
     func selectResult(at index: Int, autoplay: Bool? = nil) {

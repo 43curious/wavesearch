@@ -952,8 +952,25 @@ struct AppStoreLifecycleCheck {
         store.search("effect")
         await store.waitForSearch()
         precondition(!store.isExampleSearch && store.lastBackendError == nil && store.results.map(\.id) == expected)
+
+        store.searchByExample(store.results[0])
+        await store.waitForSearch()
+        precondition(store.lastBackendError == nil && store.results.map(\.id) == expected)
+        let moved = sounds.appendingPathComponent("renamed café.wav")
+        try await Task.detached { try FileManager.default.moveItem(at: wav, to: moved) }.value
+        store.indexFolder(store.folders[0], deep: true)
+        await store.waitForIndexing()
+        await store.waitForSearch()
+        precondition(store.isExampleSearch && store.exampleSourceName == "renamed café" && store.lastBackendError == nil,
+                     store.lastBackendError ?? "The indexed search example did not follow its verified rename")
+        precondition(store.results.map(\.id) == expected && store.results[0].path == moved.path)
+        store.searchByExample(url: wav)
+        await store.waitForSearch()
+        precondition(store.lastBackendError?.contains("effect.wav") == true,
+                     "A chooser URL must continue to refer to the original path")
         await store.shutdown()
         print("PASS: external WAV/\(hasALAC ? "ALAC" : "PCM") CAF examples, model-free acoustic parity, Unicode/symlinks, stereo decode, cancellation, refresh from favourites, clearing and replacing searches, invalid/non-regular drops")
+        print("PASS: indexed search example follows a verified rename while chooser URLs remain path-based")
     }
 
     private static func liveLibrarySmokeTest() async throws {

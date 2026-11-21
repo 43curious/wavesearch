@@ -222,21 +222,36 @@ struct CLAPInstallerCheck {
             precondition(completed.wait(timeout: .now() + 5) == .success, "Artifact verification blocked on a special file")
             precondition(rejected.withLock { $0 })
         }
-        let root = parent.appendingPathComponent("bundle")
-        try await installer.install(at: root) { _ in }
-        let model = root.appendingPathComponent("model/audio.onnx")
-        let original = try Data(contentsOf: model)
-        try fm.removeItem(at: model)
-        precondition(model.path.withCString { mkfifo($0, 0o600) } == 0)
-        try await installer.install(at: root) { _ in }
-        let repaired = try Data(contentsOf: model)
-        precondition(repaired == original)
-        let backups = try fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix("wavesearch-clap.previous-") }
-        precondition(backups.count == 1)
-        let retained = try backups[0].appendingPathComponent("model/audio.onnx").resourceValues(forKeys: [.isRegularFileKey])
-        precondition(retained.isRegularFile == false, "Repair must retain the previous special-file bundle")
-        print("PASS: artifact byte boundary, regular symlinks, nonblocking special-file rejection and atomic repair of a FIFO model")
+        for path in ["model/audio.onnx", "runtime.sha256"] {
+            let location = parent.appendingPathComponent((path as NSString).lastPathComponent)
+            let root = location.appendingPathComponent("bundle")
+            try await installer.install(at: root) { _ in }
+            let artifact = root.appendingPathComponent(path)
+            let original = try Data(contentsOf: artifact)
+            try fm.removeItem(at: artifact)
+            if path == "runtime.sha256" {
+                // A genuinely absent receipt is valid for an existing CLI install.
+                try await installer.install(at: root) { _ in }
+                precondition(!fm.fileExists(atPath: artifact.path))
+            }
+            precondition(artifact.path.withCString { mkfifo($0, 0o600) } == 0)
+            let completed = DispatchSemaphore(value: 0)
+            let repair = Task.detached {
+                defer { completed.signal() }
+                try await installer.install(at: root) { _ in }
+            }
+            precondition(completed.wait(timeout: .now() + 5) == .success, "Bundle verification blocked on \(path)")
+            try await repair.value
+            let repaired = try Data(contentsOf: artifact)
+            precondition(repaired == original)
+            let backups = try fm.contentsOfDirectory(at: location, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix("wavesearch-clap.previous-") }
+            precondition(backups.count == 1)
+            var retained = Darwin.stat()
+            precondition(Darwin.lstat(backups[0].appendingPathComponent(path).path, &retained) == 0 &&
+                         retained.st_mode & S_IFMT == S_IFIFO, "Repair must retain the previous special-file bundle")
+        }
+        print("PASS: artifact byte boundary, regular symlinks, CLI receipt compatibility and nonblocking repair of FIFO models and receipts")
     }
 
     nonisolated static func lexicalFallback(base: URL, runtime: URL) async throws {

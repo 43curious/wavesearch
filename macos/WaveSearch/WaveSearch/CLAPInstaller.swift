@@ -111,7 +111,7 @@ nonisolated struct CLAPInstaller: Sendable {
         try FileManager.default.moveItem(at: temporary, to: destination)
     }
 
-    static func digest(_ url: URL, maximumBytes: Int64) throws -> (String, Int64) {
+    private static func openRegularArtifact(_ url: URL) throws -> (FileHandle, Int64) {
         try Task.checkCancellation()
         let descriptor = try url.withUnsafeFileSystemRepresentation { path in
             guard let path else { throw CocoaError(.fileReadInvalidFileName) }
@@ -119,7 +119,6 @@ nonisolated struct CLAPInstaller: Sendable {
         }
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? file.close() }
         // Inspect the opened target: installed runtimes can be symlinks, while
         // a FIFO must not wait for a writer during verification or shutdown.
         var info = Darwin.stat()
@@ -127,7 +126,13 @@ nonisolated struct CLAPInstaller: Sendable {
         guard info.st_mode & S_IFMT == S_IFREG else {
             throw CLAPInstallFailure(message: String(localized: "Artifact is not a regular file: \(url.lastPathComponent)"))
         }
-        guard info.st_size <= maximumBytes else {
+        return (file, info.st_size)
+    }
+
+    static func digest(_ url: URL, maximumBytes: Int64) throws -> (String, Int64) {
+        let (file, size) = try openRegularArtifact(url)
+        defer { try? file.close() }
+        guard size <= maximumBytes else {
             throw CLAPInstallFailure(message: String(localized: "Artifact exceeds its pinned size limit: \(url.lastPathComponent)"))
         }
         var sha = SHA256()
@@ -160,16 +165,20 @@ nonisolated struct CLAPInstaller: Sendable {
         // Native installs retain a digest of the library extracted from the verified
         // archive. CLI installations predate this receipt and are checked at load.
         let receipt = root.appendingPathComponent("runtime.sha256")
-        if FileManager.default.fileExists(atPath: receipt.path) {
-            let receiptFile = try FileHandle(forReadingFrom: receipt)
-            defer { try? receiptFile.close() }
-            guard let bytes = try receiptFile.read(upToCount: 65), bytes.count == 64,
-                  let expected = String(data: bytes, encoding: .utf8) else {
-                throw CLAPInstallFailure(message: String(localized: "ONNX Runtime receipt is corrupt. Retry to repair it."))
-            }
-            let (actual, _) = try Self.digest(runtime, maximumBytes: 128 * 1024 * 1024)
-            guard actual == expected else { throw CLAPInstallFailure(message: String(localized: "ONNX Runtime integrity check failed. Retry to repair it.")) }
+        var entry = Darwin.stat()
+        guard Darwin.lstat(receipt.path, &entry) == 0 else {
+            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            if error.code == .ENOENT { return }
+            throw error
         }
+        let (receiptFile, size) = try Self.openRegularArtifact(receipt)
+        defer { try? receiptFile.close() }
+        guard size == 64, let bytes = try receiptFile.read(upToCount: 65), bytes.count == 64,
+              let expected = String(data: bytes, encoding: .utf8) else {
+            throw CLAPInstallFailure(message: String(localized: "ONNX Runtime receipt is corrupt. Retry to repair it."))
+        }
+        let (actual, _) = try Self.digest(runtime, maximumBytes: 128 * 1024 * 1024)
+        guard actual == expected else { throw CLAPInstallFailure(message: String(localized: "ONNX Runtime integrity check failed. Retry to repair it.")) }
     }
 
     /// Complete validation precedes one atomic rename/exchange on the destination

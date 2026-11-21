@@ -20,6 +20,10 @@ explicitly assigned. Entries describe changes, not planned features.
   searchable on the next scan within existing metadata budgets.
 - Collection ranges entirely past the end of a shortened source show an
   unavailable message and leave the current preview selection in place.
+- Find Similar searches started from indexed sounds follow verified renames and
+  update the example name.
+- Semantic model verification rejects non-regular runtime checksum receipts
+  promptly and can repair the installation without waiting for a pipe writer.
 
 ## 0.2.0 — 2026-11-15
 

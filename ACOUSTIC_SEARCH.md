@@ -37,7 +37,9 @@ source strength and complete-byte duplicate verification. See
   MP3/FLAC/AAC decoders without making codecs core dependencies.
 
 The macOS app accepts one external audio file through the chooser or a drop
-onto the search bar. WAV/AIFF/AIFC files use the core file API; other formats
+onto the search bar. **Find Similar Sounds** on an indexed result instead uses
+the catalog ID, keeping the example active and updating its name after a
+verified rename. WAV/AIFF/AIFC files use the core file API; other formats
 use AVAudioFile when a decoder is available, then the request-aware PCM API.
 Host decoding runs on the replaceable search worker, retains security-scoped
 access until decoding and search finish, and checks cancellation between chunks.

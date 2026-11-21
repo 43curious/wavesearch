@@ -9,6 +9,7 @@ nonisolated struct SearchOutcome: Sendable {
     var cancelled = false
     var needsRefinement = true
     var hasMore = false
+    var exampleSourceName: String?
 }
 
 /// Immutable request + one atomic C cancellation flag. Every operation and
@@ -16,12 +17,17 @@ nonisolated struct SearchOutcome: Sendable {
 nonisolated final class SearchRequest: @unchecked Sendable {
     private static let exampleLogger = Logger(subsystem: "SPL.WaveSearch", category: "ExampleSearch")
 
+    enum ExampleSource: Sendable {
+        case indexed(Int32)
+        case external(URL)
+    }
+
     enum Kind: Sendable {
         case text(String)
         case browse
         case selects(kind: UInt32, name: String, afterID: Int32)
         case browseMore(after: SoundFile)
-        case example(URL)
+        case example(ExampleSource)
     }
     let id = UUID()
     let kind: Kind
@@ -72,7 +78,24 @@ nonisolated final class SearchRequest: @unchecked Sendable {
     static func execute(_ request: SearchRequest, lexicalOnly: Bool) -> SearchOutcome {
         do { try request.checkCancellation() }
         catch { return SearchOutcome(cancelled: true) }
-        if case .example(let url) = request.kind {
+        if case .example(let source) = request.kind {
+            let url: URL
+            switch source {
+            case .indexed(let id):
+                // Follow the committed catalog row, including verified moves.
+                var row = WSResult()
+                let status = ws_file_lookup_v1(id, &row)
+                if status == 0 {
+                    return SearchOutcome(error: String(localized: "This sound is no longer in the catalog. Refresh the list and try again."))
+                }
+                guard status == 1 else {
+                    exampleLogger.error("Example lookup failed: \(ifBackendError() ?? "Core lookup failed", privacy: .private)")
+                    return SearchOutcome(error: String(localized: "Search failed"))
+                }
+                url = file(row).url
+            case .external(let externalURL):
+                url = externalURL
+            }
             // Retain the original chooser/drop URL and its permission through
             // decoding AND the native call. Worker draining precedes core close.
             let scoped = url.startAccessingSecurityScopedResource()
@@ -107,7 +130,8 @@ nonisolated final class SearchRequest: @unchecked Sendable {
                 }
                 if count == WS_QUERY_CANCELLED { return SearchOutcome(cancelled: true) }
                 guard count >= 0 else { return exampleFailure(url, diagnostic: ifBackendError() ?? "Core status \(count)") }
-                return SearchOutcome(files: raw.prefix(Int(count)).map { file($0.result, group: $0.acoustic_group_id) })
+                return SearchOutcome(files: raw.prefix(Int(count)).map { file($0.result, group: $0.acoustic_group_id) },
+                                     exampleSourceName: url.deletingPathExtension().lastPathComponent)
             } catch is CancellationError {
                 return SearchOutcome(cancelled: true)
             } catch let error as ExampleAudio.DecodeError {

@@ -37,8 +37,9 @@ IDs afterward. Still-present favourites follow proven moves without resurrecting
 a favourite removed during the scan. Selection, preview range and playhead follow
 the same ID; reopening audio is not a promise of gapless playback. Whole-library
 Reconnect continues to preserve unchanged relative paths using the existing
-library ID. Audio-example search mode survives catalog refreshes, but an external
-example URL is not itself a persistent catalog reference.
+library ID. **Find Similar Sounds** from an indexed result resolves the same
+catalog ID after refreshes, so the example and its displayed name follow verified
+moves. Files chosen in the picker or dropped onto search use their supplied URL.
 
 Migration preserves existing analysis and leaves unknown proofs absent. It does
 not infer SHA-256 from old hashes or automatically reread an entire old library.
