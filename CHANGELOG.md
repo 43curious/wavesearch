@@ -6,8 +6,21 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ## Unreleased
 
+### Added
+
+- [Proposed issues](documentation/PROPOSED_ISSUES.md) record the December 2026
+  efficiency and design review as GitHub-ready issue drafts.
+
+### Changed
+
+- Scan and background refinement progress is published by a separate status
+  object, so per-file progress updates redraw only the status button, popover
+  and semantic settings instead of the results list, sidebar and player.
+
 ### Fixed
 
+- The semantic installer's progress callback builds without capture
+  diagnostics under Swift 6.4.
 - Starting an audio example search from a tag, collection or favourites view
   keeps the example active through refreshes. Clearing it dismisses its error.
 - Audio example search shows English and Spanish guidance for unreadable files

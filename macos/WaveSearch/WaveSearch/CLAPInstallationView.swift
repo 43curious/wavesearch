@@ -3,6 +3,7 @@ import SwiftUI
 struct CLAPInstallationView: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject var installer: CLAPInstallationController
+    @ObservedObject var progress: IndexingProgress
     @State private var showsTerms = false
 
     var body: some View {
@@ -30,9 +31,9 @@ struct CLAPInstallationView: View {
                 if installationFound {
                     Button("Retry semantic provider") { store.retrySemanticProvider() }
                         .disabled(!store.canUseLibrary)
-                    Text(store.refinementSnapshot.semanticConfigured && store.refinementSnapshot.semanticAvailable ? "Semantic provider is loaded." : "Provider is not loaded. Background refinement policy controls when loading is allowed.")
+                    Text(progress.refinementSnapshot.semanticConfigured && progress.refinementSnapshot.semanticAvailable ? "Semantic provider is loaded." : "Provider is not loaded. Background refinement policy controls when loading is allowed.")
                         .foregroundStyle(.secondary)
-                    if let error = store.refinementSnapshot.semanticProviderError {
+                    if let error = progress.refinementSnapshot.semanticProviderError {
                         Text(error).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }

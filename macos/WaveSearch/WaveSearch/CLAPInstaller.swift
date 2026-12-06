@@ -287,14 +287,17 @@ final class CLAPInstallationController: ObservableObject {
         progress = .init(detail: String(localized: "Preparing installation…"))
         let installer = installer
         let root = root
+        // Defined outside the task so its weak capture is not nested in the
+        // task's strong capture of self.
+        let report: CLAPInstaller.Report = { [weak self] update in
+            Task { @MainActor [weak self] in
+                guard let self, self.phase == .working, self.generation == generation else { return }
+                self.progress = update
+            }
+        }
         task = Task {
             let work = Task.detached(priority: .utility) {
-                try await installer.install(at: root) { [weak self] update in
-                    Task { @MainActor in
-                        guard let self, self.phase == .working, self.generation == generation else { return }
-                        self.progress = update
-                    }
-                }
+                try await installer.install(at: root, report: report)
             }
             do {
                 try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }

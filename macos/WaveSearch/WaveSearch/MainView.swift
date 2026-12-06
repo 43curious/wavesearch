@@ -57,7 +57,7 @@ struct MainView: View {
             }
         }
         .onChange(of: store.isMetadataScanning) { _, _ in
-            if !store.indexingPhase.isEmpty { announceAccessibility(store.indexingPhase) }
+            if !store.progress.indexingPhase.isEmpty { announceAccessibility(store.progress.indexingPhase) }
         }
         .onChange(of: store.isRefinementPaused) { _, paused in
             announceAccessibility(paused ? String(localized: "Background refinement paused") : String(localized: "Background refinement resumed"))
@@ -176,7 +176,6 @@ private struct SearchHeader: View {
     @EnvironmentObject private var store: AppStore
     @Binding var query: String
     let searchFocused: FocusState<Bool>.Binding
-    @State private var showsIndexingPopover = false
     @State private var isAudioDropTargeted = false
 
     private var placeholder: String {
@@ -264,48 +263,7 @@ private struct SearchHeader: View {
 
             Spacer()
 
-            if store.isIndexing || !store.indexingProgress.isEmpty {
-                Button {
-                    showsIndexingPopover.toggle()
-                } label: {
-                    HStack(spacing: 6) {
-                        if store.isIndexing {
-                            InlineSpinner(size: 11, lineWidth: 1.5)
-                        } else if store.isRefinementPaused {
-                            Image(systemName: "pause.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.orange)
-                        } else if store.refinementSnapshot.blocker != nil,
-                                  store.refinementSnapshot.blocker != .fastOnly {
-                            Image(systemName: "clock.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.orange)
-                        } else {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.green)
-                        }
-                        Text(store.indexingPhase.isEmpty ? String(localized: "Indexing") : store.indexingPhase)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(AppTheme.panelRaised, in: Capsule())
-                    .overlay(Capsule().strokeBorder(AppTheme.hairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Indexing and refinement status")
-                .accessibilityValue([store.indexingPhase, store.indexingProgress].filter { !$0.isEmpty }.joined(separator: ". "))
-                .popover(isPresented: $showsIndexingPopover, arrowEdge: .bottom) {
-                    IndexingProgressPopover()
-                        .environmentObject(store)
-                }
-            }
+            IndexingStatusButton(progress: store.progress)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -345,8 +303,61 @@ private struct SearchHeader: View {
     }
 }
 
+/// Observes only scan/refinement progress, so frequent background updates
+/// redraw this button and its popover rather than the whole header.
+private struct IndexingStatusButton: View {
+    @EnvironmentObject private var store: AppStore
+    @ObservedObject var progress: IndexingProgress
+    @State private var showsPopover = false
+
+    var body: some View {
+        if progress.isVisible {
+            Button {
+                showsPopover.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    if progress.isIndexing {
+                        InlineSpinner(size: 11, lineWidth: 1.5)
+                    } else if store.isRefinementPaused {
+                        Image(systemName: "pause.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                    } else if progress.hasRefinementBlocker {
+                        Image(systemName: "clock.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                    } else {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.green)
+                    }
+                    Text(progress.indexingPhase.isEmpty ? String(localized: "Indexing") : progress.indexingPhase)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(AppTheme.panelRaised, in: Capsule())
+                .overlay(Capsule().strokeBorder(AppTheme.hairline, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Indexing and refinement status")
+            .accessibilityValue([progress.indexingPhase, progress.indexingProgress].filter { !$0.isEmpty }.joined(separator: ". "))
+            .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
+                IndexingProgressPopover(progress: progress)
+                    .environmentObject(store)
+            }
+        }
+    }
+}
+
 private struct IndexingProgressPopover: View {
     @EnvironmentObject private var store: AppStore
+    @ObservedObject var progress: IndexingProgress
 
     private var isScanning: Bool { store.isMetadataScanning }
     private var modeBinding: Binding<RefinementMode> {
@@ -356,13 +367,12 @@ private struct IndexingProgressPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 9) {
-                if store.isIndexing {
+                if progress.isIndexing {
                     InlineSpinner(size: 15, lineWidth: 2)
                 } else if store.isRefinementPaused {
                     Image(systemName: "pause.circle.fill")
                         .foregroundStyle(.orange)
-                } else if store.refinementSnapshot.blocker != nil,
-                          store.refinementSnapshot.blocker != .fastOnly {
+                } else if progress.hasRefinementBlocker {
                     Image(systemName: "clock.fill")
                         .foregroundStyle(.orange)
                 } else {
@@ -370,9 +380,9 @@ private struct IndexingProgressPopover: View {
                         .foregroundStyle(.green)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(store.indexingPhase.isEmpty ? String(localized: "Indexing") : store.indexingPhase)
+                    Text(progress.indexingPhase.isEmpty ? String(localized: "Indexing") : progress.indexingPhase)
                         .font(.system(size: 13, weight: .semibold))
-                    Text(store.indexingProgress)
+                    Text(progress.indexingProgress)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -393,11 +403,11 @@ private struct IndexingProgressPopover: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if store.isIndexing {
-                if isScanning, store.indexingExpectedCount > 0 {
+            if progress.isIndexing {
+                if isScanning, progress.indexingExpectedCount > 0 {
                     ProgressView(
-                        value: min(Double(store.indexingDiscoveredCount), Double(store.indexingExpectedCount)),
-                        total: Double(store.indexingExpectedCount)
+                        value: min(Double(progress.indexingDiscoveredCount), Double(progress.indexingExpectedCount)),
+                        total: Double(progress.indexingExpectedCount)
                     )
                 } else {
                     ProgressView()
@@ -412,30 +422,30 @@ private struct IndexingProgressPopover: View {
                     HStack {
                         Text("Waveforms")
                         Spacer()
-                        Text("\(store.waveformUniversalCount.formatted()) ready · \(store.waveformPendingCount.formatted()) pending")
+                        Text("\(progress.waveformUniversalCount.formatted()) ready · \(progress.waveformPendingCount.formatted()) pending")
                     }
-                    Text(store.refinementSnapshot.estimateDetail(for: .waveform))
+                    Text(progress.refinementSnapshot.estimateDetail(for: .waveform))
                         .foregroundStyle(.secondary)
                     HStack {
                         Text("Acoustic")
                         Spacer()
-                        Text("\(store.acousticRefinedCount.formatted()) ready · \(store.acousticPendingCount.formatted()) pending · \(store.acousticFailedCount.formatted()) skipped")
+                        Text("\(progress.acousticRefinedCount.formatted()) ready · \(progress.acousticPendingCount.formatted()) pending · \(progress.acousticFailedCount.formatted()) skipped")
                     }
-                    Text(store.refinementSnapshot.estimateDetail(for: .acoustic))
+                    Text(progress.refinementSnapshot.estimateDetail(for: .acoustic))
                         .foregroundStyle(.secondary)
                     HStack {
                         Text("Semantic")
                         Spacer()
                         Text(store.refinementMode == .fastOnly
                             ? "Disabled by Fast only mode"
-                            : store.semanticAvailable
-                                ? "\(store.semanticRefinedCount.formatted()) ready · \(store.semanticPendingCount.formatted()) pending · \(store.semanticFailedCount.formatted()) skipped"
-                                : store.refinementSnapshot.semanticConfigured
+                            : progress.semanticAvailable
+                                ? "\(progress.semanticRefinedCount.formatted()) ready · \(progress.semanticPendingCount.formatted()) pending · \(progress.semanticFailedCount.formatted()) skipped"
+                                : progress.refinementSnapshot.semanticConfigured
                                     ? "Local model will load when policy allows"
                                     : "Unavailable — install the optional CLAP model")
                     }
                     .foregroundStyle(.secondary)
-                    Text(store.refinementSnapshot.estimateDetail(for: .semantic))
+                    Text(progress.refinementSnapshot.estimateDetail(for: .semantic))
                         .foregroundStyle(.secondary)
                     Text("Estimates use recent files and exclude pauses and other queues. File lengths and storage speeds vary; Balanced mode has no completion deadline.")
                         .foregroundStyle(.secondary)
@@ -444,29 +454,29 @@ private struct IndexingProgressPopover: View {
                 .font(.system(size: 11))
             }
 
-            if store.indexingDiscoveredCount > 0 {
+            if progress.indexingDiscoveredCount > 0 {
                 HStack {
-                    Label(LocalizedText.count(Int(store.indexingDiscoveredCount), .filesDiscovered), systemImage: "doc.on.doc")
+                    Label(LocalizedText.count(Int(progress.indexingDiscoveredCount), .filesDiscovered), systemImage: "doc.on.doc")
                     Spacer()
-                    if store.indexingExpectedCount > 0, isScanning {
-                        Text("of about \(store.indexingExpectedCount.formatted())")
+                    if progress.indexingExpectedCount > 0, isScanning {
+                        Text("of about \(progress.indexingExpectedCount.formatted())")
                     }
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             }
 
-            if let started = store.indexingStartedAt {
+            if let started = progress.indexingStartedAt {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let elapsed = max(0, context.date.timeIntervalSince(started))
                     HStack {
                         Label("Elapsed \(compactDuration(elapsed))", systemImage: "clock")
                         Spacer()
                         if isScanning,
-                           store.indexingExpectedCount > store.indexingDiscoveredCount,
-                           store.indexingDiscoveredCount > 0,
+                           progress.indexingExpectedCount > progress.indexingDiscoveredCount,
+                           progress.indexingDiscoveredCount > 0,
                            elapsed > 1 {
-                            let remaining = elapsed * Double(store.indexingExpectedCount - store.indexingDiscoveredCount) / Double(store.indexingDiscoveredCount)
+                            let remaining = elapsed * Double(progress.indexingExpectedCount - progress.indexingDiscoveredCount) / Double(progress.indexingDiscoveredCount)
                             Text("About \(compactDuration(remaining)) remaining")
                         }
                     }

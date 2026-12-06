@@ -61,6 +61,8 @@ current WaveSearch application.
 - [Signed macOS distribution](RELEASING.md) — explicit release inputs, signing,
   notarization, DMG verification, credentials and pending real-release acceptance.
 
+- [Proposed issues](PROPOSED_ISSUES.md) — GitHub-ready drafts from the
+  December 2026 efficiency and design review, with implementation status.
 - [Repository audit](REPOSITORY_AUDIT.md) — cleanup evidence, build-product
   removal, retained files, and fresh-source validation.
 

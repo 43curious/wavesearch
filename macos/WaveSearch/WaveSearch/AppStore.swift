@@ -54,7 +54,8 @@ final class AppStore: ObservableObject {
     @Published private(set) var canBrowseMore = false
     @Published var query: String = ""
     @Published var selectedFile: SoundFile? = nil
-    @Published var isIndexing: Bool = false
+    /// Scan and refinement status, observed only by status views.
+    let progress = IndexingProgress()
     @Published var isMetadataScanning: Bool = false {
         didSet { refinementCoordinator.policyDidChange(); libraryWatcher.wake() }
     }
@@ -65,21 +66,6 @@ final class AppStore: ObservableObject {
         }
     }
     @Published var refinementMode: RefinementMode = .balanced
-    @Published private(set) var refinementSnapshot = RefinementSnapshot(mode: .balanced, activeQueue: nil, blocker: nil)
-    @Published var acousticRefinedCount: Int64 = 0
-    @Published var acousticPendingCount: Int64 = 0
-    @Published var acousticFailedCount: Int64 = 0
-    @Published var semanticRefinedCount: Int64 = 0
-    @Published var semanticPendingCount: Int64 = 0
-    @Published var semanticFailedCount: Int64 = 0
-    @Published var semanticAvailable: Bool = true
-    @Published var waveformUniversalCount: Int64 = 0
-    @Published var waveformPendingCount: Int64 = 0
-    @Published var indexingProgress: String = ""
-    @Published var indexingPhase: String = ""
-    @Published var indexingDiscoveredCount: UInt64 = 0
-    @Published var indexingExpectedCount: UInt64 = 0
-    @Published var indexingStartedAt: Date?
     @Published var isSearching: Bool = false {
         didSet {
             refinementCoordinator.policyDidChange()
@@ -180,7 +166,7 @@ final class AppStore: ObservableObject {
         refinementMode = RefinementMode(
             rawValue: preferences.string(forKey: refinementModeKey) ?? ""
         ) ?? .balanced
-        refinementSnapshot = RefinementSnapshot(mode: refinementMode, activeQueue: nil, blocker: nil)
+        progress.refinementSnapshot = RefinementSnapshot(mode: refinementMode, activeQueue: nil, blocker: nil)
         isRefinementPaused = preferences.bool(forKey: refinementPausedKey)
         observePlayerActivity()
     }
@@ -356,24 +342,24 @@ final class AppStore: ObservableObject {
     }
 
     private func applyRefinementSnapshot(_ snapshot: RefinementSnapshot) {
-        refinementSnapshot = snapshot
-        waveformUniversalCount = snapshot.waveformReady
-        waveformPendingCount = snapshot.waveformPending
-        acousticRefinedCount = snapshot.acousticReady
-        acousticPendingCount = snapshot.acousticPending
-        acousticFailedCount = snapshot.acousticFailed
-        semanticRefinedCount = snapshot.semanticReady
-        semanticPendingCount = snapshot.semanticPending
-        semanticFailedCount = snapshot.semanticFailed
-        semanticAvailable = snapshot.semanticAvailable
+        progress.refinementSnapshot = snapshot
+        progress.waveformUniversalCount = snapshot.waveformReady
+        progress.waveformPendingCount = snapshot.waveformPending
+        progress.acousticRefinedCount = snapshot.acousticReady
+        progress.acousticPendingCount = snapshot.acousticPending
+        progress.acousticFailedCount = snapshot.acousticFailed
+        progress.semanticRefinedCount = snapshot.semanticReady
+        progress.semanticPendingCount = snapshot.semanticPending
+        progress.semanticFailedCount = snapshot.semanticFailed
+        progress.semanticAvailable = snapshot.semanticAvailable
         if !isMetadataScanning {
-            isIndexing = snapshot.isWorking
-            indexingPhase = snapshot.phase
-            indexingProgress = snapshot.detail
+            progress.isIndexing = snapshot.isWorking
+            progress.indexingPhase = snapshot.phase
+            progress.indexingProgress = snapshot.detail
             if snapshot.isWorking {
-                if indexingStartedAt == nil { indexingStartedAt = Date() }
+                if progress.indexingStartedAt == nil { progress.indexingStartedAt = Date() }
             } else {
-                indexingStartedAt = nil
+                progress.indexingStartedAt = nil
             }
         }
         if let error = snapshot.lastError { lastBackendError = error }
@@ -896,19 +882,19 @@ final class AppStore: ObservableObject {
         refinementCoordinator.policyDidChange()
         let operationStart = Date()
         let isReindex = folder.fileCount > 0
-        isIndexing = true
+        progress.isIndexing = true
         isMetadataScanning = true
-        indexingStartedAt = operationStart
-        indexingDiscoveredCount = 0
-        indexingExpectedCount = UInt64(max(folder.fileCount, 0))
-        acousticRefinedCount = 0
-        acousticPendingCount = 0
-        acousticFailedCount = 0
-        semanticRefinedCount = 0
-        semanticPendingCount = 0
-        semanticFailedCount = 0
-        indexingPhase = deep ? String(localized: "Deep-scanning library") : String(localized: "Scanning library")
-        indexingProgress = deep
+        progress.indexingStartedAt = operationStart
+        progress.indexingDiscoveredCount = 0
+        progress.indexingExpectedCount = UInt64(max(folder.fileCount, 0))
+        progress.acousticRefinedCount = 0
+        progress.acousticPendingCount = 0
+        progress.acousticFailedCount = 0
+        progress.semanticRefinedCount = 0
+        progress.semanticPendingCount = 0
+        progress.semanticFailedCount = 0
+        progress.indexingPhase = deep ? String(localized: "Deep-scanning library") : String(localized: "Scanning library")
+        progress.indexingProgress = deep
             ? String(localized: "Deep re-indexing \(folder.name)…")
             : (isReindex ? String(localized: "Re-indexing \(folder.name)…") : String(localized: "Indexing \(folder.name)…"))
         lastBackendError = nil
@@ -955,26 +941,26 @@ final class AppStore: ObservableObject {
             guard !isShuttingDown, generation == indexingGeneration else { return }
             guard let scan else {
                 isMetadataScanning = false
-                isIndexing = false
+                progress.isIndexing = false
                 indexTask = nil
                 indexProgressTask?.cancel()
                 return
             }
             guard scan.result == 0, scan.count >= 0 else {
-                isIndexing = false
+                progress.isIndexing = false
                 isMetadataScanning = false
                 indexTask = nil
                 indexProgressTask?.cancel()
                 indexProgressTask = nil
-                indexingPhase = scan.error == "Cancelled"
+                progress.indexingPhase = scan.error == "Cancelled"
                     ? (automaticScanDeferred ? String(localized: "Waiting for foreground work") : String(localized: "Cancelled")) : String(localized: "Index failed")
                 if scan.error == "Cancelled" {
-                    indexingProgress = automaticScanDeferred
+                    progress.indexingProgress = automaticScanDeferred
                         ? String(localized: "File changes remain queued until foreground work finishes")
                         : String(localized: "Index cancelled; previous searchable index preserved")
                 } else {
                     lastBackendError = scan.error ?? String(localized: "Unknown backend error")
-                    indexingProgress = String(localized: "Index failed for \(folderName)")
+                    progress.indexingProgress = String(localized: "Index failed for \(folderName)")
                 }
                 if automatic, scan.error != "Cancelled" { libraryWatcher.retry(folder.id) }
                 clearIndexingDisplay(after: .seconds(4), operationStart: operationStart)
@@ -985,8 +971,8 @@ final class AppStore: ObservableObject {
             indexTask = nil
             indexProgressTask?.cancel()
             indexProgressTask = nil
-            indexingDiscoveredCount = UInt64(scan.count)
-            indexingExpectedCount = UInt64(scan.count)
+            progress.indexingDiscoveredCount = UInt64(scan.count)
+            progress.indexingExpectedCount = UInt64(scan.count)
             if let idx = folders.firstIndex(where: { $0.id == Int(fid) }) {
                 folders[idx].fileCount = Int(scan.count)
             }
@@ -1008,8 +994,8 @@ final class AppStore: ObservableObject {
             // refinement continues one file at a time at background priority.
             saveFolders()
             refreshSearch()
-            indexingPhase = String(localized: "Search ready")
-            indexingProgress = String(localized: "\(folderName) is searchable; background refinement follows the selected mode")
+            progress.indexingPhase = String(localized: "Search ready")
+            progress.indexingProgress = String(localized: "\(folderName) is searchable; background refinement follows the selected mode")
             refinementCoordinator.librariesDidChange()
             refinementCoordinator.policyDidChange()
         }
@@ -1041,8 +1027,8 @@ final class AppStore: ObservableObject {
             for folder in folders { libraryWatcher.discard(folder.id) }
             indexTask?.cancel()
             _ = ws_cancel_indexing()
-            indexingPhase = String(localized: "Cancelling scan")
-            indexingProgress = String(localized: "Cancelling; the previous searchable snapshot will be preserved…")
+            progress.indexingPhase = String(localized: "Cancelling scan")
+            progress.indexingProgress = String(localized: "Cancelling; the previous searchable snapshot will be preserved…")
         } else {
             pauseBackgroundRefinement()
         }
@@ -1059,7 +1045,7 @@ final class AppStore: ObservableObject {
                     return ws_operation_status(&status) == 0 ? status.discovered_count : nil
                 }
                 guard let self, !Task.isCancelled, !self.isShuttingDown else { return }
-                if let discovered = discovered ?? nil { self.indexingDiscoveredCount = max(self.indexingDiscoveredCount, discovered) }
+                if let discovered = discovered ?? nil { self.progress.indexingDiscoveredCount = max(self.progress.indexingDiscoveredCount, discovered) }
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
@@ -1068,12 +1054,12 @@ final class AppStore: ObservableObject {
     private func clearIndexingDisplay(after delay: Duration, operationStart: Date) {
         Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard let self, !self.isIndexing, self.indexingStartedAt == operationStart else { return }
-            self.indexingProgress = ""
-            self.indexingPhase = ""
-            self.indexingDiscoveredCount = 0
-            self.indexingExpectedCount = 0
-            self.indexingStartedAt = nil
+            guard let self, !self.progress.isIndexing, self.progress.indexingStartedAt == operationStart else { return }
+            self.progress.indexingProgress = ""
+            self.progress.indexingPhase = ""
+            self.progress.indexingDiscoveredCount = 0
+            self.progress.indexingExpectedCount = 0
+            self.progress.indexingStartedAt = nil
         }
     }
 
@@ -1294,8 +1280,8 @@ final class AppStore: ObservableObject {
         libraryWatcher.receive(.init(paths: [folder.path]))
         indexTask?.cancel()
         _ = ws_cancel_indexing()
-        indexingPhase = String(localized: "Waiting for foreground work")
-        indexingProgress = String(localized: "File changes remain queued until foreground work finishes")
+        progress.indexingPhase = String(localized: "Waiting for foreground work")
+        progress.indexingProgress = String(localized: "File changes remain queued until foreground work finishes")
     }
 
     private func updateLibraryWatching() {

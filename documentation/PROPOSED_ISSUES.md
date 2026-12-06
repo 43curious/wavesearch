@@ -1,0 +1,128 @@
+# Proposed GitHub issues (2026-12-06)
+
+Prepared from a repository efficiency and design review. File each section as
+a GitHub issue when convenient; section numbers are local and are not GitHub
+issue numbers. Status lines record work done in this repository since drafting.
+
+## 1. Decode each file once and give MP3/FLAC/Ogg files fingerprints and semantic embeddings
+
+### Problem
+Background refinement reads and decodes every file separately for each queue:
+- waveforms: Swift/AVFoundation (`WaveformBackgroundCoordinator`)
+- fingerprints: `fingerprint.fromFile` (core WAV/AIFF decoder)
+- semantic embeddings: `clap_audio.preprocessFile` (core WAV/AIFF decoder)
+
+The core decoders support only WAV and uncompressed AIFF/AIFC, so MP3, FLAC and Ogg files are recorded as `unsupported` fingerprint/embedding failures (`core/models/README.md`, `ACOUSTIC_SEARCH.md`). They are found by filename and metadata only, even though the host already decodes them for waveforms.
+
+### Proposal
+Add an additive C API that accepts host-decoded PCM, modeled on `ws_waveform_analyzer_push_v1`, so the core produces fingerprints and CLAP audio embeddings from the same decoded samples. Publication keeps the existing source-identity checks. Hosts own decoding, as they already do for waveforms and example search.
+
+### Acceptance
+- Compressed formats the host can decode receive fingerprints/embeddings; failures stay explicit.
+- WAV/AIFF output remains byte-identical (fingerprint v3) / within existing embedding tolerance.
+- Fewer source reads per refined file, measured with existing counters.
+
+## 2. Stop background progress from invalidating the whole SwiftUI tree
+
+**Status:** implemented. `IndexingProgress` owns scan/refinement status; only
+the status button, its popover and the semantic settings section observe it.
+A full `@Observable` migration of `AppStore` remains optional follow-up work.
+
+### Problem
+`AppStore` is one `ObservableObject` with ~50 `@Published` properties observed by nine views through `@EnvironmentObject`. `applyRefinementSnapshot` (`AppStore.swift`) reassigns about ten counters on every refinement step, even when their values are unchanged. Every assignment fires `objectWillChange`, so the results `List`, sidebar and player re-evaluate during indexing.
+
+### Proposal
+1. Assign only changed values (immediate win).
+2. Move refinement/indexing progress into its own observable object that only the status UI observes, or migrate to `@Observable` (macOS 14+) for per-property tracking.
+
+### Acceptance
+Results list and sidebar bodies are not re-evaluated by refinement progress that they do not display; existing lifecycle/refinement checks pass.
+
+## 3. Evaluate the CoreML execution provider for CLAP inference
+
+### Problem
+`onnx_runtime.zig` creates CPU-only sessions. CLAP audio embedding is the slowest refinement queue.
+
+### Proposal
+Optionally append the CoreML execution provider (included in the pinned official `onnxruntime-osx-arm64-1.29.0` package), with CPU fallback. Treat the execution provider as part of embedding identity if outputs differ beyond tolerance, so vectors from different backends are never mixed.
+
+### Acceptance
+Measured throughput/power change on the relevance set; recall/MRR in `core/models/RELEVANCE.md` unchanged within tolerance; CPU path still works without CoreML.
+
+## 4. Pack SQ8 semantic codes into blocks to remove per-row SQLite overhead
+
+### Problem
+Semantic retrieval streams one `semantic_sq8` row per file. Measured SQ8 p50 is ~58 ms at 100K vectors and 293–856 ms at 1M (`documentation/SEMANTIC_RETRIEVAL_BENCHMARK.md`); per-row stepping dominates.
+
+### Proposal
+Store a derived, trigger-maintained block table (e.g. ~1,024 codes per row) and score each block in one SIMD pass, keeping exact Float32 reranking and the existing bounds. Optional: a 1-bit prefilter. The block table stays derived from canonical embeddings, so no external index can become stale.
+
+### Acceptance
+`semantic-bench compare` shows lower p50/p95 with recall@K 1.0 on uniform/clustered/dense distributions; restore/integrity checks cover the new table.
+
+## 5. Batch semantic and fingerprint refinement once decoding is shared
+
+### Problem
+Refinement runs one file per step for fairness. Each CLAP call evaluates a single file's windows.
+
+### Proposal
+After issue 1, batch several files' windows per inference call while keeping cancellation and foreground admission between batches. Measure throughput versus foreground latency before changing defaults.
+
+## 6. Remove the duplicated Swift/vDSP waveform analyzer
+
+### Problem
+Waveform analysis exists in both Swift/Accelerate (`AudioAnalysis.swift`) and portable Zig, kept identical by differential parity tests. Swift is selected because it is ~2× faster (33 ms vs 78 ms exact+LUFS for a 181 s WAV).
+
+### Proposal
+Vectorize the Zig analyzer (`@Vector`) to close the gap, then delete the Swift implementation and its parity harness. A future Linux frontend gets the same performance.
+
+### Acceptance
+`scripts/benchmark-waveforms.sh` budgets pass on the Zig path; WVT3 output unchanged.
+
+## 7. Split db.zig and tests.zig by domain and make the catalog an explicit object
+
+### Problem
+`core/src/db.zig` (~256 KB) holds catalog, moves, waveform cache, fingerprints, semantic retrieval, backup and recovery behind module-global connections and mutexes. `core/src/tests.zig` is ~245 KB.
+
+### Proposal
+Split into catalog/waveform/acoustic/semantic/backup modules with co-located tests, and wrap the global handle/mutex state in a `Catalog` struct. No behavior change.
+
+## 8. Replace the branching schema migration with an ordered step list
+
+### Problem
+`db.zig` migrations use chained conditions (`if (version != 5 and version != 6 ...)`) and tolerated `ALTER ... catch {}` blocks for development schema-10 catalogs.
+
+### Proposal
+A linear `[from_version] -> step` table applied in order inside one transaction. Decide whether alpha catalogs older than v10 still need in-place upgrades or can require re-indexing.
+
+## 9. Consolidate legacy and versioned C API entry points
+
+### Problem
+`wavesearch.h` exposes ~100 functions with coexisting generations (`ws_search`/`_v2`, `ws_list_folder`/`_v2`, `ws_search_by_example`/`_v2`/`_pcm_v2`, `ws_waveform_work_claim`/`_v2`, ...). The only consumer is the in-repo macOS app, which still calls some legacy forms.
+
+### Proposal
+Before a second frontend exists, migrate Swift to the newest forms and remove superseded functions in one ABI-version bump, documented in `documentation/C_API.md`.
+
+## 10. Separate historical measurement records from current reference docs
+
+### Problem
+~5,400 lines of reference documentation mix current contracts with dated benchmark records and caveats, which makes current behavior harder to find.
+
+### Proposal
+Move superseded measurements to `documentation/history/` and keep each active reference focused on the current contract, linking history where it remains useful.
+
+## 11. Make semantic search work for Spanish queries
+
+### Problem
+Lexical vocabulary is bilingual, but the CLAP text encoder is English-only. Spanish queries get lexical results but weak semantic results, while the interface is localized in Spanish.
+
+### Proposal
+Map Spanish queries to English prompts before text inference (starting from `sound_vocabulary.zig` groups), evaluated with held-out bilingual judgments before shipping.
+
+## 12. Rescan only changed subtrees after library watch events
+
+### Problem
+Filesystem events coalesce into full-root scans (`documentation/LIBRARY_RECONCILIATION.md`). Large external libraries pay a full walk for small changes.
+
+### Proposal
+Publish subtree scans with the same atomic snapshot and move-proof guarantees, falling back to full scans when events are dropped or ambiguous.

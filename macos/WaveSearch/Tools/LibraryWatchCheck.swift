@@ -360,7 +360,7 @@ struct LibraryWatchCheck {
         await store.waitUntilStarted()
         await until { scan.events.contains("scan-start") }
         store.search("foreground request")
-        precondition(store.indexingPhase == "Waiting for foreground work" && source.stops == 0,
+        precondition(store.progress.indexingPhase == "Waiting for foreground work" && source.stops == 0,
                      "Foreground requests must cancel an automatic scan and keep its watcher alive")
         let obsolete = source.receive
         var drained = false

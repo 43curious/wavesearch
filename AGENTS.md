@@ -89,6 +89,8 @@ against the implementation before relying on them.
   retain the previous bundle when repairing. Open artifacts and checksum receipts
   in nonblocking mode and check the opened descriptor is a regular file before
   reading. See [model setup](core/models/README.md).
+- Publish frequently changing scan/refinement status through
+  `IndexingProgress`, not `AppStore`, so progress does not redraw results.
 - Keep temporary preview ranges in `PlayerController` so waveform selection,
   keyboard marks, auditioning, and selected-range exports share the same bounds.
 - Scope bare preview/navigation keys to results focus. Preserve text editing
