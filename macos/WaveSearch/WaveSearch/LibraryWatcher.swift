@@ -4,6 +4,38 @@ import CoreServices
 nonisolated struct LibraryWatchEvent: Sendable {
     var paths: [String] = []
     var requiresFullScan = false
+    /// Paths reported only as directories (not also as a file or link).
+    var directories: Set<String> = []
+}
+
+/// What a library needs rescanned: everything, or only these directories
+/// (relative to its root) whose entries changed.
+nonisolated enum LibraryRescan: Equatable, Sendable {
+    case full
+    case subtrees(Set<String>)
+
+    /// Beyond this many directories one complete walk is simpler and cheaper.
+    static let maxSubtrees = 64
+
+    func merged(with other: LibraryRescan) -> LibraryRescan {
+        guard case .subtrees(let mine) = self, case .subtrees(let theirs) = other else { return .full }
+        let union = mine.union(theirs)
+        return union.count > Self.maxSubtrees ? .full : .subtrees(union)
+    }
+
+    /// The directory to rescan for a changed path: a changed directory
+    /// itself (created, removed or renamed), otherwise the directory
+    /// containing the path. Root-level files and the root need a complete walk.
+    static func containing(_ path: String, root: String, isDirectory: Bool = false) -> LibraryRescan? {
+        guard path == root || path.hasPrefix(root + "/") else { return nil }
+        let relative = path.dropFirst(root.count).drop { $0 == "/" }
+        let end = isDirectory ? relative.endIndex : relative.lastIndex(of: "/")
+        guard let end, end > relative.startIndex else { return .full }
+        let directory = String(relative[..<end])
+        let parts = directory.split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return .full }
+        return .subtrees([directory])
+    }
 }
 
 /// The stop closure drains the native callback queue before returning.
@@ -47,11 +79,14 @@ private final class NativeLibraryWatcher {
             let recovery = UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
                 | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagEventIdsWrapped
                 | kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMount | kFSEventStreamEventFlagUnmount)
+            let item = UInt32(kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemIsFile
+                | kFSEventStreamEventFlagItemIsSymlink | kFSEventStreamEventFlagItemIsHardlink)
             var event = LibraryWatchEvent(requiresFullScan: count > 4096)
             for index in 0..<min(count, 4096) {
                 if flags[index] & recovery != 0 { event.requiresFullScan = true }
                 guard let path = paths[index] as? String else { event.requiresFullScan = true; continue }
                 event.paths.append(path)
+                if flags[index] & item == UInt32(kFSEventStreamEventFlagItemIsDir) { event.directories.insert(path) }
             }
             if event.requiresFullScan || !event.paths.isEmpty { callback.receive(event) }
         }, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1, FSEventStreamCreateFlags(flags))
@@ -77,14 +112,16 @@ private final class NativeLibraryWatcher {
 }
 
 /// FSEvents are invalidation hints. Coalesce by library, then reconcile one
-/// complete root through the core's bounded, atomic staging path. No idle timer.
+/// root at a time through the core's bounded, atomic staging path: only the
+/// changed directories when events name them, otherwise the complete root.
+/// No idle timer.
 @MainActor
 final class LibraryWatchCoordinator {
     private let source: LibraryWatchSource
     private let delay: Duration
-    private let reconcile: (Int) -> Bool
+    private let reconcile: (Int, LibraryRescan) -> Bool
     private var roots: [Int: String] = [:]
-    private var pending: Set<Int> = []
+    private var pending: [Int: LibraryRescan] = [:]
     private var retryAt: [Int: ContinuousClock.Instant] = [:]
     private var task: Task<Void, Never>?
     private var wakeAt: ContinuousClock.Instant?
@@ -94,7 +131,7 @@ final class LibraryWatchCoordinator {
     private var lastServed: Int?
     private(set) var isWatching = false
 
-    init(source: LibraryWatchSource? = nil, delay: Duration = .seconds(2), reconcile: @escaping (Int) -> Bool) {
+    init(source: LibraryWatchSource? = nil, delay: Duration = .seconds(2), reconcile: @escaping (Int, LibraryRescan) -> Bool) {
         self.source = source ?? .live
         self.delay = delay
         self.reconcile = reconcile
@@ -111,14 +148,13 @@ final class LibraryWatchCoordinator {
         let generation = generation
         let watchedRoots = roots
         stopSource = source.start(Array(Set(roots.values)).sorted()) { [weak self] event in
-            // Native callbacks map even large batches off-main. Only a bounded
-            // set of library IDs crosses to the UI actor, not thousands of paths.
+            // Native callbacks map even large batches off-main. Only library IDs
+            // and at most `maxSubtrees` directories each cross to the UI actor.
             let affected = Self.affectedRoots(event, roots: watchedRoots)
             guard !affected.isEmpty else { return }
             Task { @MainActor in
                 guard let self, self.generation == generation else { return }
-                self.pending.formUnion(affected)
-                self.wake()
+                self.mark(affected)
             }
         }
         isWatching = stopSource != nil
@@ -127,36 +163,48 @@ final class LibraryWatchCoordinator {
     }
 
     func receive(_ event: LibraryWatchEvent) {
-        pending.formUnion(Self.affectedRoots(event, roots: roots))
+        mark(Self.affectedRoots(event, roots: roots))
+    }
+
+    /// Requeues work, e.g. a scan deferred for foreground activity.
+    func mark(_ affected: [Int: LibraryRescan]) {
+        for (id, rescan) in affected where roots[id] != nil {
+            pending[id] = pending[id].map { $0.merged(with: rescan) } ?? rescan
+        }
         wake()
     }
 
-    nonisolated private static func affectedRoots(_ event: LibraryWatchEvent, roots: [Int: String]) -> Set<Int> {
-        if event.requiresFullScan { return Set(roots.keys) }
-        var affected: Set<Int> = []
+    nonisolated private static func affectedRoots(_ event: LibraryWatchEvent, roots: [Int: String]) -> [Int: LibraryRescan] {
+        let everything = roots.mapValues { _ in LibraryRescan.full }
+        if event.requiresFullScan { return everything }
+        var affected: [Int: LibraryRescan] = [:]
         for path in event.paths {
-            let matching = roots.filter { path == $0.value || path.hasPrefix($0.value + "/") }.keys
+            let matching = roots.compactMap { id, root in
+                LibraryRescan.containing(path, root: root, isDirectory: event.directories.contains(path)).map { (id, $0) }
+            }
             // A stream may report a resolved alias or parent/root event.
-            if matching.isEmpty { return Set(roots.keys) }
-            affected.formUnion(matching)
+            if matching.isEmpty { return everything }
+            for (id, rescan) in matching {
+                affected[id] = affected[id].map { $0.merged(with: rescan) } ?? rescan
+            }
         }
         return affected
     }
 
     func requestFullReconciliation() {
-        pending.formUnion(roots.keys)
-        wake()
+        mark(roots.mapValues { _ in .full })
     }
 
+    /// A failed scan retries the complete root: its partial hints may be stale.
     func retry(_ id: Int) {
         guard roots[id] != nil else { return }
-        pending.insert(id)
+        pending[id] = .full
         retryAt[id] = .now.advanced(by: .seconds(30))
         wake()
     }
 
     func discard(_ id: Int) {
-        pending.remove(id)
+        pending.removeValue(forKey: id)
         retryAt.removeValue(forKey: id)
     }
 
@@ -165,7 +213,7 @@ final class LibraryWatchCoordinator {
     func wake() {
         guard !pending.isEmpty, !delivering else { return }
         let now = ContinuousClock.now
-        let wait = pending.map { id in retryAt[id].map { now.duration(to: $0) } ?? .zero }.min() ?? .zero
+        let wait = pending.keys.map { id in retryAt[id].map { now.duration(to: $0) } ?? .zero }.min() ?? .zero
         let deadline = now.advanced(by: max(delay, wait))
         // A healthy root can become ready before an outstanding retry timer.
         // Keep earlier wakes intact so repeated events cannot postpone service.
@@ -179,10 +227,10 @@ final class LibraryWatchCoordinator {
             self.task = nil
             self.wakeAt = nil
             self.delivering = true
-            let ready = self.pending.sorted().filter { self.retryAt[$0].map { $0 <= .now } ?? true }
+            let ready = self.pending.keys.sorted().filter { self.retryAt[$0].map { $0 <= .now } ?? true }
             var admitted = false
             let next = ready.first { $0 > (self.lastServed ?? Int.min) } ?? ready.first
-            if let id = next, self.reconcile(id) {
+            if let id = next, let rescan = self.pending[id], self.reconcile(id, rescan) {
                 self.discard(id)
                 self.lastServed = id
                 admitted = true

@@ -37,7 +37,9 @@ cancellation, streaming waveform v1, exact duplicate verification and fingerprin
 storage repacking, as named in the header. `WS_CAP_FILE_LOOKUP` adds committed
 row lookup by stable ID or exact path; it does not imply filesystem existence.
 `WS_CAP_FILE_METADATA` adds versioned technical metadata lookup without opening
-source files.
+source files. `WS_CAP_SUBTREE_SCAN` adds `ws_index_subtrees_v1`, which rescans
+only given relative directories and publishes like `ws_index_folder_ex`; see
+[subtree rescans](LIBRARY_RECONCILIATION.md#subtree-rescans).
 
 Additive functions and capability bits retain the ABI version. Existing function
 signatures, struct layouts, capability-bit assignments and ownership semantics

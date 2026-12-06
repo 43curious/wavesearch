@@ -145,6 +145,11 @@ Map Spanish queries to English prompts before text inference (starting from `sou
 
 ## 12. Rescan only changed subtrees after library watch events
 
+**Status:** implemented. Watch events rescan their directories through
+`ws_index_subtrees_v1`, with complete walks for root-level, overflow and
+recovery cases; see [subtree rescans](LIBRARY_RECONCILIATION.md#subtree-rescans).
+Catalog staging still visits every indexed row.
+
 ### Problem
 Filesystem events coalesce into full-root scans (`documentation/LIBRARY_RECONCILIATION.md`). Large external libraries pay a full walk for small changes.
 

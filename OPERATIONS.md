@@ -42,10 +42,11 @@ windows are eventually produced.
 Unchanged entries retain compact references to the captured catalog identities;
 only new/changed entries stage full records. After a complete walk, publication
 updates moved paths and removes missing captured IDs in the same transaction.
-The revision guard rejects competing catalog publication or reopen. Full walks
-and per-file open/stat checks remain necessary. The macOS FSEvents coordinator
-now schedules these full-root scans after coalescing signals; it does not
-publish individual subtrees. See [staging measurements](documentation/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
+The revision guard rejects competing catalog publication or reopen. Per-file
+open/stat checks remain necessary within each walk. The macOS FSEvents
+coordinator coalesces signals and walks only the changed directories, falling
+back to full-root scans; see [subtree rescans](documentation/LIBRARY_RECONCILIATION.md#subtree-rescans).
+See [staging measurements](documentation/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
 
 `ws_operation_status` reports active/deep/cancel state, discovered files, and
 completed/cancelled/failed operation counters. The macOS app exposes Cancel and

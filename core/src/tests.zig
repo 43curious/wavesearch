@@ -4286,3 +4286,70 @@ test "host-decoded compressed files publish the same fingerprint and join duplic
     none = try host_audio.next(allocator, 1, 0);
     try std.testing.expect(none == null);
 }
+
+test "subtree rescans publish changes below their directories and retain the rest" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+    for ([_][]const u8{ "lib/a", "lib/b/sub", "lib/a-b" }) |dir| try fixture.tmp.dir.createDirPath(io, dir);
+    try writeWav(fixture.tmp.dir, "lib/a/one.wav", 100, 1);
+    try writeWav(fixture.tmp.dir, "lib/a/two.wav", 100, 2);
+    try writeWav(fixture.tmp.dir, "lib/a-b/sibling.wav", 100, 3);
+    try writeWav(fixture.tmp.dir, "lib/b/three.wav", 100, 4);
+    try writeWav(fixture.tmp.dir, "lib/b/sub/four.wav", 100, 5);
+    try writeWav(fixture.tmp.dir, "lib/root.wav", 100, 6);
+    const root = try fixture.path("lib");
+    defer allocator.free(root);
+    // A deep scan records the complete-content proofs moves rely on.
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .deep = true });
+    const four = (try db.inspectFile("b/sub/four.wav")).?;
+    const three = (try db.inspectFile("b/three.wav")).?;
+    const sibling = (try db.inspectFile("a-b/sibling.wav")).?;
+
+    try fixture.tmp.dir.deleteFile(io, "lib/a/one.wav");
+    try writeWav(fixture.tmp.dir, "lib/a/new.wav", 100, 7);
+    try fixture.tmp.dir.rename("lib/b/sub/four.wav", fixture.tmp.dir, "lib/a/moved.wav", io);
+    // Outside the rescanned directories, even a real edit is not observed.
+    try writeWav(fixture.tmp.dir, "lib/b/three.wav", 200, 8);
+    try writeWav(fixture.tmp.dir, "lib/a-b/unseen.wav", 100, 9);
+
+    const subtrees = try search.normalizeSubtrees(allocator, &.{ "b/sub", "a", "a/nested", "a" });
+    defer allocator.free(subtrees);
+    try std.testing.expectEqual(@as(usize, 2), subtrees.len);
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .subtrees = subtrees });
+    try std.testing.expect(try db.inspectFile("a/one.wav") == null);
+    try std.testing.expect(try db.inspectFile("a/new.wav") != null);
+    try std.testing.expect(try db.inspectFile("a/two.wav") != null);
+    try std.testing.expectEqual(four.id, (try db.inspectFile("a/moved.wav")).?.id);
+    try std.testing.expect(try db.inspectFile("b/sub/four.wav") == null);
+    try std.testing.expectEqual(three.content_hash, (try db.inspectFile("b/three.wav")).?.content_hash);
+    // "a-b/" sorts between "a/" bounds yet lies outside the "a" subtree.
+    try std.testing.expectEqual(sibling.id, (try db.inspectFile("a-b/sibling.wav")).?.id);
+    try std.testing.expect(try db.inspectFile("a-b/unseen.wav") == null);
+    try std.testing.expect(try db.inspectFile("root.wav") != null);
+
+    // The same directory rescanned later observes its edit.
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .subtrees = &.{"b"} });
+    const edited = (try db.inspectFile("b/three.wav")).?;
+    try std.testing.expectEqual(three.id, edited.id);
+    try std.testing.expect(edited.content_hash != three.content_hash);
+
+    // A deleted directory removes its files; a symlinked one is not followed,
+    // matching a full walk, which does not descend into links.
+    try fixture.tmp.dir.deleteTree(io, "lib/a");
+    try fixture.tmp.dir.symLink(io, "b", "lib/link", .{ .is_directory = true });
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .subtrees = &.{ "a", "link" } });
+    try std.testing.expect(try db.inspectFile("a/two.wav") == null);
+    try std.testing.expect(try db.inspectFile("a/moved.wav") == null);
+    try std.testing.expect(try db.inspectFile("link/three.wav") == null);
+    try std.testing.expect(try db.inspectFile("b/three.wav") != null);
+    // Another spelling of an indexed directory, which a case-insensitive
+    // filesystem would open, must not stage duplicate rows under new bytes.
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .subtrees = &.{"B"} });
+    try std.testing.expect(try db.inspectFile("B/three.wav") == null);
+    try std.testing.expectEqual(edited.id, (try db.inspectFile("b/three.wav")).?.id);
+
+    for ([_][]const u8{ "", "/a", "a/", "a/../b", "./a", "a//b" }) |invalid| {
+        try std.testing.expectError(error.InvalidSubtree, search.normalizeSubtrees(allocator, &.{invalid}));
+    }
+}

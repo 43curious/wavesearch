@@ -882,6 +882,21 @@ pub const IndexStage = struct {
         _ = c.sqlite3_close_v2(self.handle);
     }
 
+    /// Treats every previous file outside `subtrees` (normalized relative
+    /// directories) as observed unchanged, so publication retains it and only
+    /// files under the subtrees can be added, changed, moved or removed.
+    pub fn limitToSubtrees(self: *IndexStage, subtrees: []const []const u8) !void {
+        try execOn(self.handle, "UPDATE old_files SET seen=1;");
+        // "dir/" through "dir0" ('/' + 1) bounds exactly the paths below dir.
+        const reopen = try prepareOn(self.handle, "UPDATE old_files SET seen=0 WHERE relative_path>=?1||'/' AND relative_path<?1||'0'");
+        defer _ = c.sqlite3_finalize(reopen);
+        for (subtrees) |subtree| {
+            _ = c.sqlite3_reset(reopen);
+            try bindText(reopen, 1, subtree);
+            if (c.sqlite3_step(reopen) != c.SQLITE_DONE) return error.StageWriteFailed;
+        }
+    }
+
     pub fn previous(self: *IndexStage, relative_path: []const u8) !?struct { file_size: i64, mtime_ns: i64, content_hash: i64 } {
         _ = c.sqlite3_reset(self.lookup);
         try bindText(self.lookup, 1, relative_path);

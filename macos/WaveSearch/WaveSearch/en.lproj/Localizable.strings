@@ -385,6 +385,7 @@
 "Unknown backend error" = "Unknown backend error";
 "Unpacking verified runtime…" = "Unpacking verified runtime…";
 "Unresolved" = "Unresolved";
+"Updating changed folders in %@…" = "Updating changed folders in %@…";
 "Updating library…" = "Updating library…";
 "Use Preview position to seek, and Set in point and Set out point to select a range" = "Use Preview position to seek, and Set in point and Set out point to select a range";
 "Use Range" = "Use Range";

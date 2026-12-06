@@ -55,7 +55,7 @@ pub export fn ws_capabilities() u64 {
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
         c.WS_CAP_EXTERNAL_SEMANTIC | c.WS_CAP_CLAP |
-        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO;
+        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN;
 }
 
 fn lockMutations() void {
@@ -116,7 +116,38 @@ pub export fn ws_index_folder_ex(folder_id: c_int, path: ?[*:0]const u8, flags: 
     return indexFolderExtended(folder_id, path, flags);
 }
 
+/// Rescans only `relative_dirs` below `path`; see `WS_CAP_SUBTREE_SCAN`.
+pub export fn ws_index_subtrees_v1(folder_id: c_int, path: ?[*:0]const u8, relative_dirs: ?[*]const ?[*:0]const u8, count: u32, flags: u32) c_int {
+    if (flags & ~WS_INDEX_FAST != 0) {
+        setLastErrorMessage("InvalidIndexFlags");
+        return -1;
+    }
+    if (count == 0 or count > MAX_SUBTREES or relative_dirs == null) {
+        setLastErrorMessage("InvalidSubtree");
+        return -1;
+    }
+    var input: [MAX_SUBTREES][]const u8 = undefined;
+    for (relative_dirs.?[0..count], input[0..count]) |raw, *subtree| {
+        subtree.* = std.mem.span(raw orelse {
+            setLastErrorMessage("InvalidSubtree");
+            return -1;
+        });
+    }
+    const subtrees = search.normalizeSubtrees(allocator, input[0..count]) catch |err| {
+        setLastError(err);
+        return -1;
+    };
+    defer allocator.free(subtrees);
+    return indexFolderWithSubtrees(folder_id, path, flags, subtrees);
+}
+
+const MAX_SUBTREES = 256;
+
 fn indexFolderExtended(folder_id: c_int, path: ?[*:0]const u8, flags: u32) c_int {
+    return indexFolderWithSubtrees(folder_id, path, flags, &.{});
+}
+
+fn indexFolderWithSubtrees(folder_id: c_int, path: ?[*:0]const u8, flags: u32, subtrees: []const []const u8) c_int {
     const path_ptr = path orelse {
         setLastErrorMessage("NullFolderPath");
         return -1;
@@ -136,6 +167,7 @@ fn indexFolderExtended(folder_id: c_int, path: ?[*:0]const u8, flags: u32) c_int
         .fast = flags & WS_INDEX_FAST != 0,
         .cancel = operations.cancelToken(),
         .discovered = operations.discoveredCounter(),
+        .subtrees = subtrees,
     });
     operations.finish(operation_result);
     operation_result catch |err| {

@@ -385,6 +385,7 @@
 "Unknown backend error" = "Error desconocido del motor";
 "Unpacking verified runtime…" = "Extrayendo el runtime verificado…";
 "Unresolved" = "Sin resolver";
+"Updating changed folders in %@…" = "Actualizando las carpetas modificadas de %@…";
 "Updating library…" = "Actualizando biblioteca…";
 "Use Preview position to seek, and Set in point and Set out point to select a range" = "Usa Posición de escucha previa para buscar una posición y Marcar punto de entrada y Marcar punto de salida para seleccionar un rango";
 "Use Range" = "Usar rango";

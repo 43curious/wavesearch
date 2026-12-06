@@ -14,6 +14,9 @@ explicitly assigned. Entries describe changes, not planned features.
   which produces the same fingerprint and CLAP input as for a WAV of that PCM.
   Files previously recorded as unsupported are retried; undecodable ones are
   recorded once.
+- Library watching rescans only the folders that changed instead of the whole
+  library, through the new `ws_index_subtrees_v1` C API. Root-level changes,
+  lost events, large bursts and failed scans still walk the whole library.
 - [Proposed issues](documentation/PROPOSED_ISSUES.md) record the December 2026
   efficiency and design review as GitHub-ready issue drafts.
 

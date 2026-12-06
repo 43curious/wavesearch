@@ -52,6 +52,7 @@ struct LibraryWatchCheck {
         }
         try await Task.detached { try selectsDocumentFiles() }.value
         await coalescingAndRecovery()
+        await rescanScopes()
         await retryDoesNotBlockOtherRoots()
         try await favouriteRelocation()
         await shutdownDrainsScanning()
@@ -132,7 +133,7 @@ struct LibraryWatchCheck {
         let source = EventSource()
         var calls: [Int] = []
         var busy = false
-        let coordinator = LibraryWatchCoordinator(source: source.source, delay: .milliseconds(5)) { id in
+        let coordinator = LibraryWatchCoordinator(source: source.source, delay: .milliseconds(5)) { id, _ in
             guard !busy else { return false }
             calls.append(id)
             return true
@@ -170,10 +171,59 @@ struct LibraryWatchCheck {
         print("PASS: 500-event burst, busy admission, downtime/loss, fair roots, reconnect and obsolete callbacks")
     }
 
+    private static func rescanScopes() async {
+        let source = EventSource()
+        var calls: [LibraryRescan] = []
+        var busy = false
+        let coordinator = LibraryWatchCoordinator(source: source.source, delay: .milliseconds(5)) { _, rescan in
+            guard !busy else { return false }
+            calls.append(rescan)
+            return true
+        }
+        defer { coordinator.stop() }
+        coordinator.update([LibraryFolder(id: 1, name: "Lib", path: "/lib", isMissing: false)])
+        await until { calls.count == 1 }
+        precondition(calls == [.full], "Startup must reconcile the whole root")
+        source.receive?(.init(paths: ["/lib/a/b/x.wav", "/lib/a/b/y.wav", "/lib/c/z.wav"]))
+        await until { calls.count == 2 }
+        precondition(calls.last == .subtrees(["a/b", "c"]), "File events must rescan only their directories")
+        // A directory item rescans itself: a new top-level pack, a removed or
+        // renamed folder (whose old and new names both arrive as events).
+        source.receive?(.init(paths: ["/lib/Pack", "/lib/a/old"], directories: ["/lib/Pack", "/lib/a/old"]))
+        await until { calls.count == 3 }
+        precondition(calls.last == .subtrees(["Pack", "a/old"]))
+        source.receive?(.init(paths: ["/lib/root.wav"]))
+        await until { calls.count == 4 }
+        precondition(calls.last == .full, "A root-level file has no directory below the root")
+        source.receive?(.init(paths: (0...LibraryRescan.maxSubtrees).map { "/lib/d\($0)/x.wav" }))
+        await until { calls.count == 5 }
+        precondition(calls.last == .full, "Too many directories must become one complete walk")
+        // Deferred hints merge without losing scope; any full request wins.
+        busy = true
+        source.receive?(.init(paths: ["/lib/a/x.wav"]))
+        coordinator.mark([1: .subtrees(["b"])])
+        try? await Task.sleep(for: .milliseconds(30))
+        busy = false
+        coordinator.wake()
+        await until { calls.count == 6 }
+        precondition(calls.last == .subtrees(["a", "b"]))
+        busy = true
+        source.receive?(.init(paths: ["/lib/a/x.wav"]))
+        coordinator.requestFullReconciliation()
+        try? await Task.sleep(for: .milliseconds(30))
+        busy = false
+        coordinator.wake()
+        await until { calls.count == 7 }
+        precondition(calls.last == .full)
+        precondition(LibraryRescan.containing("/lib/./x.wav", root: "/lib") == .full)
+        precondition(LibraryRescan.containing("/library/x.wav", root: "/lib") == nil)
+        print("PASS: subtree hints, directory items, root-level/overflow escalation and merged deferral")
+    }
+
     private static func retryDoesNotBlockOtherRoots() async {
         let source = EventSource()
         var calls: [Int] = []
-        let coordinator = LibraryWatchCoordinator(source: source.source, delay: .milliseconds(5)) { id in
+        let coordinator = LibraryWatchCoordinator(source: source.source, delay: .milliseconds(5)) { id, _ in
             calls.append(id)
             return true
         }
@@ -331,6 +381,20 @@ struct LibraryWatchCheck {
         store.search("")
         await store.waitForSearch()
         precondition(store.results.map(\.id) == [file.id], "The indexed sound must remain searchable")
+        // A watcher hint for one folder reaches the core's subtree scan through
+        // C strings, including non-ASCII names, and retains files outside it.
+        let pack = sounds.appendingPathComponent("Pack 雨")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+        var other = bytes
+        other[other.count - 1] = 1
+        try other.write(to: pack.appendingPathComponent("AIRBlow_pack.wav"))
+        store.indexFolder(store.folders[0], automatic: true, rescan: .subtrees(["Pack 雨"]))
+        await store.waitForIndexing()
+        store.search("")
+        await store.waitForSearch()
+        precondition(store.results.count == 2 && store.results.contains { $0.id == file.id }
+                     && store.results.contains { $0.path == pack.appendingPathComponent("AIRBlow_pack.wav").path },
+                     "A subtree scan must add its files and keep the rest of the library")
         await store.shutdown()
         print("PASS: saved reference removal preserves indexed audio and refreshes annotation browsing")
         print("PASS: portable favourites, Unicode tags and saved ranges round trip and follow verified IDs")
@@ -350,7 +414,7 @@ struct LibraryWatchCheck {
             remove: { _ in nil }, authorize: { .init(folder: $0) },
             availability: { $0.map { .init(id: $0.id, path: $0.path, isMissing: false) } },
             releaseScope: { _ in scan.record("scope-release") }, close: { scan.record("close") },
-            scan: { _, _, _, _, _ in scan.run(); return .init(result: 0, count: 1) }
+            scan: { _, _, _, _, _, _ in scan.run(); return .init(result: 0, count: 1) }
         )
         await AudioAnalysisRepository.shared.resume()
         BlockingWorkRegistry.hostFiles.resume()

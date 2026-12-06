@@ -22,6 +22,7 @@
 #define WS_CAP_SELECTS_RENAME    (UINT64_C(1) << 12)
 #define WS_CAP_FILE_LOOKUP       (UINT64_C(1) << 6)
 #define WS_CAP_HOST_AUDIO        (UINT64_C(1) << 13)
+#define WS_CAP_SUBTREE_SCAN      (UINT64_C(1) << 14)
 // Allocation-free, thread-safe, valid before init and after deinit. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -205,6 +206,16 @@ int  ws_index_folder(int folder_id, const char *path);
 // Extended index operation. WS_INDEX_DEEP bypasses size/mtime reuse and hashes
 // every byte. The live index is published atomically only after a complete scan.
 int ws_index_folder_ex(int folder_id, const char *path, uint32_t flags);
+
+// WS_CAP_SUBTREE_SCAN: rescan only relative_dirs (1...256 directories below
+// path, no "." / ".." / empty components) and publish atomically like
+// ws_index_folder_ex. Indexed files elsewhere are kept as if unchanged; moves
+// are proven within the rescanned directories. A missing directory removes its
+// files. A library with no indexed files is walked whole. flags: 0 or
+// WS_INDEX_FAST. Use a full scan after lost events or for root-level changes.
+int ws_index_subtrees_v1(int folder_id, const char *path,
+                         const char *const *relative_dirs, uint32_t count,
+                         uint32_t flags);
 
 // Cooperative cancellation can be requested from another thread without
 // waiting for the indexing mutation lock. Returns 1 when an operation was active.

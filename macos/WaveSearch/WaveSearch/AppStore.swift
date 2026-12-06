@@ -29,12 +29,12 @@ final class AppStore: ObservableObject {
     @Published private(set) var libraryWatchStatus = String(localized: "Waiting for available libraries")
     private let watchesLibraries: Bool
     private let watchSource: LibraryWatchSource
-    private lazy var libraryWatcher = LibraryWatchCoordinator(source: watchSource) { [weak self] id in
+    private lazy var libraryWatcher = LibraryWatchCoordinator(source: watchSource) { [weak self] id, rescan in
         guard let self, self.canModifyLibraries, !self.isSearching,
               !PlayerController.shared.isPlaying, !PlayerController.shared.isPreparing,
               !PlayerController.shared.isAnalyzingWaveform,
               let folder = self.folders.first(where: { $0.id == id && !$0.isMissing }) else { return false }
-        self.indexFolder(folder, automatic: true)
+        self.indexFolder(folder, automatic: true, rescan: rescan)
         return self.isMetadataScanning
     }
 
@@ -135,6 +135,7 @@ final class AppStore: ObservableObject {
     private var indexingGeneration: Int = 0
     private var automaticScanID: Int?
     private var automaticScanDeferred = false
+    private var automaticScanRescan = LibraryRescan.full
     private var activeSearchOperations = 0
     private var lastSearchRequest: String = ""
     private let refinementCoordinator = BackgroundRefinementCoordinator()
@@ -870,10 +871,11 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func indexFolder(_ folder: LibraryFolder, deep: Bool = false, automatic: Bool = false) {
+    func indexFolder(_ folder: LibraryFolder, deep: Bool = false, automatic: Bool = false, rescan: LibraryRescan = .full) {
         guard canModifyLibraries, !folder.isMissing else { return }
         libraryWatcher.discard(folder.id)
         automaticScanID = automatic ? folder.id : nil
+        automaticScanRescan = rescan
         automaticScanDeferred = false
 
         indexingGeneration &+= 1
@@ -886,7 +888,9 @@ final class AppStore: ObservableObject {
         isMetadataScanning = true
         progress.indexingStartedAt = operationStart
         progress.indexingDiscoveredCount = 0
-        progress.indexingExpectedCount = UInt64(max(folder.fileCount, 0))
+        // A subtree scan visits an unknown share of the library.
+        let partial = rescan != .full && !deep
+        progress.indexingExpectedCount = partial ? 0 : UInt64(max(folder.fileCount, 0))
         progress.acousticRefinedCount = 0
         progress.acousticPendingCount = 0
         progress.acousticFailedCount = 0
@@ -894,7 +898,9 @@ final class AppStore: ObservableObject {
         progress.semanticPendingCount = 0
         progress.semanticFailedCount = 0
         progress.indexingPhase = deep ? String(localized: "Deep-scanning library") : String(localized: "Scanning library")
-        progress.indexingProgress = deep
+        progress.indexingProgress = partial
+            ? String(localized: "Updating changed folders in \(folder.name)…")
+            : deep
             ? String(localized: "Deep re-indexing \(folder.name)…")
             : (isReindex ? String(localized: "Re-indexing \(folder.name)…") : String(localized: "Indexing \(folder.name)…"))
         lastBackendError = nil
@@ -935,7 +941,7 @@ final class AppStore: ObservableObject {
                     return .init(result: -1, count: 0, error: String(localized: "Library is unavailable or its volume changed; previous index preserved"))
                 }
                 guard !Task.isCancelled else { return .init(result: -1, count: 0, error: "Cancelled") }
-                return backend.scan(fid, path, deep, favourites, selected?.id)
+                return backend.scan(fid, path, deep, rescan, favourites, selected?.id)
             }
 
             guard !isShuttingDown, generation == indexingGeneration else { return }
@@ -1277,7 +1283,7 @@ final class AppStore: ObservableObject {
         guard isMetadataScanning, let id = automaticScanID,
               let folder = folders.first(where: { $0.id == id }) else { return }
         automaticScanDeferred = true
-        libraryWatcher.receive(.init(paths: [folder.path]))
+        libraryWatcher.mark([folder.id: automaticScanRescan])
         indexTask?.cancel()
         _ = ws_cancel_indexing()
         progress.indexingPhase = String(localized: "Waiting for foreground work")

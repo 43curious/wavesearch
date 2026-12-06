@@ -51,11 +51,11 @@ nonisolated struct LibraryBackend: Sendable {
     var availability: @Sendable ([LibraryFolder]) -> [LibraryAvailability]
     var releaseScope: @Sendable (URL) -> Void
     var close: @Sendable () -> Void
-    var scan: @Sendable (Int32, String, Bool, [String], Int?) -> LibraryScanResult = {
-        scanLive(id: $0, path: $1, deep: $2, favourites: $3, selectedID: $4)
+    var scan: @Sendable (Int32, String, Bool, LibraryRescan, [String], Int?) -> LibraryScanResult = {
+        scanLive(id: $0, path: $1, deep: $2, rescan: $3, favourites: $4, selectedID: $5)
     }
 
-    private static func scanLive(id: Int32, path: String, deep: Bool, favourites: [String], selectedID: Int?) -> LibraryScanResult {
+    private static func scanLive(id: Int32, path: String, deep: Bool, rescan: LibraryRescan, favourites: [String], selectedID: Int?) -> LibraryScanResult {
         var references: [String: Int32] = [:]
         let prefix = path.hasSuffix("/") ? path : path + "/"
         for favourite in favourites where favourite.hasPrefix(prefix) {
@@ -66,7 +66,20 @@ nonisolated struct LibraryBackend: Sendable {
         }
         let flags = deep ? UInt32(WS_INDEX_DEEP) : UInt32(WS_INDEX_FAST)
         guard !Task.isCancelled else { return .init(result: -1, count: 0, error: "Cancelled") }
-        let code = path.withCString { ws_index_folder_ex(id, $0, flags) }
+        let code: Int32
+        if case .subtrees(let subtrees) = rescan, !deep {
+            // Duplicated C strings stay valid for the synchronous call.
+            let directories = subtrees.sorted().map { strdup($0) }
+            defer { directories.forEach { free($0) } }
+            let pointers = directories.map { UnsafePointer($0) }
+            code = path.withCString { root in
+                pointers.withUnsafeBufferPointer {
+                    ws_index_subtrees_v1(id, root, $0.baseAddress, UInt32($0.count), flags)
+                }
+            }
+        } else {
+            code = path.withCString { ws_index_folder_ex(id, $0, flags) }
+        }
         let error = code < 0 ? ifBackendError() : nil
         let count = ws_folder_count(id)
         var result = LibraryScanResult(result: code, count: count, error: error ?? (count < 0 ? ifBackendError() : nil))

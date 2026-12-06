@@ -13,8 +13,9 @@ output retained. Reduced-detail trigrams and on-demand universal waveforms remai
 experiments rather than assumed storage improvements.
 
 Schema 15 adds [verified file moves and macOS library watching](LIBRARY_RECONCILIATION.md).
-Events coalesce into full-root scans; subtree publication, native event-delivery
-acceptance and representative cold-storage/foreground measurements remain open.
+Events coalesce into [subtree rescans](LIBRARY_RECONCILIATION.md#subtree-rescans)
+with full-root fallbacks; native event-delivery acceptance and representative
+cold-storage/foreground measurements remain open.
 
 ## Scope and evidence
 

@@ -74,7 +74,9 @@ against the implementation before relying on them.
   before cancellation takes effect; a canceled caller is not proof of draining.
   For Zig `Dir.readFileAlloc`, set its exclusive limit one byte above an inclusive
   input ceiling.
-- Treat filesystem events as invalidation hints for complete snapshots. Transfer
+- Treat filesystem events as invalidation hints for complete snapshots; subtree
+  rescans retain everything outside their directories and fall back to full
+  walks on lost, root-level or ambiguous events. Transfer
   individual file identity only with unambiguous complete-byte proof. Stop/drain
   native watches before library teardown and keep missing-volume scans safe.
 - Native host workers can have small stacks. Use heap sort for large records

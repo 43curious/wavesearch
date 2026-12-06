@@ -70,10 +70,42 @@ events, overflow, root/mount changes, wake and reconnected drives trigger comple
 reconciliation. This follows Apple's [FSEvents guidance](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html)
 on installing monitoring before scanning and recovering from lost events.
 
-Reconciliation currently walks the **whole affected library root**, using the
-bounded compact staging implementation. It is not incremental subtree
-publication: open/stat work remains O(number of files). Unchanged files avoid
-content reads, but large libraries on slow storage can still be expensive.
+### Subtree rescans
+
+Events normally name changed paths, so the coordinator rescans only the
+directories involved: a file's parent directory, or the item itself when
+FSEvents flags it only as a directory. That covers folders created, removed,
+moved in or out, or renamed (both names arrive). Up to 64 directories per root
+coalesce into one `ws_index_subtrees_v1` call (`WS_CAP_SUBTREE_SCAN`). These
+escalate to a complete walk:
+
+- root-level files and the root itself;
+- more directories than that;
+- recovery flags, or paths outside a known root;
+- failed scans, which retry as a complete walk after 30 seconds;
+- startup, and a library with no indexed files.
+
+A scan deferred for foreground work keeps its directories and merges them
+with later hints; a complete request absorbs them.
+
+The core stages the library's complete previous snapshot as before, then marks
+every file outside the subtrees as observed unchanged. Publication uses the same
+transaction, root identity check, and move rules: a moved file keeps its ID
+when its old and new paths are both rescanned and its proof is unique across
+the whole library. A source outside the rescanned directories is retained,
+so its copy gets a fresh ID. Each path component must be listed with exactly
+the given bytes as a real directory. Symbolic links are not followed, and a
+differently spelled name that a case- or normalization-insensitive volume
+would open counts as absent, so staged paths cannot diverge from indexed ones.
+An absent directory removes its indexed files. Deep Re-index and manual
+Re-index always walk the whole root.
+
+Filesystem open/stat work is proportional to the rescanned directories. The
+staging copy and publication still visit every indexed row of the library in
+SQLite; that cost was not separately measured. On the development host
+(2026-12-06), a probe of real FSEvents reported both names of a directory
+rename, a folder moved in or out, and a removed folder, all flagged as
+directories.
 
 The host persists a volume UUID when available and checks it before scanning;
 an existing mountpoint on another volume is unavailable rather than an empty
@@ -92,7 +124,8 @@ usable. Toggling the setting retries stream creation.
 
 ## API and validation
 
-`WS_CAP_FILE_LOOKUP` advertises `ws_file_lookup_v1` and
+`WS_CAP_SUBTREE_SCAN` advertises `ws_index_subtrees_v1`, described above and
+in the header. `WS_CAP_FILE_LOOKUP` advertises `ws_file_lookup_v1` and
 `ws_file_lookup_path_v1`. They copy one committed `WSResult`: 1 found, 0 absent,
 -1 error, with output unchanged on absent/error. See the [C API contract](C_API.md).
 Older binaries reject schema 15; retain a compatible backup.
@@ -108,7 +141,8 @@ bash scripts/test-library-watching.sh --native
 ```
 
 The deterministic watcher check uses injected signals plus disposable real WAVs
-and a real core catalog. It covers a 500-event burst, busy admission, startup/loss
+and a real core catalog. It covers a 500-event burst, subtree/directory hints and their escalation to
+complete walks, a real Unicode-named subtree scan, busy admission, startup/loss
 recovery, fair roots, retry-timer preemption, reconnect, stale callbacks, native favourites/selection/range
 relocation, foreground deferral and stop/drain order. Core checks cover changed
 mtime/hash mode, duplicates/copies, missing proofs, cross-library moves, schema-14

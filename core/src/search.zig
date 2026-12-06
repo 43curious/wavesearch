@@ -24,7 +24,43 @@ pub const IndexOptions = struct {
     fast: bool = false,
     cancel: ?*const std.atomic.Value(bool) = null,
     discovered: ?*std.atomic.Value(u64) = null,
+    /// Relative directories to rescan; empty walks the whole root. Files
+    /// elsewhere keep their indexed rows, as if a full walk found them
+    /// unchanged. Validate with `normalizeSubtrees`.
+    subtrees: []const []const u8 = &.{},
 };
+
+/// Sorts relative directories and drops those nested in another. Rejects
+/// empty, absolute, `.`/`..` and empty components so a subtree cannot name
+/// anything outside its root.
+pub fn normalizeSubtrees(allocator: std.mem.Allocator, input: []const []const u8) ![][]const u8 {
+    for (input) |subtree| {
+        if (subtree.len == 0 or subtree[0] == '/' or subtree[subtree.len - 1] == '/') return error.InvalidSubtree;
+        var parts = std.mem.splitScalar(u8, subtree, '/');
+        while (parts.next()) |part| {
+            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..") or std.mem.indexOfScalar(u8, part, 0) != null) return error.InvalidSubtree;
+        }
+    }
+    const sorted = try allocator.dupe([]const u8, input);
+    defer allocator.free(sorted);
+    std.mem.sort([]const u8, sorted, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lessThan);
+    var kept: std.ArrayList([]const u8) = .empty;
+    errdefer kept.deinit(allocator);
+    // Sorting puts a parent before its descendants, so each kept entry
+    // only needs checking against those already kept.
+    next: for (sorted) |subtree| {
+        for (kept.items) |parent| {
+            if (std.mem.eql(u8, parent, subtree)) continue :next;
+            if (std.mem.startsWith(u8, subtree, parent) and subtree[parent.len] == '/') continue :next;
+        }
+        try kept.append(allocator, subtree);
+    }
+    return kept.toOwnedSlice(allocator);
+}
 
 pub fn indexFolder(allocator: std.mem.Allocator, folder_id: i32, path: []const u8) !void {
     return indexFolderWithOptions(allocator, folder_id, path, .{});
@@ -46,17 +82,82 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
     defer dir.close(io);
     var root_identity: [2]u64 = undefined;
     if (ws_directory_identity(dir.handle, &root_identity) != 0) return error.FileChangedDuringScan;
+    var buffers: ScanBuffers = .{};
+    defer buffers.deinit(allocator);
+    // A new library has nothing to retain, so it is always walked whole.
+    if (options.subtrees.len == 0 or stage.old_count == 0) {
+        try walkDirectory(allocator, io, &stage, dir, path, "", options, &buffers);
+    } else {
+        try stage.limitToSubtrees(options.subtrees);
+        for (options.subtrees) |subtree| {
+            // A removed subtree is walked as empty, so its files are missing.
+            var sub = openSubtree(io, dir, subtree) catch |err| switch (err) {
+                error.FileNotFound, error.NotDir => continue,
+                else => return err,
+            };
+            defer sub.close(io);
+            try walkDirectory(allocator, io, &stage, sub, path, subtree, options, &buffers);
+        }
+    }
+
+    // Stage's primary-key traversal gives deterministic fresh IDs without a
+    // second manifest, duplicated strings, publication array or in-memory sort.
+    if (options.cancel) |token| if (token.load(.acquire)) return error.Cancelled;
+    var root_check = std.Io.Dir.openDirAbsolute(io, path, .{}) catch return error.FileChangedDuringScan;
+    defer root_check.close(io);
+    var root_after: [2]u64 = undefined;
+    if (ws_directory_identity(root_check.handle, &root_after) != 0 or !std.meta.eql(root_after, root_identity)) return error.FileChangedDuringScan;
+    try stage.publishAtRoot(path, options.cancel);
+}
+
+const ScanBuffers = struct {
+    full_path: std.ArrayList(u8) = .empty,
+    relative: std.ArrayList(u8) = .empty,
+    text: std.ArrayList(u8) = .empty,
+    description: std.ArrayList(u8) = .empty,
+    prefix: std.ArrayList(u8) = .empty,
+
+    fn deinit(self: *ScanBuffers, allocator: std.mem.Allocator) void {
+        inline for (.{ &self.full_path, &self.relative, &self.text, &self.description, &self.prefix }) |list| list.deinit(allocator);
+    }
+};
+
+/// Opens a validated relative directory one component at a time. Each
+/// component must be listed with exactly these bytes as a real directory:
+/// insensitive filesystems would otherwise open a differently spelled name,
+/// and staged paths must match indexed ones byte for byte. Symbolic links
+/// are not followed, as in a full walk. Mismatches report FileNotFound.
+fn openSubtree(io: std.Io, root: std.Io.Dir, subtree: []const u8) !std.Io.Dir {
+    var current = root;
+    var owned = false;
+    errdefer if (owned) current.close(io);
+    var parts = std.mem.splitScalar(u8, subtree, '/');
+    while (parts.next()) |part| {
+        var listing = try current.openDir(io, ".", .{ .iterate = true });
+        defer listing.close(io);
+        var entries = listing.iterate();
+        const listed = while (try entries.next(io)) |entry| {
+            if (std.mem.eql(u8, entry.name, part)) break entry.kind == .directory;
+        } else false;
+        if (!listed) return error.FileNotFound;
+        const next = try current.openDir(io, part, .{ .iterate = true, .follow_symlinks = false });
+        if (owned) current.close(io);
+        current = next;
+        owned = true;
+    }
+    return current;
+}
+
+/// Stages every audio file below `dir`, whose path relative to the library
+/// root is `subtree` ("" for the root itself).
+fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage, dir: std.Io.Dir, path: []const u8, subtree: []const u8, options: IndexOptions, buffers: *ScanBuffers) !void {
     var walker = try dir.walk(allocator);
     defer walker.deinit();
-
-    var full_path: std.ArrayList(u8) = .empty;
-    defer full_path.deinit(allocator);
-    var text: std.ArrayList(u8) = .empty;
-    defer text.deinit(allocator);
-    var description: std.ArrayList(u8) = .empty;
-    defer description.deinit(allocator);
-    var prefix: std.ArrayList(u8) = .empty;
-    defer prefix.deinit(allocator);
+    const full_path = &buffers.full_path;
+    const text = &buffers.text;
+    const description = &buffers.description;
+    const prefix = &buffers.prefix;
+    const relative = &buffers.relative;
 
     while (true) {
         if (options.cancel) |token| if (token.load(.acquire)) return error.Cancelled;
@@ -65,10 +166,17 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
         const entry = (try walker.next(io)) orelse break;
         if (entry.kind != .file or !isAudioFile(entry.basename)) continue;
 
+        relative.clearRetainingCapacity();
+        if (subtree.len != 0) {
+            try relative.appendSlice(allocator, subtree);
+            try relative.append(allocator, '/');
+        }
+        try relative.appendSlice(allocator, entry.path);
+        const relative_path = relative.items;
         full_path.clearRetainingCapacity();
         try full_path.appendSlice(allocator, path);
         if (!std.mem.endsWith(u8, path, "/")) try full_path.append(allocator, '/');
-        try full_path.appendSlice(allocator, entry.path);
+        try full_path.appendSlice(allocator, relative_path);
 
         var file = try std.Io.Dir.openFileAbsolute(io, full_path.items, .{});
         defer file.close(io);
@@ -77,11 +185,11 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
         const file_size: i64 = @intCast(@min(stat.size, @as(u64, std.math.maxInt(i64))));
         const mtime_ns: i64 = @intCast(stat.mtime.nanoseconds);
         if (options.discovered) |counter| _ = counter.fetchAdd(1, .monotonic);
-        if (!options.deep and try stage.retainIfUnchanged(entry.path, file_size, mtime_ns)) continue;
+        if (!options.deep and try stage.retainIfUnchanged(relative_path, file_size, mtime_ns)) continue;
 
         text.clearRetainingCapacity();
-        try appendNormalizedPathText(allocator, &text, entry.path);
-        const wav = std.ascii.eqlIgnoreCase(std.fs.path.extension(entry.path), ".wav");
+        try appendNormalizedPathText(allocator, text, relative_path);
+        const wav = std.ascii.eqlIgnoreCase(std.fs.path.extension(relative_path), ".wav");
         const prefix_limit: u64 = FAST_HASH_BLOCK_SIZE;
         try prefix.resize(allocator, @intCast(@min(stat.size, prefix_limit)));
         if (try file.readPositionalAll(io, prefix.items, 0) != prefix.items.len) return error.FileChangedDuringScan;
@@ -90,22 +198,22 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
         description.clearRetainingCapacity();
         var metadata = wav_metadata.Technical{};
         if (wav) {
-            metadata.limited = wav_metadata.read(allocator, &text, &description, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
+            metadata.limited = wav_metadata.read(allocator, text, description, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
                 error.TruncatedMetadata, error.MalformedMetadata => true,
                 else => return err,
             };
         } else {
-            metadata.limited = compressed_metadata.read(allocator, &text, &description, reader, if (std.ascii.eqlIgnoreCase(std.fs.path.extension(entry.path), ".mp3")) .mp3 else .sniff, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET) catch |err| switch (err) {
+            metadata.limited = compressed_metadata.read(allocator, text, description, reader, if (std.ascii.eqlIgnoreCase(std.fs.path.extension(relative_path), ".mp3")) .mp3 else .sniff, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET) catch |err| switch (err) {
                 error.TruncatedMetadata, error.MalformedMetadata => true,
                 else => return err,
             };
         }
         if (ucs.fromFilename(entry.basename)) |index| {
             const category = ucs.entries[index];
-            try wav_metadata.clean(allocator, &text, category.category);
-            try wav_metadata.clean(allocator, &text, category.subcategory);
-            try wav_metadata.clean(allocator, &description, category.category);
-            try wav_metadata.clean(allocator, &description, category.subcategory);
+            try wav_metadata.clean(allocator, text, category.category);
+            try wav_metadata.clean(allocator, text, category.subcategory);
+            try wav_metadata.clean(allocator, description, category.category);
+            try wav_metadata.clean(allocator, description, category.subcategory);
         }
         var duration_ms: i32 = 0;
         if (clap_audio.isBuiltInAudioPath(full_path.items)) {
@@ -121,7 +229,7 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
             }
         }
         var identity = try file_identity.compute(reader, if (options.deep) .deep else if (options.fast) .fast else .normal, file_size, mtime_ns, options.cancel);
-        if (identity.sha256 == null and try stage.hasMoveCandidate(entry.path, file_size)) {
+        if (identity.sha256 == null and try stage.hasMoveCandidate(relative_path, file_size)) {
             const complete = try file_identity.compute(reader, .deep, file_size, mtime_ns, options.cancel);
             identity.sha256 = complete.sha256;
         }
@@ -134,7 +242,7 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
 
         try stage.append(.{
             .path = full_path.items,
-            .relative_path = entry.path,
+            .relative_path = relative_path,
             .name = entry.basename,
             .search_text = text.items,
             .description = description.items,
@@ -148,15 +256,6 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
             .mtime_ns = mtime_ns,
         });
     }
-
-    // Stage's primary-key traversal gives deterministic fresh IDs without a
-    // second manifest, duplicated strings, publication array or in-memory sort.
-    if (options.cancel) |token| if (token.load(.acquire)) return error.Cancelled;
-    var root_check = std.Io.Dir.openDirAbsolute(io, path, .{}) catch return error.FileChangedDuringScan;
-    defer root_check.close(io);
-    var root_after: [2]u64 = undefined;
-    if (ws_directory_identity(root_check.handle, &root_after) != 0 or !std.meta.eql(root_after, root_identity)) return error.FileChangedDuringScan;
-    try stage.publishAtRoot(path, options.cancel);
 }
 
 pub const QueryBuf = text_mod.QueryBuf;
