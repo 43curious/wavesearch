@@ -161,6 +161,19 @@ pub const WSWaveformWorkItem = extern struct {
 };
 
 pub const WS_WAVEFORM_WORK_CLAIM_VERSION: u32 = 2;
+pub const WS_HOST_AUDIO_ITEM_VERSION: u32 = 1;
+pub const WS_HOST_AUDIO_FINGERPRINT: u32 = 1;
+pub const WS_HOST_AUDIO_SEMANTIC: u32 = 2;
+
+pub const WSHostAudioItem = extern struct {
+    struct_size: u32,
+    version: u32,
+    file_id: c_int,
+    needs: u32,
+    content_hash: i64,
+    path: [1024]u8,
+};
+
 pub const WSWaveformWorkClaim = extern struct {
     struct_size: u32,
     version: u32,

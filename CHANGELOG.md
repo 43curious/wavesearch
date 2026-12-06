@@ -8,6 +8,12 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Compressed library files (MP3, AAC/M4A, FLAC and other formats AVFoundation
+  reads) receive acoustic fingerprints and semantic embeddings. The app decodes
+  each file once and streams its PCM through the new `ws_host_audio_*` C API,
+  which produces the same fingerprint and CLAP input as for a WAV of that PCM.
+  Files previously recorded as unsupported are retried; undecodable ones are
+  recorded once.
 - [Proposed issues](documentation/PROPOSED_ISSUES.md) record the December 2026
   efficiency and design review as GitHub-ready issue drafts.
 

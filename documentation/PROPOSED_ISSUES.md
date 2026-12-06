@@ -6,6 +6,14 @@ issue numbers. Status lines record work done in this repository since drafting.
 
 ## 1. Decode each file once and give MP3/FLAC/Ogg files fingerprints and semantic embeddings
 
+**Status:** partly implemented. [Host-decoded refinement](C_API.md#host-decoded-refinement)
+decodes each compressed file once with AVFoundation for both its fingerprint and
+its embedding, with byte-identical fingerprints and identical CLAP windows for
+the same PCM. Formats AVFoundation cannot open stay recorded failures; Ogg was
+not tested.
+Still open: waveform tiers decode separately, and the core still reads WAV/AIFF
+once per queue. The source-read reduction was not measured.
+
 ### Problem
 Background refinement reads and decodes every file separately for each queue:
 - waveforms: Swift/AVFoundation (`WaveformBackgroundCoordinator`)

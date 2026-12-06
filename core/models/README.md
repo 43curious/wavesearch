@@ -133,10 +133,13 @@ lexical search remains available. After loading, existing pending files are
 indexed resumably in the background. Long recordings use up to five uniformly
 spaced 10-second CLAP windows (including start and end); individually normalized
 window vectors are mean-pooled and normalized again. The pooling revision is
-part of model identity, so older center-window embeddings are never mixed. Semantic indexing currently decodes **WAV and uncompressed AIFF/AIFC**. Other indexed audio extensions are recorded as unsupported failures;
-there are no placeholder embeddings. Built-in decoding supports WAV and
-uncompressed AIFF/AIFC; optional host decoders can provide finite interleaved
-PCM for search-by-example through the additive C ABI.
+part of model identity, so older center-window embeddings are never mixed. The core decodes **WAV and uncompressed AIFF/AIFC**. Hosts with other decoders
+can enable [host-decoded refinement](../../documentation/C_API.md#host-decoded-refinement),
+which renders identical CLAP windows from their PCM; the macOS app does this
+with AVFoundation for MP3, AAC, FLAC and other formats it can read. Without it,
+or when the host cannot decode a file, other formats are recorded as failures;
+there are no placeholder embeddings. Optional host decoders can also provide
+finite interleaved PCM for search-by-example through the additive C ABI.
 
 An opt-in [coverage experiment](../../documentation/SEMANTIC_COVERAGE_EXPERIMENT.md)
 compares that baseline with bounded timestamped segments and energy-aware

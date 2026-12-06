@@ -118,6 +118,7 @@ host admission, a UI-latency guarantee, or lifecycle isolation between calls.
 | Exact duplicate verification/count | Require catalog and readable source files; no source ownership transfers. | May read complete files. Request-aware verification supports local cancellation; the legacy count has no query handle. Keep file access until return. Hash equality alone is not byte identity. |
 | Legacy `ws_waveform` | Can decode without an open catalog; uses the catalog as a best-effort cache when open. | Synchronous file/DSP work runs outside the mutation lock; cache publication checks catalog/source identity. Drain it with other source/catalog work. |
 | Streaming waveform analyzer | No catalog needed. `create` returns an owned analyzer; `finish` returns a separately owned immutable result. Destroy both exactly once. | Sequential create/push/finish on each analyzer; finish at most once. Concurrent cancel is allowed. Join push/finish and cancellers before destroy. PCM and plane arrays are borrowed only during push. |
+| Host-decoded refinement (`ws_host_audio_*`) | Requires the catalog. `begin` returns an owned session; `finish` or `cancel` frees it exactly once. `set_enabled` is process-global. | Sequential push/finish per session; push does no catalog I/O. Next/fail/finish take the mutation mutex, and finish may run inference. Finish observes refinement cancellation through its expected generation. |
 | Waveform results | No catalog needed. Create/deserialize copy input into a library-owned handle. Results outlive their analyzer and can survive catalog shutdown. | Immutable handles allow concurrent info/copy/serialize calls with separate output buffers. Join all readers before result-destroy. NULL analyzer/result destroy is harmless. |
 
 `ws_waveform_tiers_store` can perform one complete source read to establish a
@@ -128,6 +129,35 @@ source permissions and admitted-work lifetime until the call returns. Acoustic
 and semantic producers can establish the same proof. No normal build or test
 downloads a model. See [move reconciliation](LIBRARY_RECONCILIATION.md) for proof
 invalidation, migration and analysis preservation.
+
+## Host-decoded refinement
+
+The core decodes WAV and uncompressed AIFF/AIFC itself. A host with other
+decoders checks `WS_CAP_HOST_AUDIO` and calls `ws_host_audio_set_enabled(1)`
+after opening each catalog. Core
+acoustic/semantic refinement then leaves other formats pending instead of
+recording them as unsupported, and failures that core refinement recorded for
+them before are cleared so they retry.
+
+1. `ws_host_audio_next(folder_id, after_file_id, &item)` lists the next pending
+   compressed file and its `needs`: `WS_HOST_AUDIO_FINGERPRINT` and, while a
+   provider is loaded, `WS_HOST_AUDIO_SEMANTIC`. Pass the last ID to skip a
+   file the host cannot reach now, such as one on an offline volume.
+2. `ws_host_audio_begin` declares its length, channels and integral rate.
+   `ws_host_audio_push` takes interleaved finite Float32 frames in order. It
+   returns -2 when frames exceed the declared length: cancel the session and
+   retry with the counted length, since compressed lengths can be estimates.
+3. `ws_host_audio_finish` returns the published bits, or -2 when fewer frames
+   arrived. A file that changed or a provider model that changed meanwhile
+   stays pending.
+4. `ws_host_audio_fail` records a file the host cannot decode (code
+   `host_decode`); it stays failed until its content changes.
+
+The session downmixes and resamples exactly as the core's file readers do, so
+the same PCM gives byte-identical v3 fingerprints and identical CLAP windows.
+Fingerprint analysis runs during push; memory is bounded by one fingerprint
+chunk plus at most five rendered CLAP windows. Files longer than the
+fingerprint limit still receive embeddings and record a fingerprint failure.
 
 Provider loading verifies files and builds sessions outside its publication lock
 so lexical search can continue. Unload detaches the provider, prevents new

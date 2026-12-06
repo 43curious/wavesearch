@@ -2660,34 +2660,60 @@ fn upsertSemanticEmbeddingLocked(allocator: std.mem.Allocator, model_id: i64, di
     try execLocked("COMMIT;");
 }
 
+/// Which pending files a refinement query returns. With host decoding, the
+/// core decodes WAV/AIFF/AIFC itself and the host decodes every other format.
+pub const PendingFormats = enum { all, built_in, host_decoded };
+
+// Matches clap_audio.isBuiltInAudioPath; SQLite lower() is ASCII-only too.
+const built_in_path_sql = "(lower(substr(f.path,-4)) IN ('.wav','.aif') OR lower(substr(f.path,-5)) IN ('.aiff','.aifc'))";
+
+fn pendingSql(comptime table: []const u8, comptime owner: []const u8, comptime folder: bool, comptime formats: PendingFormats) [:0]const u8 {
+    return "SELECT f.id,f.path,f.content_hash FROM " ++ table ++ " p " ++
+        (if (folder) "INDEXED BY idx_" ++ table ++ "_folder " else "") ++
+        "CROSS JOIN files f ON f.id=p.file_id WHERE p." ++ owner ++ "=? " ++
+        (if (folder) "AND p.folder_id=? " else "") ++ "AND p.file_id>? " ++
+        switch (formats) {
+            .all => "",
+            .built_in => "AND " ++ built_in_path_sql ++ " ",
+            .host_decoded => "AND NOT " ++ built_in_path_sql ++ " ",
+        } ++ "ORDER BY p.file_id LIMIT ?";
+}
+
+fn preparePendingLocked(comptime table: []const u8, comptime owner: []const u8, folder: bool, formats: PendingFormats) !*c.sqlite3_stmt {
+    return switch (formats) {
+        inline else => |comptime_formats| if (folder)
+            prepareLocked(pendingSql(table, owner, true, comptime_formats))
+        else
+            prepareLocked(pendingSql(table, owner, false, comptime_formats)),
+    };
+}
+
 pub fn pendingSemanticFiles(allocator: std.mem.Allocator, folder_id: ?i32, limit: usize) ![]PendingSemanticFile {
     return pendingSemanticFilesAfter(allocator, folder_id, limit, 0);
 }
 
 pub fn pendingSemanticFilesForModel(allocator: std.mem.Allocator, model_id: i64, folder_id: ?i32, limit: usize) ![]PendingSemanticFile {
-    return pendingSemanticFilesForModelAfter(allocator, model_id, folder_id, limit, 0);
+    return pendingSemanticFilesForModelAfter(allocator, model_id, folder_id, limit, 0, .all);
 }
 
-pub fn pendingSemanticFilesForModelAfter(allocator: std.mem.Allocator, model_id: i64, folder_id: ?i32, limit: usize, after_id: i32) ![]PendingSemanticFile {
+pub fn pendingSemanticFilesForModelAfter(allocator: std.mem.Allocator, model_id: i64, folder_id: ?i32, limit: usize, after_id: i32, formats: PendingFormats) ![]PendingSemanticFile {
     lock();
     defer mutex.unlock();
-    return pendingSemanticFilesLocked(allocator, model_id, folder_id, limit, after_id);
+    return pendingSemanticFilesLocked(allocator, model_id, folder_id, limit, after_id, formats);
 }
 
 fn pendingSemanticFilesAfter(allocator: std.mem.Allocator, folder_id: ?i32, limit: usize, after_id: i32) ![]PendingSemanticFile {
     lock();
     defer mutex.unlock();
     const info = (try activeSemanticInfoLocked()) orelse return error.NoActiveSemanticModel;
-    return pendingSemanticFilesLocked(allocator, info.model_id, folder_id, limit, after_id);
+    return pendingSemanticFilesLocked(allocator, info.model_id, folder_id, limit, after_id, .all);
 }
 
-fn pendingSemanticFilesLocked(allocator: std.mem.Allocator, model_id: i64, folder_id: ?i32, limit: usize, after_id: i32) ![]PendingSemanticFile {
+fn pendingSemanticFilesLocked(allocator: std.mem.Allocator, model_id: i64, folder_id: ?i32, limit: usize, after_id: i32, formats: PendingFormats) ![]PendingSemanticFile {
     if (limit == 0) return allocator.alloc(PendingSemanticFile, 0);
     // Drive retrieval from the pending index, including folder-scoped calls.
     // Completed catalog rows are never revisited by the next bounded batch.
-    const all_sql = "SELECT f.id,f.path,f.content_hash FROM pending_embeddings p CROSS JOIN files f ON f.id=p.file_id WHERE p.model_id=? AND p.file_id>? ORDER BY p.file_id LIMIT ?";
-    const folder_sql = "SELECT f.id,f.path,f.content_hash FROM pending_embeddings p INDEXED BY idx_pending_embeddings_folder CROSS JOIN files f ON f.id=p.file_id WHERE p.model_id=? AND p.folder_id=? AND p.file_id>? ORDER BY p.file_id LIMIT ?";
-    const stmt = try prepareLocked(if (folder_id == null) all_sql else folder_sql);
+    const stmt = try preparePendingLocked("pending_embeddings", "model_id", folder_id != null, formats);
     defer _ = c.sqlite3_finalize(stmt);
     defer if (builtin.is_test) {
         pending_query_steps[0] += @intCast(c.sqlite3_stmt_status(stmt, c.SQLITE_STMTSTATUS_VM_STEP, 0));
@@ -3465,16 +3491,14 @@ pub fn ensureFingerprintAlgorithm(algorithm_key: []const u8) !i64 {
 }
 
 pub fn pendingFingerprintFiles(allocator: std.mem.Allocator, algorithm_id: i64, folder_id: ?i32, limit: usize) ![]PendingSemanticFile {
-    return pendingFingerprintFilesAfter(allocator, algorithm_id, folder_id, limit, 0);
+    return pendingFingerprintFilesAfter(allocator, algorithm_id, folder_id, limit, 0, .all);
 }
 
-pub fn pendingFingerprintFilesAfter(allocator: std.mem.Allocator, algorithm_id: i64, folder_id: ?i32, limit: usize, after_id: i32) ![]PendingSemanticFile {
+pub fn pendingFingerprintFilesAfter(allocator: std.mem.Allocator, algorithm_id: i64, folder_id: ?i32, limit: usize, after_id: i32, formats: PendingFormats) ![]PendingSemanticFile {
     lock();
     defer mutex.unlock();
     if (limit == 0) return allocator.alloc(PendingSemanticFile, 0);
-    const all_sql = "SELECT f.id,f.path,f.content_hash FROM pending_fingerprints p CROSS JOIN files f ON f.id=p.file_id WHERE p.algorithm_id=? AND p.file_id>? ORDER BY p.file_id LIMIT ?";
-    const folder_sql = "SELECT f.id,f.path,f.content_hash FROM pending_fingerprints p INDEXED BY idx_pending_fingerprints_folder CROSS JOIN files f ON f.id=p.file_id WHERE p.algorithm_id=? AND p.folder_id=? AND p.file_id>? ORDER BY p.file_id LIMIT ?";
-    const stmt = try prepareLocked(if (folder_id == null) all_sql else folder_sql);
+    const stmt = try preparePendingLocked("pending_fingerprints", "algorithm_id", folder_id != null, formats);
     defer _ = c.sqlite3_finalize(stmt);
     defer if (builtin.is_test) {
         pending_query_steps[1] += @intCast(c.sqlite3_stmt_status(stmt, c.SQLITE_STMTSTATUS_VM_STEP, 0));
@@ -3586,6 +3610,15 @@ fn publishFingerprint(algorithm_id: i64, file_id: i32, source_content_hash: i64,
     if (c.sqlite3_step(clear_failure) != c.SQLITE_DONE) return error.DeleteFailed;
     if (edges) |verified| try replaceAcousticEdgesLocked(algorithm_id, file_id, verified);
     try execLocked("COMMIT;");
+}
+
+/// Clears failures that core refinement recorded for formats it cannot
+/// decode, so host decoding retries them. Host failures use another code.
+pub fn clearCoreCompressedFailures() !void {
+    lock();
+    defer mutex.unlock();
+    try execLocked("DELETE FROM embedding_failures WHERE error_code='unsupported' AND file_id IN (SELECT f.id FROM files f WHERE NOT " ++ built_in_path_sql ++ ");" ++
+        "DELETE FROM fingerprint_failures WHERE error_code='decode' AND file_id IN (SELECT f.id FROM files f WHERE NOT " ++ built_in_path_sql ++ ");");
 }
 
 pub fn recordFingerprintFailure(algorithm_id: i64, file_id: i32, source_content_hash: i64, code: []const u8, detail: []const u8) !void {

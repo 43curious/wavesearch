@@ -21,6 +21,7 @@
 #define WS_CAP_SELECTS_REMOVE    (UINT64_C(1) << 11)
 #define WS_CAP_SELECTS_RENAME    (UINT64_C(1) << 12)
 #define WS_CAP_FILE_LOOKUP       (UINT64_C(1) << 6)
+#define WS_CAP_HOST_AUDIO        (UINT64_C(1) << 13)
 // Allocation-free, thread-safe, valid before init and after deinit. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -571,6 +572,47 @@ typedef struct {
     int64_t claim_until_ns;
     char path[1024];
 } WSWaveformWorkClaim;
+
+// Host-decoded refinement for formats the core cannot parse (MP3, AAC, FLAC,
+// Ogg, ...). Once enabled, core refinement leaves those files pending instead
+// of recording them as unsupported, and earlier such failures are retried.
+// The host lists one file at a time, decodes it once, and streams interleaved
+// Float32 PCM; the core derives the same fingerprint and CLAP input as for
+// WAV/AIFF and publishes both. See documentation/C_API.md.
+#define WS_HOST_AUDIO_ITEM_VERSION 1
+#define WS_HOST_AUDIO_FINGERPRINT 1u
+#define WS_HOST_AUDIO_SEMANTIC 2u
+
+typedef struct {
+    uint32_t struct_size;
+    uint32_t version;
+    int file_id;
+    uint32_t needs;
+    int64_t content_hash;
+    char path[1024];
+} WSHostAudioItem;
+
+typedef struct WSHostAudioSession WSHostAudioSession;
+
+int ws_host_audio_set_enabled(int enabled);
+// 1 with the next pending file after after_file_id, 0 when none, -1 on error.
+int ws_host_audio_next(int folder_id, int after_file_id, WSHostAudioItem *out);
+// NULL on error. Needs semantic only while a provider is loaded.
+WSHostAudioSession *ws_host_audio_begin(int file_id, int64_t content_hash,
+                                        uint32_t needs, int64_t frames,
+                                        uint32_t channels, uint32_t sample_rate);
+// 0; -2 when frames exceed the declared length (cancel and retry with the
+// counted length); -1 on any other error (cancel the session).
+int ws_host_audio_push(WSHostAudioSession *session, const float *interleaved,
+                       int64_t frames);
+// Publishes and frees the session: published WS_HOST_AUDIO_* bits, -2 when
+// fewer frames than declared arrived, or -1.
+int ws_host_audio_finish(WSHostAudioSession *session,
+                         uint64_t expected_generation);
+void ws_host_audio_cancel(WSHostAudioSession *session);
+// Records a file the host cannot decode; it is not retried until it changes.
+int ws_host_audio_fail(int file_id, int64_t content_hash, uint32_t needs,
+                       const char *detail);
 
 typedef struct {
     uint32_t struct_size;

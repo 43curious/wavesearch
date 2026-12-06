@@ -2,6 +2,7 @@ const std = @import("std");
 const manifest_mod = @import("model_manifest.zig");
 const tokenizer_mod = @import("tokenizer.zig");
 const clap_audio = @import("clap_audio.zig");
+const host_audio = @import("host_audio.zig");
 const onnx = @import("onnx_runtime.zig");
 const db = @import("db.zig");
 const cancellation = @import("cancellation.zig");
@@ -95,9 +96,11 @@ pub const Provider = struct {
         return self.embedAudioReader(&reader, cancel, output);
     }
 
-    /// Canonical mean pooling shared by indexing and the coverage baseline.
-    /// The caller owns a fresh reader and keeps its I/O alive through inference.
-    pub fn embedAudioReader(self: *Provider, reader: *clap_audio.WindowReader, cancel: ?cancellation.Token, output: []f32) !void {
+    /// Canonical mean pooling shared by file indexing, host-decoded audio and
+    /// the coverage baseline. `reader` yields canonical windows through
+    /// `next` (a `WindowReader` or `PcmStream.RenderedWindows`); the caller
+    /// keeps its input alive through inference.
+    pub fn embedAudioReader(self: *Provider, reader: anytype, cancel: ?cancellation.Token, output: []f32) !void {
         if (output.len != onnx.EMBEDDING_DIMENSION) return error.InvalidEmbeddingDimension;
         const waveform = try self.allocator.alloc(f32, clap_audio.WINDOW_SAMPLES);
         defer self.allocator.free(waveform);
@@ -226,7 +229,10 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         if (cancel.isCancelled()) return error.Cancelled;
         const remaining = if (max_files == 0) INDEX_BATCH_SIZE else @min(INDEX_BATCH_SIZE, max_files - result.attempted);
         if (remaining == 0) break;
-        const pending = try db.pendingSemanticFilesForModelAfter(allocator, provider.model_id, folder_id, remaining, cursor);
+        // With host decoding, compressed files wait for the host instead of
+        // being recorded as unsupported.
+        const formats: db.PendingFormats = if (host_audio.enabled()) .built_in else .all;
+        const pending = try db.pendingSemanticFilesForModelAfter(allocator, provider.model_id, folder_id, remaining, cursor, formats);
         defer db.freePendingSemanticFiles(allocator, pending);
         if (pending.len == 0) break;
         cursor = pending[pending.len - 1].id;

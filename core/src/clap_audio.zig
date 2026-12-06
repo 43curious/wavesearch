@@ -264,22 +264,33 @@ fn audioWindowStart(destination_frames: usize, count: usize, index: usize) usize
     return @intCast((@as(u128, index) * (destination_frames - WINDOW_SAMPLES)) / (count - 1));
 }
 
-fn renderWindow(allocator: std.mem.Allocator, input: Input, parsed: Parsed, destination_frames: usize, destination_start: usize, output: []f32, coefficients: ?[]const f32) !void {
+const SourceRange = struct { start: usize, count: usize };
+
+/// Source frames that one rendered window reads, including resampler taps.
+fn windowSourceRange(frames: usize, sample_rate: u32, destination_frames: usize, destination_start: usize) SourceRange {
     const is_short = destination_frames < WINDOW_SAMPLES;
-    var source_start: usize = 0;
-    var source_count = parsed.frames;
-    if (!is_short and parsed.format.sample_rate != SAMPLE_RATE) {
-        const first_base = sourceBase(destination_start, parsed.format.sample_rate, SAMPLE_RATE);
-        const last_base = sourceBase(destination_start + WINDOW_SAMPLES - 1, parsed.format.sample_rate, SAMPLE_RATE);
-        source_start = first_base -| FILTER_RADIUS;
-        source_count = @min(parsed.frames, last_base + FILTER_RADIUS + 2) - source_start;
-    } else if (!is_short and parsed.format.sample_rate == SAMPLE_RATE) {
-        source_start = destination_start;
-        source_count = WINDOW_SAMPLES;
+    if (!is_short and sample_rate != SAMPLE_RATE) {
+        const first_base = sourceBase(destination_start, sample_rate, SAMPLE_RATE);
+        const last_base = sourceBase(destination_start + WINDOW_SAMPLES - 1, sample_rate, SAMPLE_RATE);
+        const start = first_base -| FILTER_RADIUS;
+        return .{ .start = start, .count = @min(frames, last_base + FILTER_RADIUS + 2) - start };
     }
-    const mono = try decodeMonoRange(allocator, input, parsed, source_start, source_count);
+    if (!is_short) return .{ .start = destination_start, .count = WINDOW_SAMPLES };
+    return .{ .start = 0, .count = frames };
+}
+
+fn renderWindow(allocator: std.mem.Allocator, input: Input, parsed: Parsed, destination_frames: usize, destination_start: usize, output: []f32, coefficients: ?[]const f32) !void {
+    const range = windowSourceRange(parsed.frames, parsed.format.sample_rate, destination_frames, destination_start);
+    const mono = try decodeMonoRange(allocator, input, parsed, range.start, range.count);
     defer allocator.free(mono);
-    if (parsed.format.sample_rate == SAMPLE_RATE) {
+    try renderWindowFromMono(mono, range.start, parsed.frames, parsed.format.sample_rate, destination_frames, destination_start, output, coefficients);
+}
+
+/// Renders one canonical window from the mono source frames that
+/// `windowSourceRange` selects. File and host PCM inputs share this step.
+fn renderWindowFromMono(mono: []const f32, source_start: usize, frames: usize, sample_rate: u32, destination_frames: usize, destination_start: usize, output: []f32, coefficients: ?[]const f32) !void {
+    const is_short = destination_frames < WINDOW_SAMPLES;
+    if (sample_rate == SAMPLE_RATE) {
         const repeated = if (is_short) (WINDOW_SAMPLES / mono.len) * mono.len else WINDOW_SAMPLES;
         for (output, 0..) |*sample, i| {
             if (i % 1024 == 0) try query_cancel.check();
@@ -297,7 +308,7 @@ fn renderWindow(allocator: std.mem.Allocator, input: Input, parsed: Parsed, dest
             continue;
         }
         const destination_index = if (is_short) i % destination_frames else destination_start + i;
-        const value = resampleOne(mono, source_start, parsed.frames, destination_index, parsed.format.sample_rate, SAMPLE_RATE, is_short, table);
+        const value = resampleOne(mono, source_start, frames, destination_index, sample_rate, SAMPLE_RATE, is_short, table);
         if (!std.math.isFinite(value)) return error.NonFiniteSample;
         sample.* = int16CompatibilityRoundTrip(value);
     }
@@ -383,6 +394,187 @@ pub const FingerprintReader = struct {
         return count;
     }
 };
+
+/// Host-decoded PCM for formats the core cannot parse. Frames arrive in order
+/// and are downmixed like `decodeMonoInto`. Fingerprint samples and CLAP
+/// windows equal the file readers' output for the same mono source; buffers
+/// are bounded by one fingerprint chunk and the planned window ranges.
+pub const PcmStream = struct {
+    allocator: std.mem.Allocator,
+    frames: usize,
+    channels: u16,
+    sample_rate: u32,
+    received: usize = 0,
+    fingerprint: ?FingerprintState = null,
+    windows: ?WindowState = null,
+
+    const FingerprintState = struct {
+        output_count: usize,
+        output_start: usize = 0,
+        mono: std.ArrayList(f32) = .empty,
+        mono_start: usize = 0,
+        coefficients: ?[]f32,
+    };
+
+    const WindowState = struct {
+        destination_frames: usize,
+        count: usize,
+        starts: [MAX_AUDIO_WINDOWS]usize = @splat(0),
+        ranges: [MAX_AUDIO_WINDOWS]SourceRange = @splat(.{ .start = 0, .count = 0 }),
+        sources: [MAX_AUDIO_WINDOWS]std.ArrayList(f32) = @splat(.empty),
+        rendered: [MAX_AUDIO_WINDOWS]?[]f32 = @splat(null),
+        coefficients: ?[]f32,
+    };
+
+    /// Why `frames` at `sample_rate` cannot produce a v3 fingerprint, if so.
+    pub fn fingerprintLimit(frames: usize, sample_rate: u32) ?anyerror {
+        if (frames > @as(u64, sample_rate) * MAX_FINGERPRINT_SECONDS) return error.FingerprintDurationLimit;
+        if ((@as(u64, frames) * FINGERPRINT_SAMPLE_RATE) / sample_rate == 0) return error.EmptyAudio;
+        return null;
+    }
+
+    pub fn init(allocator: std.mem.Allocator, frames: usize, channels: u16, sample_rate: u32, want_fingerprint: bool, want_windows: bool) !PcmStream {
+        if (frames == 0 or channels == 0 or channels > MAX_CHANNELS or sample_rate == 0 or sample_rate > MAX_SAMPLE_RATE) return error.InvalidPcmContract;
+        var stream: PcmStream = .{ .allocator = allocator, .frames = frames, .channels = channels, .sample_rate = sample_rate };
+        errdefer stream.deinit();
+        if (want_fingerprint) {
+            if (fingerprintLimit(frames, sample_rate)) |err| return err;
+            stream.fingerprint = .{
+                .output_count = @intCast((@as(u64, frames) * FINGERPRINT_SAMPLE_RATE) / sample_rate),
+                .coefficients = if (sample_rate == FINGERPRINT_SAMPLE_RATE) null else try makePolyphaseTable(allocator, sample_rate, FINGERPRINT_SAMPLE_RATE),
+            };
+        }
+        if (want_windows) {
+            const destination_frames = try resampledFrameCount(frames, sample_rate, SAMPLE_RATE);
+            var state: WindowState = .{
+                .destination_frames = destination_frames,
+                .count = audioWindowCount(destination_frames),
+                .coefficients = if (sample_rate == SAMPLE_RATE) null else try makePolyphaseTable(allocator, sample_rate, SAMPLE_RATE),
+            };
+            for (0..state.count) |index| {
+                state.starts[index] = audioWindowStart(destination_frames, state.count, index);
+                state.ranges[index] = windowSourceRange(frames, sample_rate, destination_frames, state.starts[index]);
+            }
+            stream.windows = state;
+        }
+        return stream;
+    }
+
+    pub fn deinit(self: *PcmStream) void {
+        if (self.fingerprint) |*state| {
+            state.mono.deinit(self.allocator);
+            if (state.coefficients) |table| self.allocator.free(table);
+        }
+        if (self.windows) |*state| {
+            for (&state.sources) |*source| source.deinit(self.allocator);
+            for (state.rendered) |window| if (window) |samples| self.allocator.free(samples);
+            if (state.coefficients) |table| self.allocator.free(table);
+        }
+        self.* = undefined;
+    }
+
+    /// Appends interleaved frames. Pushing past the declared length fails
+    /// without consuming them, so the host can recount and start again. Any
+    /// other error leaves the stream unusable.
+    pub fn push(self: *PcmStream, interleaved: []const f32) !void {
+        try query_cancel.check();
+        if (interleaved.len % self.channels != 0) return error.InvalidPcmContract;
+        const count = interleaved.len / self.channels;
+        if (count > self.frames - self.received) return error.HostAudioLengthMismatch;
+        const first = self.received;
+        for (0..count) |frame| {
+            if (frame % 1024 == 0) try query_cancel.check();
+            var sum: f64 = 0;
+            for (interleaved[frame * self.channels ..][0..self.channels]) |value| {
+                if (!std.math.isFinite(value)) return error.NonFiniteSample;
+                sum += value;
+            }
+            const mono: f32 = @floatCast(sum / @as(f64, @floatFromInt(self.channels)));
+            const index = first + frame;
+            if (self.fingerprint) |*state| {
+                if (state.output_start < state.output_count) try state.mono.append(self.allocator, mono);
+            }
+            if (self.windows) |*state| {
+                for (state.ranges[0..state.count], state.sources[0..state.count], state.rendered[0..state.count]) |range, *source, rendered| {
+                    if (rendered == null and index >= range.start and index < range.start + range.count) try source.append(self.allocator, mono);
+                }
+            }
+        }
+        self.received += count;
+        if (self.windows) |*state| {
+            for (0..state.count) |index| {
+                if (state.rendered[index] != null or state.sources[index].items.len != state.ranges[index].count) continue;
+                const output = try self.allocator.alloc(f32, WINDOW_SAMPLES);
+                errdefer self.allocator.free(output);
+                try renderWindowFromMono(state.sources[index].items, state.ranges[index].start, self.frames, self.sample_rate, state.destination_frames, state.starts[index], output, state.coefficients);
+                state.rendered[index] = output;
+                state.sources[index].clearAndFree(self.allocator);
+            }
+        }
+    }
+
+    pub fn complete(self: *const PcmStream) bool {
+        return self.received == self.frames;
+    }
+
+    /// Writes the next available 16 kHz fingerprint samples, as
+    /// `FingerprintReader.next` would. Returns 0 until more frames arrive and
+    /// after the timeline ends.
+    pub fn nextFingerprint(self: *PcmStream, output: []f32) !usize {
+        try query_cancel.check();
+        const state = &(self.fingerprint orelse return 0);
+        if (output.len == 0 or output.len > FingerprintReader.max_chunk) return error.InvalidWindowSize;
+        if (state.output_start == state.output_count) return 0;
+        const end = @min(state.output_count, state.output_start + output.len);
+        const first = fingerprintChunkStart(state.output_start, self.sample_rate, state.coefficients != null);
+        const last = if (end == state.output_count) self.frames else if (state.coefficients == null) end else @min(self.frames, sourceBase(end - 1, self.sample_rate, FINGERPRINT_SAMPLE_RATE) + FILTER_RADIUS + 2);
+        if (last > self.received) return 0;
+        const mono = state.mono.items[first - state.mono_start .. last - state.mono_start];
+        for (output[0 .. end - state.output_start], state.output_start..) |*destination, index| {
+            if (index % 1024 == 0) try query_cancel.check();
+            const value = if (state.coefficients) |table| resampleOne(mono, first, self.frames, index, self.sample_rate, FINGERPRINT_SAMPLE_RATE, false, table) else mono[index - first];
+            if (!std.math.isFinite(value)) return error.NonFiniteSample;
+            destination.* = int16CompatibilityRoundTrip(value);
+        }
+        const produced = end - state.output_start;
+        state.output_start = end;
+        // Later chunks start no earlier, so earlier source frames can go.
+        const keep_from = if (end == state.output_count) last else fingerprintChunkStart(end, self.sample_rate, state.coefficients != null);
+        const drop = keep_from - state.mono_start;
+        if (drop > 0) {
+            std.mem.copyForwards(f32, state.mono.items[0 .. state.mono.items.len - drop], state.mono.items[drop..]);
+            state.mono.shrinkRetainingCapacity(state.mono.items.len - drop);
+            state.mono_start = keep_from;
+        }
+        return produced;
+    }
+
+    /// Iterates rendered windows in `WindowReader.next` order once complete.
+    pub fn windowReader(self: *const PcmStream) !RenderedWindows {
+        const state = &(self.windows orelse return error.InvalidPcmContract);
+        if (!self.complete()) return error.HostAudioLengthMismatch;
+        for (state.rendered[0..state.count]) |window| if (window == null) return error.TruncatedAudio;
+        return .{ .windows = state.rendered[0..state.count] };
+    }
+
+    pub const RenderedWindows = struct {
+        windows: []const ?[]f32,
+        next_window: usize = 0,
+
+        pub fn next(self: *RenderedWindows, output: []f32) !bool {
+            try query_cancel.check();
+            if (output.len != WINDOW_SAMPLES) return error.InvalidWindowSize;
+            if (self.next_window >= self.windows.len) return false;
+            @memcpy(output, self.windows[self.next_window].?);
+            self.next_window += 1;
+            return true;
+        }
+    };
+};
+
+fn fingerprintChunkStart(output_start: usize, sample_rate: u32, resampled: bool) usize {
+    return if (resampled) sourceBase(output_start, sample_rate, FINGERPRINT_SAMPLE_RATE) -| FILTER_RADIUS else output_start;
+}
 
 /// Compatibility helper for legacy waveform clients needing a PCM array.
 /// Acoustic extraction uses FingerprintReader directly and never calls this.
@@ -1267,4 +1459,101 @@ test "full streaming decode equals canonical PCM across rates, chunks and fracti
         }
         values[values.len - 1] = pcm[pcm.len - 1];
     }
+}
+
+test "host PCM stream matches file fingerprint samples and CLAP windows" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const Case = struct { rate: u32, frames: usize, push: usize, chunk: usize };
+    const cases = [_]Case{
+        .{ .rate = 8000, .frames = 26_417, .push = 777, .chunk = 8192 },
+        .{ .rate = 16000, .frames = 40_001, .push = 4096, .chunk = 17 },
+        .{ .rate = 44100, .frames = 1_000_003, .push = 32_768, .chunk = 8192 },
+        .{ .rate = 48000, .frames = 501_001, .push = 9_999, .chunk = 4096 },
+    };
+    var random = std.Random.DefaultPrng.init(4211);
+    for (cases) |case| {
+        const pcm = try allocator.alloc(f32, case.frames * 2);
+        defer allocator.free(pcm);
+        const values = try allocator.alloc(f64, pcm.len);
+        defer allocator.free(values);
+        for (pcm, values) |*sample, *value| {
+            sample.* = random.random().float(f32) * 1.6 - 0.8;
+            value.* = sample.*;
+        }
+        const wav = try makeTestWav(allocator, .{ .encoding = .float, .bits = 32, .channels = 2, .rate = case.rate }, values);
+        defer allocator.free(wav);
+        try tmp.dir.writeFile(io, .{ .sub_path = "host.wav", .data = wav });
+        const path = try tmp.dir.realPathFileAlloc(io, "host.wav", allocator);
+        defer allocator.free(path);
+
+        var expected: std.ArrayList(f32) = .empty;
+        defer expected.deinit(allocator);
+        var buffer: [FingerprintReader.max_chunk]f32 = undefined;
+        {
+            var reader = try FingerprintReader.initFile(allocator, io, path);
+            defer reader.deinit();
+            while (true) {
+                const count = try reader.next(buffer[0..case.chunk]);
+                if (count == 0) break;
+                try expected.appendSlice(allocator, buffer[0..count]);
+            }
+        }
+
+        var stream = try PcmStream.init(allocator, case.frames, 2, case.rate, true, true);
+        defer stream.deinit();
+        var actual: std.ArrayList(f32) = .empty;
+        defer actual.deinit(allocator);
+        var offset: usize = 0;
+        while (offset < case.frames) {
+            const count = @min(case.push, case.frames - offset);
+            try stream.push(pcm[offset * 2 ..][0 .. count * 2]);
+            offset += count;
+            while (true) {
+                const produced = try stream.nextFingerprint(buffer[0..case.chunk]);
+                if (produced == 0) break;
+                try actual.appendSlice(allocator, buffer[0..produced]);
+            }
+            // The fingerprint buffer holds one chunk's source, not the file.
+            try std.testing.expect(stream.fingerprint.?.mono.items.len <= case.push + 2 * case.chunk * case.rate / FINGERPRINT_SAMPLE_RATE + 2 * FILTER_RADIUS + 4);
+        }
+        try std.testing.expect(stream.complete());
+        try std.testing.expectEqualSlices(f32, expected.items, actual.items);
+        try std.testing.expectError(error.HostAudioLengthMismatch, stream.push(pcm[0..2]));
+
+        var file_windows = try WindowReader.initFile(allocator, io, path);
+        defer file_windows.deinit();
+        var host_windows = try stream.windowReader();
+        const left = try allocator.alloc(f32, WINDOW_SAMPLES);
+        defer allocator.free(left);
+        const right = try allocator.alloc(f32, WINDOW_SAMPLES);
+        defer allocator.free(right);
+        var windows: usize = 0;
+        while (try file_windows.next(left)) : (windows += 1) {
+            try std.testing.expect(try host_windows.next(right));
+            try std.testing.expectEqualSlices(f32, left, right);
+        }
+        try std.testing.expect(!try host_windows.next(right));
+        try std.testing.expectEqual(audioWindowCount(try resampledFrameCount(case.frames, case.rate, SAMPLE_RATE)), windows);
+    }
+}
+
+test "host PCM stream rejects invalid contracts before consuming frames" {
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(error.InvalidPcmContract, PcmStream.init(allocator, 0, 1, 48000, true, true));
+    try std.testing.expectError(error.FingerprintDurationLimit, PcmStream.init(allocator, 8000 * MAX_FINGERPRINT_SECONDS + 1, 1, 8000, true, false));
+    try std.testing.expectError(error.EmptyAudio, PcmStream.init(allocator, 1, 1, 48000, true, false));
+    var stream = try PcmStream.init(allocator, 4, 2, 48000, false, true);
+    defer stream.deinit();
+    try std.testing.expectError(error.InvalidPcmContract, stream.push(&.{ 0.1, 0.2, 0.3 }));
+    try std.testing.expectError(error.NonFiniteSample, stream.push(&.{ 0.1, std.math.nan(f32) }));
+    try std.testing.expectError(error.HostAudioLengthMismatch, stream.windowReader());
+    try stream.push(&.{ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8 });
+    var windows = try stream.windowReader();
+    const output = try allocator.alloc(f32, WINDOW_SAMPLES);
+    defer allocator.free(output);
+    try std.testing.expect(try windows.next(output));
+    try std.testing.expect(!try windows.next(output));
 }

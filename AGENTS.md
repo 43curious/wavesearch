@@ -89,6 +89,10 @@ against the implementation before relying on them.
   retain the previous bundle when repairing. Open artifacts and checksum receipts
   in nonblocking mode and check the opened descriptor is a regular file before
   reading. See [model setup](core/models/README.md).
+- Compressed library files are refined from host-decoded PCM through
+  `clap_audio.PcmStream`, which must stay byte-identical to the core's WAV/AIFF
+  fingerprint and CLAP window readers. See
+  [host-decoded refinement](documentation/C_API.md#host-decoded-refinement).
 - Publish frequently changing scan/refinement status through
   `IndexingProgress`, not `AppStore`, so progress does not redraw results.
 - Keep temporary preview ranges in `PlayerController` so waveform selection,

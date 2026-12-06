@@ -34,7 +34,10 @@ source strength and complete-byte duplicate verification. See
   families remain the UI's primary similarity signal.
 - Built-in acoustic decoding supports WAV and uncompressed AIFF/AIFC. The
   `ws_search_by_example_pcm` ABI supports finite host-decoded PCM from optional
-  MP3/FLAC/AAC decoders without making codecs core dependencies.
+  MP3/FLAC/AAC decoders without making codecs core dependencies. The macOS app
+  also fingerprints compressed library files by decoding them once with
+  AVFoundation through [host-decoded refinement](documentation/C_API.md#host-decoded-refinement);
+  the same PCM yields the same fingerprint as a WAV of it.
 
 The macOS app accepts one external audio file through the chooser or a drop
 onto the search bar. **Find Similar Sounds** on an indexed result instead uses

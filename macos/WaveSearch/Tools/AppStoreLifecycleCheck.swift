@@ -89,6 +89,7 @@ struct AppStoreLifecycleCheck {
         try await editorClipboardPublication()
         try await previewPlaybackChecks()
         try await externalAudioExamples()
+        try await hostDecodedRefinement()
         try await liveLibrarySmokeTest()
         try await refinementProgressesBeforeWaveformBacklogDrains()
         try await waveformDragExportsRealSelectionURL()
@@ -808,6 +809,85 @@ struct AppStoreLifecycleCheck {
         await store.waitForSearch()
         precondition(store.results.map(\.id) == files.map(\.id) && !store.canBrowseMore, "Pages were missing or duplicated")
         await store.shutdown()
+    }
+
+    /// Compressed library files are decoded once by AVFoundation and refined
+    /// by the core like WAV: a lossless M4A copy matches its WAV source, and
+    /// an undecodable file is recorded once instead of blocking the queue.
+    private static func hostDecodedRefinement() async throws {
+        var codec = kAudioFormatAppleLossless
+        var size: UInt32 = 0
+        let codecs = [kAudioFormatProperty_Encoders, kAudioFormatProperty_Decoders].allSatisfy { property in
+            AudioFormatGetPropertyInfo(property, UInt32(MemoryLayout.size(ofValue: codec)), &codec, &size) == noErr && size > 0
+        }
+        guard codecs else {
+            if CommandLine.arguments.contains("--native-codecs") {
+                FileHandle.standardError.write(Data("FAIL: ALAC codecs unavailable for host-decoded refinement\n".utf8))
+                exit(2)
+            }
+            print("SKIP: host-decoded refinement needs ALAC codecs; use --native-codecs to require them")
+            return
+        }
+        let suite = "wavesearch-host-audio-\(UUID().uuidString)"
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wavesearch-host-audio-\(UUID().uuidString)")
+        let sounds = root.appendingPathComponent("library")
+        try FileManager.default.createDirectory(at: sounds, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let wav = sounds.appendingPathComponent("source.wav")
+        try await Task.detached {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 144000)!
+            buffer.frameLength = buffer.frameCapacity
+            for frame in 0..<Int(buffer.frameLength) {
+                let t = Double(frame) / 48000
+                let phase = 2 * Double.pi * (180 * t + 900 * t * t)
+                let value = Float(0.3 * sin(phase) + 0.2 * sin(phase * 1.71))
+                buffer.floatChannelData![0][frame] = value
+                buffer.floatChannelData![1][frame] = -value * 0.5
+            }
+            for (url, format) in [(wav, kAudioFormatLinearPCM), (sounds.appendingPathComponent("copy.m4a"), kAudioFormatAppleLossless)] {
+                var settings: [String: Any] = [AVFormatIDKey: format, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2]
+                settings[format == kAudioFormatLinearPCM ? AVLinearPCMBitDepthKey : AVEncoderBitDepthHintKey] = 16
+                let file = try AVAudioFile(forWriting: url, settings: settings)
+                try file.write(from: buffer)
+            }
+            try Data("not an MP3".utf8).write(to: sounds.appendingPathComponent("broken.mp3"))
+        }.value
+        await AudioAnalysisRepository.shared.resume()
+        BlockingWorkRegistry.hostFiles.resume()
+        let store = AppStore(storageDirectory: root.appendingPathComponent("catalog"), preferences: preferences, startsRefinement: false, watchesLibraries: false)
+        store.bootstrap()
+        await store.waitUntilStarted()
+        store.addFolder(at: sounds)
+        await store.waitForLibraryChange()
+        await store.waitForIndexing()
+        precondition(store.folders.count == 1 && store.folders[0].fileCount == 3,
+                     store.lastBackendError ?? "Host-decoding fixture indexing failed")
+        let outcomes = await Task.detached { () -> [HostAudioRefinement.Outcome] in
+            precondition(HostAudioRefinement.enable(), ifBackendError() ?? "Could not enable host decoding")
+            precondition(ws_acoustic_index_pending(-1, 0) == 1, "The core should refine only the WAV")
+            var outcomes: [HostAudioRefinement.Outcome] = []
+            while outcomes.count < 4 {
+                let outcome = HostAudioRefinement.step(folderID: -1, expectedGeneration: ws_refinement_generation())
+                outcomes.append(outcome)
+                if outcome != .resolved { break }
+            }
+            return outcomes
+        }.value
+        precondition(outcomes == [.resolved, .resolved, .idle], "Unexpected host-decoding outcomes: \(outcomes)")
+        var status = WSAcousticStatus()
+        status.struct_size = UInt32(MemoryLayout<WSAcousticStatus>.size)
+        precondition(ws_acoustic_status(&status) == 0 && status.indexed_count == 2 &&
+                     status.pending_count == 0 && status.failed_count == 1,
+                     "Host decoding should fingerprint the M4A and record the broken MP3 once")
+        store.searchByExample(url: wav)
+        await store.waitForSearch()
+        precondition(store.lastBackendError == nil && Set(store.results.map(\.name)) == ["source.wav", "copy.m4a"],
+                     store.lastBackendError ?? "The lossless M4A copy did not match its WAV source")
+        await store.shutdown()
+        print("PASS: host-decoded refinement fingerprints compressed files once and records undecodable ones")
     }
 
     private static func externalAudioExamples() async throws {

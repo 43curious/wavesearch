@@ -6,6 +6,7 @@ const clap_provider = @import("clap_provider.zig");
 const cancellation = @import("cancellation.zig");
 const ranking = @import("ranking.zig");
 const clap_audio = @import("clap_audio.zig");
+const host_audio = @import("host_audio.zig");
 const query_cancel = @import("query.zig");
 
 const CANDIDATE_LIMIT: usize = 128;
@@ -50,7 +51,10 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     while (max_files == 0 or remaining > 0) {
         if (cancel.isCancelled()) return error.Cancelled;
         const batch_size = if (max_files == 0) @as(usize, 16) else @min(remaining, 16);
-        const files = try db.pendingFingerprintFilesAfter(allocator, algorithm_id, folder_id, batch_size, cursor);
+        // With host decoding, compressed files wait for the host instead of
+        // failing here; they stay pending, so groups rebuild after them.
+        const formats: db.PendingFormats = if (host_audio.enabled()) .built_in else .all;
+        const files = try db.pendingFingerprintFilesAfter(allocator, algorithm_id, folder_id, batch_size, cursor, formats);
         defer db.freePendingSemanticFiles(allocator, files);
         if (files.len == 0) break;
         cursor = files[files.len - 1].id;
@@ -70,27 +74,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
             };
             defer allocator.free(landmarks);
             if (cancel.isCancelled()) return error.Cancelled;
-            const blob = try fingerprint.serialize(allocator, landmarks);
-            defer allocator.free(blob);
-            const selected = try fingerprint.selectors(allocator, landmarks);
-            defer allocator.free(selected);
-            const neighbors = try searchLandmarks(allocator, landmarks, folder_id, EDGE_CANDIDATE_LIMIT);
-            defer allocator.free(neighbors);
-            var edges: std.ArrayList(db.AcousticEdge) = .empty;
-            defer edges.deinit(allocator);
-            for (neighbors) |neighbor| {
-                if (neighbor.candidate.file_id == file.id or neighbor.fingerprint_votes < 6 or neighbor.fingerprint_score_ppm < 120_000) continue;
-                try edges.append(allocator, .{
-                    .other_file_id = neighbor.candidate.file_id,
-                    .score_ppm = neighbor.fingerprint_score_ppm,
-                    .aligned = neighbor.fingerprint_votes,
-                });
-            }
-            if (cancel.isCancelled()) return error.Cancelled;
-            db.upsertFingerprintWithEdges(algorithm_id, file.id, file.source_content_hash, blob, selected, edges.items) catch |err| {
-                if (err == error.StaleContentHash or err == error.FileNotFound) continue;
-                return err;
-            };
+            if (!try publishLandmarks(allocator, algorithm_id, file.id, file.source_content_hash, landmarks, folder_id, cancel)) continue;
             groups_dirty = true;
             result.successful += 1;
             if (max_files != 0) remaining -= 1;
@@ -98,15 +82,44 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     }
     // Bounded background calls leave dirty groups hidden until the queue is
     // drained. This avoids a corpus-wide union-find rebuild after every file.
-    var scope_drained = true;
-    if (max_files != 0) {
-        const pending = try db.pendingFingerprintFiles(allocator, algorithm_id, folder_id, 1);
-        defer db.freePendingSemanticFiles(allocator, pending);
-        scope_drained = pending.len == 0;
-    }
-    if (scope_drained and (groups_dirty or try db.acousticGroupsDirty(algorithm_id)))
-        try db.rebuildAcousticGroups(allocator, algorithm_id);
+    if (max_files == 0) {
+        if (groups_dirty or try db.acousticGroupsDirty(algorithm_id)) try db.rebuildAcousticGroups(allocator, algorithm_id);
+    } else try rebuildGroupsIfDrained(allocator, algorithm_id, folder_id);
     return result;
+}
+
+/// Publishes a file's landmarks with its verified duplicate edges. Returns
+/// false when the file changed or vanished, leaving it pending.
+pub fn publishLandmarks(allocator: std.mem.Allocator, algorithm_id: i64, file_id: i32, source_content_hash: i64, landmarks: []const fingerprint.Landmark, folder_id: ?i32, cancel: cancellation.Token) !bool {
+    const blob = try fingerprint.serialize(allocator, landmarks);
+    defer allocator.free(blob);
+    const selected = try fingerprint.selectors(allocator, landmarks);
+    defer allocator.free(selected);
+    const neighbors = try searchLandmarks(allocator, landmarks, folder_id, EDGE_CANDIDATE_LIMIT);
+    defer allocator.free(neighbors);
+    var edges: std.ArrayList(db.AcousticEdge) = .empty;
+    defer edges.deinit(allocator);
+    for (neighbors) |neighbor| {
+        if (neighbor.candidate.file_id == file_id or neighbor.fingerprint_votes < 6 or neighbor.fingerprint_score_ppm < 120_000) continue;
+        try edges.append(allocator, .{
+            .other_file_id = neighbor.candidate.file_id,
+            .score_ppm = neighbor.fingerprint_score_ppm,
+            .aligned = neighbor.fingerprint_votes,
+        });
+    }
+    if (cancel.isCancelled()) return error.Cancelled;
+    db.upsertFingerprintWithEdges(algorithm_id, file_id, source_content_hash, blob, selected, edges.items) catch |err| {
+        if (err == error.StaleContentHash or err == error.FileNotFound) return false;
+        return err;
+    };
+    return true;
+}
+
+/// Rebuilds hidden duplicate groups once no file in scope awaits a fingerprint.
+pub fn rebuildGroupsIfDrained(allocator: std.mem.Allocator, algorithm_id: i64, folder_id: ?i32) !void {
+    const pending = try db.pendingFingerprintFiles(allocator, algorithm_id, folder_id, 1);
+    defer db.freePendingSemanticFiles(allocator, pending);
+    if (pending.len == 0 and try db.acousticGroupsDirty(algorithm_id)) try db.rebuildAcousticGroups(allocator, algorithm_id);
 }
 
 pub fn searchPcm(allocator: std.mem.Allocator, samples: []const f32, frames: usize, channels: u16, sample_rate: u32, folder_id: ?i32, max: usize) ![]SearchResult {
@@ -278,7 +291,7 @@ fn reciprocalRank(rank: usize) u64 {
     return RRF_SCALE / (RRF_OFFSET + @as(u64, @intCast(rank)) + 1);
 }
 
-fn isTerminalAudioError(err: anyerror) bool {
+pub fn isTerminalAudioError(err: anyerror) bool {
     return switch (err) {
         error.FileTooLarge,
         error.TruncatedWav,

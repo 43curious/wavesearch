@@ -7,6 +7,7 @@ const semantic = @import("semantic.zig");
 const vector = @import("vector.zig");
 const clap_provider = @import("clap_provider.zig");
 const acoustic = @import("acoustic.zig");
+const host_audio = @import("host_audio.zig");
 const fingerprint = @import("fingerprint.zig");
 const clap_audio = @import("clap_audio.zig");
 const operations = @import("operations.zig");
@@ -33,6 +34,7 @@ pub const WSOperationStatus = types.WSOperationStatus;
 pub const WSIntegrityReport = types.WSIntegrityReport;
 pub const WSWaveformWorkItem = types.WSWaveformWorkItem;
 pub const WSWaveformWorkClaim = types.WSWaveformWorkClaim;
+pub const WSHostAudioItem = types.WSHostAudioItem;
 pub const WSWaveformCacheStatus = types.WSWaveformCacheStatus;
 pub const WSWaveformAnalyzerConfig = types.WSWaveformAnalyzerConfig;
 pub const WSWaveformPCMBuffer = types.WSWaveformPCMBuffer;
@@ -53,7 +55,7 @@ pub export fn ws_capabilities() u64 {
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
         c.WS_CAP_EXTERNAL_SEMANTIC | c.WS_CAP_CLAP |
-        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME;
+        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO;
 }
 
 fn lockMutations() void {
@@ -1468,6 +1470,124 @@ pub export fn ws_waveform_work_claim(out: ?*WSWaveformWorkItem) c_int {
     const length = @min(item.path.len, result.path.len - 1);
     @memcpy(result.path[0..length], item.path[0..length]);
     return 1;
+}
+
+pub export fn ws_host_audio_set_enabled(enabled: c_int) c_int {
+    lockMutations();
+    defer mutation_mutex.unlock();
+    host_audio.setEnabled(enabled != 0) catch |err| {
+        setLastError(err);
+        return -1;
+    };
+    return 0;
+}
+
+pub export fn ws_host_audio_next(folder_id: c_int, after_file_id: c_int, out: ?*WSHostAudioItem) c_int {
+    const result = out orelse {
+        setLastErrorMessage("NullHostAudioItem");
+        return -1;
+    };
+    if (result.struct_size < @sizeOf(WSHostAudioItem) or folder_id < -1 or after_file_id < 0) {
+        setLastErrorMessage("InvalidHostAudioArguments");
+        return -1;
+    }
+    var after = after_file_id;
+    while (true) {
+        var item = host_audio.next(allocator, if (folder_id == -1) null else folder_id, after) catch |err| {
+            setLastError(err);
+            return -1;
+        } orelse return 0;
+        defer item.deinit(allocator);
+        after = item.file_id;
+        if (item.path.len >= result.path.len) {
+            // A truncated path would name another file; nothing can decode it.
+            lockMutations();
+            defer mutation_mutex.unlock();
+            host_audio.fail(allocator, item.file_id, item.content_hash, item.needs, "PathTooLong") catch |err| {
+                setLastError(err);
+                return -1;
+            };
+            continue;
+        }
+        result.* = std.mem.zeroes(WSHostAudioItem);
+        result.struct_size = @sizeOf(WSHostAudioItem);
+        result.version = types.WS_HOST_AUDIO_ITEM_VERSION;
+        result.file_id = item.file_id;
+        result.needs = @bitCast(item.needs);
+        result.content_hash = item.content_hash;
+        @memcpy(result.path[0..item.path.len], item.path);
+        return 1;
+    }
+}
+
+pub export fn ws_host_audio_begin(file_id: c_int, content_hash: i64, needs: u32, frames: i64, channels: u32, sample_rate: u32) ?*anyopaque {
+    if (file_id <= 0 or frames <= 0 or channels == 0 or channels > std.math.maxInt(u16) or needs & ~(types.WS_HOST_AUDIO_FINGERPRINT | types.WS_HOST_AUDIO_SEMANTIC) != 0) {
+        setLastErrorMessage("InvalidPcmContract");
+        return null;
+    }
+    const session = host_audio.Session.create(allocator, file_id, content_hash, @bitCast(needs), @intCast(frames), @intCast(channels), sample_rate) catch |err| {
+        setLastError(err);
+        return null;
+    };
+    return session;
+}
+
+/// Returns 0, -1 on error, or -2 when the frames exceed the declared length.
+pub export fn ws_host_audio_push(session: ?*anyopaque, interleaved: ?[*]const f32, frames: i64) c_int {
+    const self: *host_audio.Session = @ptrCast(@alignCast(session orelse {
+        setLastErrorMessage("NullHostAudioSession");
+        return -1;
+    }));
+    if (frames < 0 or (frames > 0 and interleaved == null) or @as(u64, @intCast(@max(frames, 0))) > std.math.maxInt(usize) / @as(usize, self.stream.channels)) {
+        setLastErrorMessage("InvalidPcmContract");
+        return -1;
+    }
+    const samples: []const f32 = if (frames == 0) &.{} else interleaved.?[0 .. @as(usize, @intCast(frames)) * self.stream.channels];
+    self.push(samples) catch |err| {
+        setLastError(err);
+        return if (err == error.HostAudioLengthMismatch) -2 else -1;
+    };
+    return 0;
+}
+
+/// Publishes and frees the session. Returns the published WS_HOST_AUDIO_*
+/// bits, -1 on error, or -2 when fewer frames than declared arrived.
+pub export fn ws_host_audio_finish(session: ?*anyopaque, expected_generation: u64) c_int {
+    const self: *host_audio.Session = @ptrCast(@alignCast(session orelse {
+        setLastErrorMessage("NullHostAudioSession");
+        return -1;
+    }));
+    defer self.destroy();
+    lockMutations();
+    defer mutation_mutex.unlock();
+    const published = self.finish(expected_generation) catch |err| {
+        setLastError(err);
+        return if (err == error.HostAudioLengthMismatch) -2 else -1;
+    };
+    if (published.semantic) {
+        semantic.reset();
+        packSemanticBlocks();
+    }
+    return @intCast(@as(u32, @bitCast(published)));
+}
+
+pub export fn ws_host_audio_cancel(session: ?*anyopaque) void {
+    const self: *host_audio.Session = @ptrCast(@alignCast(session orelse return));
+    self.destroy();
+}
+
+pub export fn ws_host_audio_fail(file_id: c_int, content_hash: i64, needs: u32, detail: ?[*:0]const u8) c_int {
+    if (file_id <= 0 or needs & ~(types.WS_HOST_AUDIO_FINGERPRINT | types.WS_HOST_AUDIO_SEMANTIC) != 0) {
+        setLastErrorMessage("InvalidHostAudioArguments");
+        return -1;
+    }
+    lockMutations();
+    defer mutation_mutex.unlock();
+    host_audio.fail(allocator, file_id, content_hash, @bitCast(needs), if (detail) |text| std.mem.span(text) else "HostDecodeFailed") catch |err| {
+        setLastError(err);
+        return -1;
+    };
+    return 0;
 }
 
 pub export fn ws_waveform_work_claim_v2(out: ?*WSWaveformWorkClaim) c_int {

@@ -229,9 +229,10 @@ verified `muzaiten/clap-htsat-base-onnx` pack and a dynamically loaded ONNX
 Runtime. Lexical search remains available during installation and when the
 provider is absent or cannot load. The pinned macOS runtime requires Apple silicon.
 
-Built-in semantic indexing supports WAV and uncompressed AIFF/AIFC.
-Host-decoded compressed audio can use the interleaved-PCM search API;
-unsupported formats retain lexical indexing and search.
+The core decodes WAV and uncompressed AIFF/AIFC. The macOS app decodes MP3,
+AAC, FLAC and other formats AVFoundation reads once each, so they also receive
+fingerprints and semantic embeddings. Files nothing can decode retain lexical
+indexing and search.
 
 Read the [model setup and integrity contract](core/models/README.md) for paths,
 environment variables, and limitations, and review

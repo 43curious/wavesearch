@@ -185,6 +185,10 @@ final class BackgroundRefinementCoordinator {
 
     private func run() async {
         defer { if isRunning { worker = nil } }
+        // Compressed files wait for host decoding instead of failing in the core.
+        if await !Task.detached(priority: .background, operation: { HostAudioRefinement.enable() }).value {
+            lastError = ifBackendError() ?? String(localized: "Compressed audio refinement is unavailable")
+        }
         while isRunning, !Task.isCancelled {
             await probeSemanticAvailabilityIfNeeded()
             guard isRunning, !Task.isCancelled, let stateProvider, let folderProvider else { return }
@@ -477,7 +481,8 @@ final class BackgroundRefinementCoordinator {
         guard !Task.isCancelled, let folderID = schedule.nextFolder(for: .acoustic, from: folderIDs) else { return 0 }
         let expectedGeneration = ws_refinement_generation()
         let outcome = await Task.detached(priority: .background) { () -> (Int32, Int64?, String?) in
-            let result = ws_acoustic_index_pending_v2(folderID, 1, expectedGeneration)
+            var result = ws_acoustic_index_pending_v2(folderID, 1, expectedGeneration)
+            if result == 0 { result = Self.hostAudioStep(folderID: folderID, expectedGeneration: expectedGeneration) }
             var status = WSAcousticStatus()
             status.struct_size = UInt32(MemoryLayout<WSAcousticStatus>.size)
             let pending = ws_acoustic_status(&status) == 0 ? status.pending_count : nil
@@ -509,7 +514,8 @@ final class BackgroundRefinementCoordinator {
         guard let folderID = schedule.nextFolder(for: .semantic, from: folderIDs) else { return 0 }
         let expectedGeneration = ws_refinement_generation()
         let outcome = await Task.detached(priority: .background) { () -> (Int32, Int64?, String?) in
-            let result = ws_clap_index_pending_v2(folderID, 1, expectedGeneration)
+            var result = ws_clap_index_pending_v2(folderID, 1, expectedGeneration)
+            if result == 0 { result = Self.hostAudioStep(folderID: folderID, expectedGeneration: expectedGeneration) }
             var status = WSSemanticStatus()
             status.struct_size = UInt32(MemoryLayout<WSSemanticStatus>.size)
             let pending = ws_semantic_status(&status) == 0 ? status.pending_count : nil
@@ -531,6 +537,17 @@ final class BackgroundRefinementCoordinator {
         }
         // One-file calls can also resolve a terminal failure without a ready result.
         return outcome.0 >= 0 ? min(1, max(Int64(outcome.0), pendingBefore - (outcome.1 ?? pendingBefore))) : 0
+    }
+
+    /// When the core finds no WAV/AIFF work, decodes one compressed file;
+    /// one decode serves both its fingerprint and its embedding. Returns the
+    /// core step's convention: 1 for progress, 0 for none, -1 on error.
+    private nonisolated static func hostAudioStep(folderID: Int32, expectedGeneration: UInt64) -> Int32 {
+        switch HostAudioRefinement.step(folderID: folderID, expectedGeneration: expectedGeneration) {
+        case .resolved: return 1
+        case .idle, .deferred, .cancelled: return 0
+        case .failed: return -1
+        }
     }
 
     private func ensureSemanticProvider() async -> Bool {

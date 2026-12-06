@@ -13,6 +13,7 @@ const clap_provider = @import("clap_provider.zig");
 const sync = @import("sync.zig");
 const fingerprint = @import("fingerprint.zig");
 const acoustic = @import("acoustic.zig");
+const host_audio = @import("host_audio.zig");
 const waveform = @import("waveform.zig");
 const operations = @import("operations.zig");
 const c = db.c;
@@ -156,6 +157,7 @@ test "renaming annotations merges exact duplicates and retains unresolved refere
     var original = try std.json.parseFromSlice(selects.Document, allocator, before, .{});
     defer original.deinit();
     try std.testing.expect(main_c.ws_capabilities() & abi_c.WS_CAP_SELECTS_RENAME != 0);
+    try std.testing.expect(main_c.ws_capabilities() & abi_c.WS_CAP_HOST_AUDIO != 0);
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_selects_rename_v1(abi_c.WS_SELECTS_TAG, "Old 雨", "New 東京"));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_selects_rename_v1(abi_c.WS_SELECTS_COLLECTION, "Old", "New"));
     try db.selectsRename(.tag, "café", "Only NFC");
@@ -1629,11 +1631,11 @@ test "semantic failures resume invalidate and remain isolated by model revision"
     defer db.freePendingSemanticFiles(allocator, pending);
     try std.testing.expectEqual(@as(usize, 1), pending.len);
     try std.testing.expectEqual(b_id, pending[0].id);
-    const after_a = try db.pendingSemanticFilesForModelAfter(allocator, revision_one, null, 10, a_id);
+    const after_a = try db.pendingSemanticFilesForModelAfter(allocator, revision_one, null, 10, a_id, .all);
     defer db.freePendingSemanticFiles(allocator, after_a);
     try std.testing.expectEqual(@as(usize, 1), after_a.len);
     try std.testing.expectEqual(b_id, after_a[0].id);
-    const after_b = try db.pendingSemanticFilesForModelAfter(allocator, revision_one, null, 10, b_id);
+    const after_b = try db.pendingSemanticFilesForModelAfter(allocator, revision_one, null, 10, b_id, .all);
     defer db.freePendingSemanticFiles(allocator, after_b);
     try std.testing.expectEqual(@as(usize, 0), after_b.len);
     var status = try db.semanticStatus();
@@ -4201,4 +4203,86 @@ test "curated descriptions boost literal metadata matches while exact filenames 
     try std.testing.expectEqualStrings("metal impact.wav", std.mem.sliceTo(&rows[0].name, 0));
     try std.testing.expectEqualStrings("described.wav", std.mem.sliceTo(&rows[1].name, 0));
     try std.testing.expectEqual(@as(u32, 0), (try db.integrityCheck(true)).errors_found);
+}
+
+test "host-decoded compressed files publish the same fingerprint and join duplicate groups" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    defer host_audio.setEnabled(false) catch {};
+    try fixture.tmp.dir.createDir(io, "host", .default_dir);
+    try fixture.tmp.dir.createDir(io, "expected", .default_dir);
+    try writeFingerprintWav(fixture.tmp.dir, "host/source.wav", 48_000, 0, 3.0, 1.0, false);
+    try writeFingerprintWav(fixture.tmp.dir, "expected/variant.wav", 44_100, 0, 3.0, 0.6, false);
+    // The compressed stand-in holds headerless PCM the core cannot parse.
+    const wav = try fixture.tmp.dir.readFileAlloc(io, "expected/variant.wav", allocator, .limited(1 << 20));
+    defer allocator.free(wav);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "host/variant.flac", .data = wav[44..] });
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "host/junk.ogg", .data = "not audio" });
+    try openFixture(&fixture);
+    const folder = try fixture.path("host");
+    defer allocator.free(folder);
+    try search.indexFolder(allocator, 1, folder);
+    const variant_id: i32 = @intCast((try db.inspectFile("variant.flac")).?.id);
+    const junk_id: i32 = @intCast((try db.inspectFile("junk.ogg")).?.id);
+    const source_id: i32 = @intCast((try db.inspectFile("source.wav")).?.id);
+
+    // Without host decoding the core records compressed files as failures.
+    const core = try acoustic.indexPending(allocator, 1, 0);
+    try std.testing.expectEqual(@as(usize, 1), core.successful);
+    try std.testing.expectEqual(@as(usize, 2), core.failed);
+    var none = try host_audio.next(allocator, 1, 0);
+    try std.testing.expect(none == null);
+
+    // Enabling retries them; core refinement now leaves them to the host.
+    try host_audio.setEnabled(true);
+    const skipped = try acoustic.indexPending(allocator, 1, 1);
+    try std.testing.expectEqual(@as(usize, 0), skipped.successful + skipped.failed);
+    var first = (try host_audio.next(allocator, 1, 0)).?;
+    defer first.deinit(allocator);
+    try std.testing.expectEqual(junk_id, first.file_id);
+    try std.testing.expect(first.needs.fingerprint and !first.needs.semantic);
+    try host_audio.fail(allocator, junk_id, first.content_hash, first.needs, "UnsupportedFormat");
+    var item = (try host_audio.next(allocator, 1, 0)).?;
+    defer item.deinit(allocator);
+    try std.testing.expectEqual(variant_id, item.file_id);
+    try std.testing.expect(std.mem.endsWith(u8, item.path, "variant.flac"));
+
+    const frames = (wav.len - 44) / 2;
+    const pcm = try allocator.alloc(f32, frames);
+    defer allocator.free(pcm);
+    for (pcm, 0..) |*sample, i| sample.* = @as(f32, @floatFromInt(std.mem.readInt(i16, wav[44 + i * 2 ..][0..2], .little))) / 32768.0;
+
+    // Short and overlong pushes report the declared-length mismatch.
+    const short = try host_audio.Session.create(allocator, variant_id, item.content_hash, item.needs, frames + 1, 1, 44_100);
+    try short.push(pcm);
+    try std.testing.expectError(error.HostAudioLengthMismatch, short.finish(@import("cancellation.zig").currentGeneration()));
+    short.destroy();
+    const long = try host_audio.Session.create(allocator, variant_id, item.content_hash, item.needs, frames - 1, 1, 44_100);
+    try std.testing.expectError(error.HostAudioLengthMismatch, long.push(pcm));
+    long.destroy();
+
+    const session = try host_audio.Session.create(allocator, variant_id, item.content_hash, item.needs, frames, 1, 44_100);
+    defer session.destroy();
+    var offset: usize = 0;
+    while (offset < frames) : (offset += 1000) try session.push(pcm[offset..@min(frames, offset + 1000)]);
+    const published = try session.finish(@import("cancellation.zig").currentGeneration());
+    try std.testing.expect(published.fingerprint and !published.semantic);
+
+    const expected_path = try fixture.path("expected/variant.wav");
+    defer allocator.free(expected_path);
+    const expected = try fingerprint.fromFile(allocator, io, expected_path);
+    defer allocator.free(expected);
+    const expected_blob = try fingerprint.serialize(allocator, expected);
+    defer allocator.free(expected_blob);
+    const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    var stored = (try db.loadFingerprint(allocator, algorithm_id, variant_id)).?;
+    defer stored.deinit(allocator);
+    try std.testing.expectEqualSlices(u8, expected_blob, stored.landmarks);
+    // The queue drained, so duplicate groups were rebuilt with the variant.
+    try std.testing.expectEqual(@as(u32, 2), (try acoustic.groupInfo(allocator, source_id)).?.member_count);
+
+    // Host failures persist across re-enabling; nothing is pending.
+    try host_audio.setEnabled(true);
+    none = try host_audio.next(allocator, 1, 0);
+    try std.testing.expect(none == null);
 }
