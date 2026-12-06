@@ -52,7 +52,7 @@ are disposable. No release artifacts are signed for distribution or published.
 
 Core checks compile the semantic scale benchmark without generating its corpus
 or running latency gates. Large synthetic runs remain explicit developer work;
-see [semantic measurements](SEMANTIC_RETRIEVAL_BENCHMARK.md).
+see [semantic measurements](history/SEMANTIC_RETRIEVAL_BENCHMARK.md).
 
 Core tests also run a deterministic, model-free audio mutation campaign over
 WAV/AIFF preprocessing, duration, WAV and compressed metadata readers, and query

@@ -2,7 +2,7 @@
 
 ## Search optimization follow-up
 
-Recommendations 1–9 are implemented; [measured results and remaining acceptance](SEARCH_OPTIMIZATION_RESULTS.md)
+Recommendations 1–9 are implemented; [measured results and remaining acceptance](history/SEARCH_OPTIMIZATION_RESULTS.md)
 include schema-12 storage/counters, bounded retrieval/staging, pagination,
 metadata caching and graded ranking. The original inventory below remains
 historical; this follow-up does not claim every unchecked portability item done.
@@ -101,12 +101,12 @@ OS file operations and native runtime calls may be uninterruptible while inside 
 
 ## C. Make semantic retrieval scale beyond exact scans
 
-**Evidence:** The exact baseline processes about **2.048 GB of Float32 payload** per unrestricted million-vector, 512-dimensional query, excluding SQLite overhead. Schema 11 now scans 520-byte SQ8 codes and reads original vectors selectively using exact reranking and conservative error-bound refinement. Measured million-row synthetic retrieval improved **2.08–5.61×**, with 1.000 recall@20/@256, approximately 83 MiB query-process peak RSS, and 558 MiB added disk storage. See [measurements, tradeoffs, and reproduction](SEMANTIC_RETRIEVAL_BENCHMARK.md); these are not real-audio or end-to-end UI latency claims.
+**Evidence:** The exact baseline processes about **2.048 GB of Float32 payload** per unrestricted million-vector, 512-dimensional query, excluding SQLite overhead. Schema 11 now scans 520-byte SQ8 codes and reads original vectors selectively using exact reranking and conservative error-bound refinement. Measured million-row synthetic retrieval improved **2.08–5.61×**, with 1.000 recall@20/@256, approximately 83 MiB query-process peak RSS, and 558 MiB added disk storage. See [measurements, tradeoffs, and reproduction](history/SEMANTIC_RETRIEVAL_BENCHMARK.md); these are not real-audio or end-to-end UI latency claims.
 
 - [ ] Avoid invalidating coherent snapshot results for unrelated embedding insertions. Connection/model/generation validation is implemented, but every generation change still rejects a completed scan.
 - [x] Reuse one bounded read-only connection for semantic scans; cancellation rolls back the read transaction and the next scan reuses the connection safely.
 - [x] Avoid an unnecessary vector-row sort and hydrate semantic result metadata in one bounded `IN` query instead of one SQLite query per result.
-- [x] Use selective vector retrieval for large collections. Evaluated SQ8 plus exact reranking against the exact baseline at up to one million vectors, measuring recall, latency, process RSS, disk overhead, and build time. Small matching sets remain exact; broad folder/duration filters now select SQ8 using a bounded population probe. Ambiguous candidates receive additional exact scoring rather than sacrificing near-duplicate recall. See [filtered measurements](SEMANTIC_RETRIEVAL_BENCHMARK.md#filtered-population-selection-2026-10-11).
+- [x] Use selective vector retrieval for large collections. Evaluated SQ8 plus exact reranking against the exact baseline at up to one million vectors, measuring recall, latency, process RSS, disk overhead, and build time. Small matching sets remain exact; broad folder/duration filters now select SQ8 using a bounded population probe. Ambiguous candidates receive additional exact scoring rather than sacrificing near-duplicate recall. See [filtered measurements](history/SEMANTIC_RETRIEVAL_BENCHMARK.md#filtered-population-selection-2026-10-11).
 
 Compact scans still do O(N×dimension) work and may need a second pass; selective Float32 reads do not make this ANN. Migration backfills codes atomically off-main, delaying library readiness once. Representative CLAP and controlled cold-storage benchmarks remain follow-up acceptance work.
 
@@ -125,7 +125,7 @@ Compact scans still do O(N×dimension) work and may need a second pass; selectiv
 **Current implementation:** `search.indexFolderWithOptions` stages discovery and old identities in disposable SQLite tables. Changed files share one open descriptor and a bounded cached prefix across metadata, duration and hashing. Manifest copying and atomic publication use a separate WAL connection, allowing metadata searches to read the committed catalog. All WAV metadata discovery now skips PCM chunks, with separate payload/header limits; [schema-16 measurements and technical caching](AUDIO_METADATA.md) distinguish reader bytes from real-library acceptance.
 
 - [x] Stage large scans in disk-backed tables/a staging database while preserving atomic old-or-new publication and cancellation rollback.
-- [x] Retain unchanged identities in the copied old manifest and stage full records only for new/changed files; reuse old observation flags for deletion reconciliation instead of a second seen-path table. See [space, timing, and cancellation checks](SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
+- [x] Retain unchanged identities in the copied old manifest and stage full records only for new/changed files; reuse old observation flags for deletion reconciliation instead of a second seen-path table. See [space, timing, and cancellation checks](history/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
 - [x] Reuse open descriptors and cached header bytes across metadata/duration/identity extraction, retaining the existing duration parser and path identity checks.
 - [x] Extend bounded sparse discovery to every WAV scan mode, with Unicode character data, descriptive weighting and persisted technical headers. Compressed descriptive metadata remains separate work.
 - [ ] Introduce only measured, storage-sensitive concurrency: SSD, HDD, removable, and network storage have different optimal access patterns.

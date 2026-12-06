@@ -102,10 +102,9 @@ Re-index always walk the whole root.
 
 Filesystem open/stat work is proportional to the rescanned directories. The
 staging copy and publication still visit every indexed row of the library in
-SQLite; that cost was not separately measured. On the development host
-(2026-12-06), a probe of real FSEvents reported both names of a directory
-rename, a folder moved in or out, and a removed folder, all flagged as
-directories.
+SQLite; that cost was not separately measured. A real FSEvents probe of the
+directory events this relies on is in the
+[validation records](history/LIBRARY_RECONCILIATION_RECORDS.md).
 
 The host persists a volume UUID when available and checks it before scanning;
 an existing mountpoint on another volume is unavailable rather than an empty
@@ -149,22 +148,8 @@ mtime/hash mode, duplicates/copies, missing proofs, cross-library moves, schema-
 migration, sampled collisions, replacement, cancellation during publication and
 root replacement. They require no model installation.
 
-On the development host (2026-10-19), 118 core tests passed, two optional tests
-skipped, and the 3,081-case audio mutation campaign and C ABI checks passed. The
-1,120,044-byte WAV fixture required 1,120,044 reader bytes once to establish its
-proof. A fast rename verification read 1,382,188 bytes (complete content plus
-four additional sample blocks); a mutation outside those samples was rejected
-with the same read cost. Tests preserve seeded embeddings/fingerprints/tiers
-without running inference; real-model inference timing was not measured.
-
-A warm synthetic 1,000-file scan measured 395 ms initially and 161 ms unchanged,
-with 8.9 MB process peak RSS. These tiny identical WAV fixtures are not a
-cold-storage, real-library, or end-to-end latency result.
-
-The development host now runs the full app build, headless lifecycle checks and
-native window/Settings checks. Older Xcode/audio-service failures are recorded in
-[host capability validation](CI.md#local-reproduction). The separate `--native`
-probe passed on 2026-11-09, delivering a real disposable audio-file change.
+Dated read costs, scan timings and host results are kept in the
+[validation records](history/LIBRARY_RECONCILIATION_RECORDS.md).
 External-drive removal during enumeration, idle wakeups and representative
 foreground/cold-storage latency remain separate acceptance work. Passing
 injected-event tests does not establish those results.

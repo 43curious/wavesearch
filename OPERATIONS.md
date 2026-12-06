@@ -46,7 +46,7 @@ The revision guard rejects competing catalog publication or reopen. Per-file
 open/stat checks remain necessary within each walk. The macOS FSEvents
 coordinator coalesces signals and walks only the changed directories, falling
 back to full-root scans; see [subtree rescans](documentation/LIBRARY_RECONCILIATION.md#subtree-rescans).
-See [staging measurements](documentation/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
+See [staging measurements](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
 
 `ws_operation_status` reports active/deep/cancel state, discovered files, and
 completed/cancelled/failed operation counters. The macOS app exposes Cancel and
@@ -158,7 +158,7 @@ counts may read whole files: keep them off-main. See
 Schema 15 adds optional complete-byte move proofs. Migration retains analysis
 and leaves historical proofs unknown until a complete read establishes them.
 The current catalog uses schema 19, which adds derived
-[packed semantic search blocks](documentation/SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06);
+[packed semantic search blocks](documentation/history/SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06);
 older binaries reject unsupported future schemas. See [metadata](documentation/AUDIO_METADATA.md) and
 [portable selects](documentation/PORTABLE_SELECTS.md) for later migrations. The native host persists volume UUIDs when
 available and refuses to scan a mountpoint on a different volume; explicit

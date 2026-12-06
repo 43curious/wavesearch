@@ -51,7 +51,7 @@ The dependency-free `zig build optimization-bench -- quality NEW_DB 1` uses
 `core/src/fixtures/search-quality.json`: 15 descriptors, 24 graded queries and
 imperfect controlled 8-D vectors. Its nDCG >=0.95 gate exercises retrieval and
 fusion, not CLAP inference. Measured baseline 0.793313 → schema-12 1.000000;
-see [results and limits](../../documentation/SEARCH_OPTIMIZATION_RESULTS.md).
+see [results and limits](../../documentation/history/SEARCH_OPTIMIZATION_RESULTS.md).
 The updated real inference gate was not rerun: runtime/model artifacts were
 unavailable. The pinned result below is historical, not a new validation.
 

@@ -20,7 +20,7 @@ again when the error bound required a second pass. Warm SQLite stepping, not
 scoring, dominated: one joined pass over 100K codes took about 17 ms.
 
 Schema 19 adds the derived `semantic_sq8_blocks` table
-([`semantic_blocks.zig`](../core/src/semantic_blocks.zig)). Each row packs the
+([`semantic_blocks.zig`](../../core/src/semantic_blocks.zig)). Each row packs the
 valid codes of 1,024 consecutive file IDs (`block_no = file_id / 1024`) as
 parallel little-endian arrays of file IDs, content hashes and SQ8 codes.
 

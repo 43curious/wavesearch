@@ -26,7 +26,7 @@ Waveform tiers introduced in schema v10 remain central in Application Support.
 Schema v12 maintains their counts/bytes/failures transactionally and indexes
 batched detailed LRU eviction. Universal-only stores skip detailed eviction;
 status reads do not aggregate the catalog. See the measured
-[optimization results](documentation/SEARCH_OPTIMIZATION_RESULTS.md).
+[optimization results](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md).
 
 Stored data:
 

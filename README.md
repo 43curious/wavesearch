@@ -248,7 +248,7 @@ Start with the [documentation index](documentation/README.md), or go directly to
 - [Acoustic search and duplicate families](ACOUSTIC_SEARCH.md), including
   [bounded extraction, lossless storage, and exact byte identity](documentation/INDEXING_STORAGE_IDENTITIES.md).
 - [Backup, recovery, and operations](OPERATIONS.md).
-- [Search optimizations](documentation/SEARCH_OPTIMIZATION_RESULTS.md) and
+- [Search optimizations](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md) and
   [benchmarks](BENCHMARKS.md), including measured results and validation limits.
 - [Changelog](CHANGELOG.md) and [roadmap](ROADMAP.md).
 
@@ -281,7 +281,7 @@ ignored. `make clean` removes local build caches and output.
 DerivedData outside its Build directory. `make distclean` removes the selected
 DerivedData directory too; use `DERIVED_DATA=/path/to/data` for a custom one.
 Optional models, fixture downloads, personal Xcode state, and persistent media
-are preserved. See the [repository audit](documentation/REPOSITORY_AUDIT.md)
+are preserved. See the [repository audit](documentation/history/REPOSITORY_AUDIT.md)
 for cleanup findings and intentionally retained files.
 
 ### Checks

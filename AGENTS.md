@@ -43,7 +43,7 @@ Read these references when touching the corresponding behavior:
 | CI or build/check entry points | [Continuous integration](documentation/CI.md) |
 | Playback, waveforms, selected-range imports | [Audio preview](documentation/WAVEFORM_AND_AUDIO_PREVIEW.md); [algorithm](documentation/WAVEFORM_ALGORITHM.md); [cache](documentation/WAVEFORM_CACHE_V10.md) |
 | Native editor acceptance or import-fixture preparation | [Editor import acceptance](documentation/EDITOR_IMPORT_ACCEPTANCE.md) (opt-in helpers create persistent fixture exports) |
-| Search ranking, storage, or performance | [Search optimizations](documentation/SEARCH_OPTIMIZATION_RESULTS.md); [lexical vocabulary](documentation/LEXICAL_SEARCH.md); [benchmarks](BENCHMARKS.md) |
+| Search ranking, storage, or performance | [Search optimization records](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md); [lexical vocabulary](documentation/LEXICAL_SEARCH.md); [benchmarks](BENCHMARKS.md) |
 | Audio metadata parsing or browsing headers | [Sparse metadata and cache identity](documentation/AUDIO_METADATA.md) |
 | Filesystem scans, watching, or file moves | [Reconciliation and move proofs](documentation/LIBRARY_RECONCILIATION.md); [Operations](OPERATIONS.md) |
 | Refinement queues, retries, or queue migration | [Durable refinement](documentation/REFINEMENT_QUEUES.md) |
@@ -173,7 +173,9 @@ Finish by reporting the behavior changed, checks run, and material limits.
   Correct or remove stale guidance. If none changed, leave it as is.
 - Keep this file short and actionable. Put detailed implementation explanations
   in the relevant reference document and link them with the condition for
-  reading them. Use the changelog for history, not AGENTS.md.
+  reading them. Use the changelog for history, not AGENTS.md. Dated
+  measurements and audits go in `documentation/history/`, linked from the
+  reference they support.
 - Preserve the README's centered app icon, title, introduction, and navigation
   layout. Keep its overview and usage approachable, with detailed design and
   performance records in linked reference documents.

@@ -22,6 +22,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Dated measurement records and audits move to `documentation/history/`: the
+  search optimization results, semantic retrieval benchmark, repository audit,
+  and the library watching validation records.
 - `core/src/db.zig` is split into catalog modules for waveforms, embeddings,
   fingerprints and backup, and `tests.zig` into domain test files with shared
   fixtures. Behavior is unchanged.

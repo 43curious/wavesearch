@@ -60,11 +60,11 @@ Measured throughput/power change on the relevance set; recall/MRR in `core/model
 ## 4. Pack SQ8 semantic codes into blocks to remove per-row SQLite overhead
 
 **Status:** implemented in schema 19 for unfiltered queries; see
-[packed SQ8 blocks](SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06).
+[packed SQ8 blocks](history/SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06).
 Filtered queries keep the indexed row paths; the 1-bit prefilter was not needed.
 
 ### Problem
-Semantic retrieval streams one `semantic_sq8` row per file. Measured SQ8 p50 is ~58 ms at 100K vectors and 293–856 ms at 1M (`documentation/SEMANTIC_RETRIEVAL_BENCHMARK.md`); per-row stepping dominates.
+Semantic retrieval streams one `semantic_sq8` row per file. Measured SQ8 p50 is ~58 ms at 100K vectors and 293–856 ms at 1M (`documentation/history/SEMANTIC_RETRIEVAL_BENCHMARK.md`); per-row stepping dominates.
 
 ### Proposal
 Store a derived, trigger-maintained block table (e.g. ~1,024 codes per row) and score each block in one SIMD pass, keeping exact Float32 reranking and the existing bounds. Optional: a 1-bit prefilter. The block table stays derived from canonical embeddings, so no external index can become stale.
@@ -140,6 +140,11 @@ still needs an ABI-version decision and would retire `legacy_abi_test.c`.
 Before a second frontend exists, migrate Swift to the newest forms and remove superseded functions in one ABI-version bump, documented in `documentation/C_API.md`.
 
 ## 10. Separate historical measurement records from current reference docs
+
+**Status:** partly implemented. [`history/`](history/README.md) holds the search
+optimization results, semantic retrieval benchmark, repository audit and library
+watching validation records. Other references still mix in shorter dated
+results (for example the waveform and metadata references).
 
 ### Problem
 ~5,400 lines of reference documentation mix current contracts with dated benchmark records and caveats, which makes current behavior harder to find.

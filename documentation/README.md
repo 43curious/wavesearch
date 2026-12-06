@@ -63,8 +63,12 @@ current WaveSearch application.
 
 - [Proposed issues](PROPOSED_ISSUES.md) — GitHub-ready drafts from the
   December 2026 efficiency and design review, with implementation status.
-- [Repository audit](REPOSITORY_AUDIT.md) — cleanup evidence, build-product
-  removal, retained files, and fresh-source validation.
+
+## Historical records
+
+[`history/`](history/README.md) keeps dated measurements and audits. They
+describe the code and host at the time stated; the references above describe
+current behavior.
 
 The following top-level documents cover other parts of WaveSearch:
 
