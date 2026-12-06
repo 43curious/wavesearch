@@ -38,7 +38,9 @@ struct WaveformBenchmark {
         guard folder.withCString({ ws_index_folder_ex(1, $0, UInt32(WS_INDEX_FAST)) }) == 0 else { throw CocoaError(.fileReadUnknown) }
 
         var rows = [WSResult](repeating: WSResult(), count: 10_000)
-        let count = rows.withUnsafeMutableBufferPointer { ws_list_folder(1, $0.baseAddress, Int32($0.count)) }
+        let request = ws_query_create()
+        defer { ws_query_destroy(request) }
+        let count = rows.withUnsafeMutableBufferPointer { ws_list_folder_v2(request, 1, $0.baseAddress, Int32($0.count)) }
         guard count > 0 else { throw CocoaError(.fileNoSuchFile) }
         guard let raw = rows.prefix(Int(count)).first(where: { result in
             withUnsafeBytes(of: result.path) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) == path }

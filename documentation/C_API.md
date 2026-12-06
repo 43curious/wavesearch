@@ -51,6 +51,33 @@ must first look up the negotiation symbols; if either is absent, reject it as a
 legacy library without this negotiation contract. This repository currently
 builds a static library/XCFramework, not a shared-library loader.
 
+## Superseded entry points
+
+These ABI-1 functions remain exported and behave as before, but the header
+marks them with `WS_SUPERSEDED`, so clang and GCC warn when a caller uses them.
+Define `WS_ALLOW_SUPERSEDED` before including the header to silence the
+warnings, for example in a deliberate compatibility test. The macOS app and the
+repository's Swift checks use only the replacements. Removing these functions
+would be an incompatible change that requires a new `WS_ABI_VERSION` and the
+retirement of `legacy_abi_test.c`.
+
+| Superseded | Use instead | Adds |
+| --- | --- | --- |
+| `ws_index_folder` | `ws_index_folder_ex` | Fast/deep modes |
+| `ws_search` | `ws_search_v2` | Request cancellation, lexical-only stage |
+| `ws_list_folder` | `ws_list_folder_page_v2` (or `ws_list_folder_v2`) | Keyset pages, cancellation |
+| `ws_search_by_example` | `ws_search_by_example_v2` | Request cancellation |
+| `ws_search_by_example_pcm` | `ws_search_by_example_pcm_v2` | Request cancellation |
+| `ws_acoustic_index_pending` | `ws_acoustic_index_pending_v2` | Refinement-generation cancellation |
+| `ws_clap_index_pending` | `ws_clap_index_pending_v2` | Refinement-generation cancellation |
+| `ws_waveform_work_claim` | `ws_waveform_work_claim_v2` | Claim token for renew/release |
+| `ws_waveform_work_fail` | `ws_waveform_work_fail_v2` | Claim-token check |
+
+`ws_waveform` and the path-keyed `ws_waveform_cache_size/load/store` are not
+marked. The app no longer calls them, but they have no exact replacement:
+`ws_waveform` returns RMS values, while the streaming analyzer produces
+extrema tiers.
+
 ## Buffers, strings and errors
 
 All input strings, vectors, PCM, serialized bytes and configuration structs are

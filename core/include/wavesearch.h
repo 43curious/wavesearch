@@ -27,6 +27,15 @@
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
 uint32_t ws_abi_version(void);
+
+// Superseded entry points keep working within this ABI version, but compilers
+// warn on use; each names its replacement. See "Superseded entry points" in
+// documentation/C_API.md. Define WS_ALLOW_SUPERSEDED to silence the warnings.
+#if !defined(WS_ALLOW_SUPERSEDED) && (defined(__clang__) || defined(__GNUC__))
+#define WS_SUPERSEDED(replacement) __attribute__((deprecated("use " replacement)))
+#else
+#define WS_SUPERSEDED(replacement)
+#endif
 uint64_t ws_capabilities(void);
 
 // Host contract (full API-family details: documentation/C_API.md):
@@ -201,6 +210,7 @@ void ws_deinit(void);
 
 // Index a folder. folder_id is your integer identifier for this folder.
 // Runs synchronously — call from a background thread.
+WS_SUPERSEDED("ws_index_folder_ex")
 int  ws_index_folder(int folder_id, const char *path);
 
 // Extended index operation. WS_INDEX_DEEP bypasses size/mtime reuse and hashes
@@ -256,6 +266,7 @@ int  ws_remove_folder(int folder_id);
 // Search. folder_id = -1 to search all folders.
 // Writes up to max_results WSResult structs into out.
 // Returns count written, or -1 on error.
+WS_SUPERSEDED("ws_search_v2")
 int  ws_search(const char *query, int folder_id, WSResult *out, int max_results);
 
 // Request-local cancellation for synchronous worker-thread calls. Create before
@@ -302,6 +313,7 @@ void ws_clap_unload(void);
 
 // Embed pending WAV files for the loaded provider. folder_id=-1 selects all;
 // max_files=0 means all pending files. Returns successful embeddings or -1.
+WS_SUPERSEDED("ws_clap_index_pending_v2")
 int ws_clap_index_pending(int folder_id, int max_files);
 // Race-free scheduler variant: obtain an epoch immediately before dispatch.
 // If refinement is cancelled before this call registers, it returns Cancelled.
@@ -331,6 +343,7 @@ int ws_semantic_status(WSSemanticStatus *out);
 // List all files in a folder sorted alphabetically. folder_id must be valid (not -1).
 // Writes up to max_results WSResult structs into out.
 // Returns count written, or -1 on error.
+WS_SUPERSEDED("ws_list_folder_page_v2")
 int  ws_list_folder(int folder_id, WSResult *out, int max_results);
 
 #define WS_FILE_METADATA_CHANNELS (1u << 0)
@@ -365,6 +378,7 @@ int ws_file_lookup_v1(int file_id, WSResult *out);
 int ws_file_lookup_path_v1(const char *path, WSResult *out);
 
 // Generate/resume robust WAV acoustic fingerprints. max_files=0 means all.
+WS_SUPERSEDED("ws_acoustic_index_pending_v2")
 int ws_acoustic_index_pending(int folder_id, int max_files);
 int ws_acoustic_index_pending_v2(int folder_id, int max_files,
                                  uint64_t expected_generation);
@@ -374,11 +388,13 @@ int ws_acoustic_status(WSAcousticStatus *out);
 
 // Find near-duplicates and semantic neighbors for a WAV example path.
 // Every out[i].struct_size must equal sizeof(WSExampleResult).
+WS_SUPERSEDED("ws_search_by_example_v2")
 int ws_search_by_example(const char *path, int folder_id,
                          WSExampleResult *out, int max_results);
 
 // Search from host-decoded finite interleaved float PCM. This enables optional
 // MP3/FLAC/AAC decoders without coupling the portable core to a codec library.
+WS_SUPERSEDED("ws_search_by_example_pcm_v2")
 int ws_search_by_example_pcm(const float *samples, uint64_t frames,
                              uint32_t channels, uint32_t sample_rate,
                              int folder_id, WSExampleResult *out,
@@ -650,11 +666,13 @@ int ws_waveform_tiers_store(int file_id, int64_t content_hash,
                             const uint8_t *universal, uint64_t universal_size,
                             const uint8_t *detailed, uint64_t detailed_size);
 int ws_waveform_tier_touch(int file_id, uint32_t tier);
+WS_SUPERSEDED("ws_waveform_work_claim_v2")
 int ws_waveform_work_claim(WSWaveformWorkItem *out);
 int ws_waveform_work_claim_v2(WSWaveformWorkClaim *out);
 int ws_waveform_work_renew(int file_id, uint64_t claim_token);
 int ws_waveform_work_release(int file_id, uint64_t claim_token);
 int ws_waveform_work_pending(void);
+WS_SUPERSEDED("ws_waveform_work_fail_v2")
 int ws_waveform_work_fail(int file_id, int64_t content_hash,
                           int64_t file_size, int64_t mtime_ns,
                           int permanent, const char *detail);

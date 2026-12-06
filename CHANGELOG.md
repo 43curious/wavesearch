@@ -22,6 +22,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Nine superseded C API functions (`ws_search`, `ws_list_folder`,
+  `ws_index_folder` and the unversioned example-search, pending-refinement and
+  waveform-work calls) now trigger compiler deprecation warnings naming their
+  replacements. They still work within ABI 1; define `WS_ALLOW_SUPERSEDED` to
+  silence the warnings. The Swift checks now use the current forms.
 - Catalog migrations apply one step per schema version in a single validated
   transaction, replacing per-version branches that each repeated every later
   change. Upgrades from released schemas 0 and 3–9 are now validated too.

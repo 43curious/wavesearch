@@ -867,7 +867,7 @@ struct AppStoreLifecycleCheck {
                      store.lastBackendError ?? "Host-decoding fixture indexing failed")
         let outcomes = await Task.detached { () -> [HostAudioRefinement.Outcome] in
             precondition(HostAudioRefinement.enable(), ifBackendError() ?? "Could not enable host decoding")
-            precondition(ws_acoustic_index_pending(-1, 0) == 1, "The core should refine only the WAV")
+            precondition(ws_acoustic_index_pending_v2(-1, 0, ws_refinement_generation()) == 1, "The core should refine only the WAV")
             var outcomes: [HostAudioRefinement.Outcome] = []
             while outcomes.count < 4 {
                 let outcome = HostAudioRefinement.step(folderID: -1, expectedGeneration: ws_refinement_generation())
@@ -983,7 +983,7 @@ struct AppStoreLifecycleCheck {
         await store.waitForIndexing()
         precondition(store.folders.count == 1 && store.folders[0].fileCount == 1,
                      store.lastBackendError ?? "External-example fixture indexing failed")
-        let indexed = await Task.detached { ws_acoustic_index_pending(-1, 0) }.value
+        let indexed = await Task.detached { ws_acoustic_index_pending_v2(-1, 0, ws_refinement_generation()) }.value
         precondition(indexed >= 0, "Failed to prepare real acoustic matches")
         // Chooser and dropped files use exactly the same URL request path.
         store.searchByExample(url: wav)

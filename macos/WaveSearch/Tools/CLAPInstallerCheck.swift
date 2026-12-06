@@ -268,7 +268,9 @@ struct CLAPInstallerCheck {
                 base.appendingPathComponent("absent-model").path.withCString { ws_clap_load(runtime, $0, 1) }
             } != 0)
             var result = WSResult()
-            precondition(ws_search("door", -1, &result, 1) == 1)
+            let request = ws_query_create()
+            defer { ws_query_destroy(request) }
+            precondition(ws_search_v2(request, "door", -1, &result, 1, UInt32(WS_SEARCH_HYBRID)) == 1)
         }.value
     }
 }

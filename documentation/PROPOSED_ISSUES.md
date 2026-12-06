@@ -121,6 +121,11 @@ A linear `[from_version] -> step` table applied in order inside one transaction.
 
 ## 9. Consolidate legacy and versioned C API entry points
 
+**Status:** partly implemented. Superseded functions carry compiler deprecation
+warnings naming their replacements, and the Swift checks use only the current
+forms; see [superseded entry points](C_API.md#superseded-entry-points). Removal
+still needs an ABI-version decision and would retire `legacy_abi_test.c`.
+
 ### Problem
 `wavesearch.h` exposes ~100 functions with coexisting generations (`ws_search`/`_v2`, `ws_list_folder`/`_v2`, `ws_search_by_example`/`_v2`/`_pcm_v2`, `ws_waveform_work_claim`/`_v2`, ...). The only consumer is the in-repo macOS app, which still calls some legacy forms.
 

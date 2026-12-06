@@ -63,7 +63,8 @@ against the implementation before relying on them.
 - Keep indexing, search, schema, fingerprints, and canonical analysis behavior
   in the Zig core. Native hosts own interface, file permissions, playback,
   platform decoding, and OS signals. Preserve existing C API compatibility when
-  extending the core.
+  extending the core. Mark an entry point replaced by a newer form with
+  `WS_SUPERSEDED`; removing one requires a new `WS_ABI_VERSION`.
 - Keep blocking filesystem, database, decoding, and inference work off the
   main actor. Follow `BlockingWorkRegistry` admission/drain rules for host work
   and `LatestRequestWorker` for replaceable foreground requests. Capture work
