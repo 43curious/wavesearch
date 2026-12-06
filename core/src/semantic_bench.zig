@@ -110,7 +110,10 @@ fn create(io: std.Io, path: []const u8, count: usize, distribution: Distribution
     try db.insertSyntheticBenchmarkFiles(count);
     db.close();
     const handle = try openRaw(path, c.SQLITE_OPEN_READWRITE);
-    defer _ = c.sqlite3_close(handle);
+    var handle_closed = false;
+    defer if (!handle_closed) {
+        _ = c.sqlite3_close(handle);
+    };
     try exec(handle, db.DROP_QUANTIZED_INDEX_SQL ++ " PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; CREATE TABLE semantic_benchmark(distribution INTEGER,imported INTEGER); BEGIN IMMEDIATE;");
     errdefer exec(handle, "ROLLBACK;") catch {};
     const meta = try prepare(handle, "INSERT INTO semantic_benchmark VALUES(?,?)");
@@ -134,13 +137,24 @@ fn create(io: std.Io, path: []const u8, count: usize, distribution: Distribution
     try exec(handle, "COMMIT; VACUUM;");
     const before = try scalar(handle, "PRAGMA page_count;");
     const build_start = std.Io.Clock.awake.now(io);
-    try exec(handle, db.QUANTIZED_INDEX_SQL ++ @import("schema_optimizations.zig").quantizedCounters ++ "UPDATE embedding_models SET quantized_count=(SELECT COUNT(*) FROM semantic_sq8 WHERE model_id=embedding_models.id);");
+    // Recreating semantic_sq8 drops its block triggers; restore them and mark codes dirty.
+    try exec(handle, db.QUANTIZED_INDEX_SQL ++ @import("schema_optimizations.zig").quantizedCounters ++ "UPDATE embedding_models SET quantized_count=(SELECT COUNT(*) FROM semantic_sq8 WHERE model_id=embedding_models.id);" ++ @import("semantic_blocks.zig").create);
     const build_ns = build_start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds();
     const after = try scalar(handle, "PRAGMA page_count;");
     const page_size = try scalar(handle, "PRAGMA page_size;");
-    std.debug.print("created count={d} dimension={d} distribution={s} imported={} original_db_bytes={d} sq8_index_bytes={d} total_db_bytes={d} index_build_ms={d:.3} total_build_ms={d:.3} build_peak_rss_bytes={d}\n", .{
-        count,                       dimension,                                                                       @tagName(distribution), input != null, before * page_size, (after - before) * page_size, after * page_size,
-        perf.milliseconds(build_ns), perf.milliseconds(start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds()), perf.peakRssBytes(),
+    _ = c.sqlite3_close(handle);
+    handle_closed = true;
+    const pack_start = std.Io.Clock.awake.now(io);
+    try db.open(allocator, path); // Opening packs dirty blocks.
+    db.close();
+    const pack_ns = pack_start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds();
+    const packed_handle = try openRaw(path, c.SQLITE_OPEN_READONLY);
+    defer _ = c.sqlite3_close(packed_handle);
+    const packed_pages = try scalar(packed_handle, "PRAGMA page_count;");
+    const packed_blocks = try scalar(packed_handle, "SELECT COUNT(*) FROM semantic_sq8_blocks;");
+    std.debug.print("created count={d} dimension={d} distribution={s} imported={} original_db_bytes={d} sq8_index_bytes={d} block_bytes={d} total_db_bytes={d} index_build_ms={d:.3} block_pack_ms={d:.3} blocks={d} total_build_ms={d:.3} build_peak_rss_bytes={d}\n", .{
+        count,                       dimension,                  @tagName(distribution), input != null,                                                                   before * page_size,  (after - before) * page_size, (packed_pages - after) * page_size, packed_pages * page_size,
+        perf.milliseconds(build_ns), perf.milliseconds(pack_ns), packed_blocks,          perf.milliseconds(start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds()), perf.peakRssBytes(),
     });
 }
 
@@ -188,6 +202,7 @@ fn evaluate(io: std.Io, path: []const u8, runs: usize, k: usize, filter: vector.
     var reranked: usize = 0;
     var refinement_scanned: usize = 0;
     var used_quantized = false;
+    var used_blocks = false;
     var payload_bytes: [2]usize = .{ 0, 0 };
     var values: [dimension]f32 = undefined;
     for (0..runs + 1) |run| {
@@ -214,8 +229,11 @@ fn evaluate(io: std.Io, path: []const u8, runs: usize, k: usize, filter: vector.
             reranked = @max(reranked, result.reranked);
             refinement_scanned = @max(refinement_scanned, result.refinement_scanned);
             used_quantized = used_quantized or result.quantized;
+            used_blocks = used_blocks or result.packed_blocks;
+            // The packed path's second pass reuses remembered scores, not codes.
+            const code_reads = if (result.packed_blocks) result.scanned else result.scanned + result.refinement_scanned;
             const payload = if (result.quantized)
-                (result.scanned + result.refinement_scanned) * (dimension + 8) + result.reranked * dimension * 4
+                code_reads * (dimension + 8) + result.reranked * dimension * 4
             else
                 result.scanned * dimension * 4;
             const index: usize = if (selected == .exact) 0 else 1;
@@ -258,8 +276,8 @@ fn evaluate(io: std.Io, path: []const u8, runs: usize, k: usize, filter: vector.
             minimum_recall = @min(minimum_recall, recall);
         }
     }
-    std.debug.print("count={d} distribution={s} queries={d} k={d} folder={d} min_ms={d} max_ms={d} mode={s} used_sq8={} scanned={d} max_reranked={d} max_refinement_scanned={d} query_peak_rss_bytes={d}\n", .{
-        count, @tagName(distribution), runs, k, filter.folder_id orelse -1, filter.min_duration_ms, filter.max_duration_ms, if (mode) |m| @tagName(m) else "compare", used_quantized, scanned, reranked, refinement_scanned, perf.peakRssBytes(),
+    std.debug.print("count={d} distribution={s} queries={d} k={d} folder={d} min_ms={d} max_ms={d} mode={s} used_sq8={} used_blocks={} scanned={d} max_reranked={d} max_refinement_scanned={d} query_peak_rss_bytes={d}\n", .{
+        count, @tagName(distribution), runs, k, filter.folder_id orelse -1, filter.min_duration_ms, filter.max_duration_ms, if (mode) |m| @tagName(m) else "compare", used_quantized, used_blocks, scanned, reranked, refinement_scanned, perf.peakRssBytes(),
     });
     if (mode == null or mode.? == .exact) report("exact", first_exact, exact_times);
     if (mode == null or mode.? != .exact) report("selected", first_compact, compact_times);

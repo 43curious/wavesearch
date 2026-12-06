@@ -12,6 +12,64 @@ historical schema-11 measurements; million-scale results were not rerun in that
 follow-up. The [large-corpus follow-up below](#large-corpus-follow-up-2026-10-30)
 records current 500k–2M measurements and additional core stages.
 
+## Packed SQ8 blocks (schema 19, 2026-12-06)
+
+Unfiltered SQ8 retrieval previously stepped one `semantic_sq8` row per
+embedding, joined to `files` for the source-hash check, and stepped every row
+again when the error bound required a second pass. Warm SQLite stepping, not
+scoring, dominated: one joined pass over 100K codes took about 17 ms.
+
+Schema 19 adds the derived `semantic_sq8_blocks` table
+([`semantic_blocks.zig`](../core/src/semantic_blocks.zig)). Each row packs the
+valid codes of 1,024 consecutive file IDs (`block_no = file_id / 1024`) as
+parallel little-endian arrays of file IDs, content hashes and SQ8 codes.
+
+- **Never stale.** Triggers on `semantic_sq8` and on `files` ID/hash changes
+  and deletions record the affected block in `semantic_sq8_dirty`. Within the
+  same read transaction, retrieval skips dirty blocks and scans their ID ranges
+  through `semantic_sq8` with the original join. With no packed blocks, or more
+  dirty blocks than a quarter of the packed ones, it uses the original row scan.
+- **Packed after bulk work.** Writers repack dirty blocks only when the active
+  model has no pending embeddings: after a refinement step drains the queue,
+  after scan publication or library removal, and when the catalog opens. During
+  initial refinement, searches use the row scan as before. Each block is one
+  short write transaction. The v18 migration only marks blocks dirty; opening
+  then packs them.
+- **Same recall bound.** Scanning keeps each candidate's approximate score plus
+  error bound (16 bytes per vector, in one buffer the serialized semantic
+  reader reuses), so the second pass reranks ambiguous candidates from memory
+  instead of rescanning SQLite. Exact Float32 reranking,
+  ties and results are unchanged.
+- **Scope.** Folder, duration and category filters keep the existing indexed
+  paths, which read only matching rows. Restore discards blocks from backup
+  input and marks every block dirty.
+
+Paired 100K-vector runs on the same Apple M5 Pro, Zig 0.17.1 `safe`, 30 held-out
+queries, K=20. "Before" is the previous commit's core built from a clean export.
+
+| Distribution | SQ8 p50 / p95 before (ms) | Packed p50 / p95 (ms) | Recall@20 |
+| --- | ---: | ---: | ---: |
+| uniform | 22.6 / 23.0 | 7.5 / 8.0 | 1.000 |
+| clustered | 43.4 / 44.3 | 7.8 / 8.2 | 1.000 |
+| dense | 49.7 / 51.4 | 12.9 / 13.4 | 1.000 |
+
+After 1,000 embedding replacements (one dirty block), results stayed identical
+to exact retrieval at 7.9–13.1 ms p50. Query peak RSS rose from 38.3 MiB to
+about 42 MiB. Blocks add 53.3 MB for 100K 512-D vectors (the SQ8 index is
+60.7 MB; the catalog grows from 364 MB to 418 MB). Packing all 98 blocks took
+about 90 ms. Per-file embedding upserts stayed at 0.085 ms p50 because they only
+mark blocks dirty.
+
+At 1M clustered vectors, automatic retrieval took **72.4 / 75.2 ms** p50/p95
+with recall@20 1.0 over ten compared queries. The unpaired 2026-10-30 row-path
+figure below is 422.7 / 428.4 ms. Peak query RSS was 56 MiB versus about
+36 MiB, mostly the 16-byte candidate per vector that the semantic reader keeps
+for reuse rather than reallocating per query. Blocks add 533 MB to the 4.17 GB
+catalog; packing all 977 blocks took 0.96 s.
+
+These are warm-cache synthetic measurements without inference, hydration, UI
+publication or cold storage, and not a hard budget.
+
 ## Decision and implementation
 
 Use the compact SQ8 path automatically for at least 4,096 matching active-model

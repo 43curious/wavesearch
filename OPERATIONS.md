@@ -150,8 +150,9 @@ counts may read whole files: keep them off-main. See
 
 Schema 15 adds optional complete-byte move proofs. Migration retains analysis
 and leaves historical proofs unknown until a complete read establishes them.
-The current catalog uses schema 18; older binaries reject unsupported future
-schemas. See [metadata](documentation/AUDIO_METADATA.md) and
+The current catalog uses schema 19, which adds derived
+[packed semantic search blocks](documentation/SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06);
+older binaries reject unsupported future schemas. See [metadata](documentation/AUDIO_METADATA.md) and
 [portable selects](documentation/PORTABLE_SELECTS.md) for later migrations. The native host persists volume UUIDs when
 available and refuses to scan a mountpoint on a different volume; explicit
 Reconnect adopts the selected volume. The core rejects root replacement during

@@ -51,6 +51,10 @@ Measured throughput/power change on the relevance set; recall/MRR in `core/model
 
 ## 4. Pack SQ8 semantic codes into blocks to remove per-row SQLite overhead
 
+**Status:** implemented in schema 19 for unfiltered queries; see
+[packed SQ8 blocks](SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06).
+Filtered queries keep the indexed row paths; the 1-bit prefilter was not needed.
+
 ### Problem
 Semantic retrieval streams one `semantic_sq8` row per file. Measured SQ8 p50 is ~58 ms at 100K vectors and 293–856 ms at 1M (`documentation/SEMANTIC_RETRIEVAL_BENCHMARK.md`); per-row stepping dominates.
 

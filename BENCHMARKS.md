@@ -7,6 +7,13 @@ bytes/payload/compaction costs, and synthetic-versus-real acceptance limits.
 Benchmarks are explicit developer operations. Normal builds and tests never
 generate large corpora or download fixtures.
 
+## Packed semantic blocks (schema 19)
+
+[Packed SQ8 blocks](documentation/SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06)
+reduce unfiltered 100K-vector SQ8 retrieval from 22.6–49.7 ms to 7.5–12.9 ms
+p50, and 1M clustered vectors to 72.4 ms p50, with recall@20 unchanged at 1.0.
+Reproduce with `scripts/benchmark-semantic.sh 100000`.
+
 ## Semantic scale (500k–2M vectors)
 
 The [semantic scale follow-up](documentation/SEMANTIC_RETRIEVAL_BENCHMARK.md#large-corpus-follow-up-2026-10-30)

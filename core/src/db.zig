@@ -7,6 +7,7 @@ const query_cancel = @import("query.zig");
 const text_mod = @import("text.zig");
 const optimization_schema = @import("schema_optimizations.zig");
 const refinement_schema = @import("refinement_schema.zig");
+const semantic_blocks = @import("semantic_blocks.zig");
 // Only the proven move's source UPDATE may bypass mtime-based invalidation.
 // The thread-local scope cannot affect concurrent writers or another file.
 threadlocal var verified_move_id: i64 = 0;
@@ -20,7 +21,7 @@ fn queryProgress(_: ?*anyopaque) callconv(.c) c_int {
 pub const c = @import("c");
 extern fn ws_sqlite_transient() c.sqlite3_destructor_type;
 
-pub const SCHEMA_VERSION: i32 = 18;
+pub const SCHEMA_VERSION: i32 = 19;
 pub const Testing = if (builtin.is_test) struct {
     pub threadlocal var before_fingerprint_repack_publish: ?*const fn () void = null;
 } else struct {};
@@ -111,6 +112,9 @@ var index_connection_mutex: sync.Mutex = .{};
 var semantic_reader_mutex: sync.Mutex = .{};
 var semantic_reader: ?*c.sqlite3 = null;
 var semantic_reader_serial: u64 = 0;
+// Packed-scan candidates, reused across queries under semantic_reader_mutex so
+// a corpus-sized array is not reallocated (and retained by malloc) per query.
+var packed_candidates: std.ArrayList(PackedCandidate) = .empty;
 var connection_serial: u64 = 0;
 var acoustic_group_rebuild_serial: u64 = 0;
 var pending_query_steps: [2]u64 = .{ 0, 0 };
@@ -305,6 +309,9 @@ pub fn open(_: std.mem.Allocator, path: []const u8) !void {
     try execLocked("PRAGMA page_size=16384;");
     try applyPragmasLocked();
     try migrateLocked();
+    // Migrated or interrupted packing leaves dirty blocks, which stay correct
+    // through row scans. Opening must not fail because packing did.
+    _ = packSemanticBlocksLocked() catch 0;
 }
 
 pub fn close() void {
@@ -321,6 +328,7 @@ fn closeSemanticReader() void {
     if (semantic_reader) |reader| _ = c.sqlite3_close_v2(reader);
     semantic_reader = null;
     semantic_reader_serial = 0;
+    packed_candidates.clearAndFree(std.heap.c_allocator);
 }
 
 fn closeLocked() void {
@@ -378,11 +386,19 @@ fn migrateLocked() !void {
     const version = try userVersionLocked();
     if (version > SCHEMA_VERSION) return error.FutureSchemaVersion;
     if (version == SCHEMA_VERSION) return validateRestoreSchema(try handleLocked(), version, true);
+    if (version == 18) {
+        try execLocked("BEGIN IMMEDIATE;");
+        errdefer execLocked("ROLLBACK;") catch {};
+        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
+        try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
+        try execLocked("COMMIT;");
+        return;
+    }
     if (version == 17) {
         try execLocked("BEGIN IMMEDIATE;");
         errdefer execLocked("ROLLBACK;") catch {};
         try execLocked(selects.schema);
-        try execLocked("PRAGMA user_version=18;");
+        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
         try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
         try execLocked("COMMIT;");
         return;
@@ -392,7 +408,7 @@ fn migrateLocked() !void {
         errdefer execLocked("ROLLBACK;") catch {};
         try createCategorySchemaLocked();
         try execLocked(selects.schema);
-        try execLocked("PRAGMA user_version=18;");
+        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
         try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
         try execLocked("COMMIT;");
         return;
@@ -403,7 +419,7 @@ fn migrateLocked() !void {
         try execLocked(move_schema.create);
         try createMetadataSchemaLocked();
         try execLocked(selects.schema);
-        try execLocked("PRAGMA user_version=18;");
+        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
         try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
         try execLocked("COMMIT;");
         return;
@@ -412,7 +428,7 @@ fn migrateLocked() !void {
         try execLocked("BEGIN IMMEDIATE;");
         errdefer execLocked("ROLLBACK;") catch {};
         try createStorageSchemaLocked();
-        try execLocked("PRAGMA user_version=18;");
+        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
         try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
         try execLocked("COMMIT;");
         return;
@@ -422,7 +438,7 @@ fn migrateLocked() !void {
         errdefer execLocked("ROLLBACK;") catch {};
         try execLocked(refinement_schema.create);
         try createStorageSchemaLocked();
-        try execLocked("PRAGMA user_version=18;");
+        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
         try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
         try execLocked("COMMIT;");
         return;
@@ -453,7 +469,7 @@ fn migrateLocked() !void {
         try execLocked(optimization_schema.create);
         try execLocked(refinement_schema.create);
         try createStorageSchemaLocked();
-        try execLocked("PRAGMA user_version=18;");
+        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
         try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
         try execLocked("COMMIT;");
         return;
@@ -503,7 +519,7 @@ fn migrateLocked() !void {
     try execLocked(optimization_schema.create);
     try execLocked(refinement_schema.create);
     try createStorageSchemaLocked();
-    try execLocked("PRAGMA user_version=18;");
+    try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
     try execLocked("COMMIT;");
 }
 
@@ -2843,6 +2859,8 @@ pub const StreamingVectorMatches = struct {
     generation: i64,
     matches: []vector.Match,
     quantized: bool = false,
+    /// The unfiltered SQ8 scan read packed blocks (dirty ranges row by row).
+    packed_blocks: bool = false,
     scanned: usize = 0,
     reranked: usize = 0,
     refinement_scanned: usize = 0,
@@ -2958,6 +2976,9 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
             use_quantized = c.sqlite3_column_int64(population, 0) >= SQ8_MIN_ROWS;
         }
     }
+    if (use_quantized and !filtered) {
+        if (try retrievePackedVectors(allocator, reader, info, query, k, read_generation)) |result| return result;
+    }
     // ponytail: SQ8 still scans O(N*d) compact codes. Seed a bounded heap, then
     // use conservative error bounds to score any ambiguous candidates exactly.
     const capacity = if (use_quantized) @max(k * 4, 128) else k;
@@ -2997,41 +3018,16 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
         if (use_quantized) maximum_error = @max(maximum_error, try vector.quantizedError(bytes));
         const item = vector.Match{ .file_id = @intCast(raw_id), .score = score, .source_content_hash = c.sqlite3_column_int64(stmt, 2) };
         scanned += 1;
-        if (count < capacity) {
-            top[count] = item;
-            vectorHeapSiftUp(top[0 .. count + 1], count);
-            count += 1;
-        } else if (vectorMatchBetter(item, top[0])) {
-            discarded_score = @max(discarded_score, top[0].score);
-            top[0] = item;
-            vectorHeapSiftDown(top[0..count], 0);
-        } else {
-            discarded_score = @max(discarded_score, item.score);
-        }
+        offerVectorMatch(top, &count, item, &discarded_score);
     }
     if (use_quantized) {
         // The same read transaction supplies both codes and original vectors.
         const rerank = try prepareOn(reader, "SELECT vector FROM file_embeddings WHERE model_id=? AND file_id=?");
         defer _ = c.sqlite3_finalize(rerank);
         try bindInt64(rerank, 1, info.model_id);
-        const seed_ids = try allocator.alloc(i32, count);
+        const seed_ids = try rerankSeeds(allocator, rerank, top, &count, k, query, decoded);
         defer allocator.free(seed_ids);
-        for (top[0..count], seed_ids) |*item, *id| {
-            id.* = item.file_id;
-            item.score = try rerankVector(rerank, item.file_id, query, decoded);
-        }
-        reranked = count;
-        // Rebuild after replacing approximate scores, retaining only exact top-K.
-        var parent = count / 2;
-        while (parent > 0) {
-            parent -= 1;
-            vectorHeapSiftDown(top[0..count], parent);
-        }
-        while (count > k) {
-            count -= 1;
-            top[0] = top[count];
-            vectorHeapSiftDown(top[0..count], 0);
-        }
+        reranked = seed_ids.len;
         if (count > 0 and discarded_score + maximum_error + rounding_margin >= top[0].score) {
             // A fixed shortlist loses recall in dense/near-duplicate clusters.
             // Revisit compact codes only when an excluded vector could beat Kth.
@@ -3083,6 +3079,269 @@ fn vectorScanSql(comptime table: []const u8, comptime payload: []const u8, filte
     if (filter.min_duration_ms > 0 or filter.max_duration_ms != 0)
         return projection ++ "files f INDEXED BY idx_files_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND ?2<0";
     return projection ++ table ++ " e NOT INDEXED CROSS JOIN files f ON f.id=e.file_id" ++ predicate ++ " AND ?2<0";
+}
+
+fn offerVectorMatch(top: []vector.Match, count: *usize, item: vector.Match, discarded_score: *f32) void {
+    if (count.* < top.len) {
+        top[count.*] = item;
+        vectorHeapSiftUp(top[0 .. count.* + 1], count.*);
+        count.* += 1;
+    } else if (vectorMatchBetter(item, top[0])) {
+        discarded_score.* = @max(discarded_score.*, top[0].score);
+        top[0] = item;
+        vectorHeapSiftDown(top[0..count.*], 0);
+    } else {
+        discarded_score.* = @max(discarded_score.*, item.score);
+    }
+}
+
+/// Replaces approximate seed scores with exact Float32 scores and keeps only
+/// the exact top-K in `top`. Returns the reranked seed IDs.
+fn rerankSeeds(allocator: std.mem.Allocator, rerank: *c.sqlite3_stmt, top: []vector.Match, count: *usize, k: usize, query: []const f32, decoded: []f32) ![]i32 {
+    const seed_ids = try allocator.alloc(i32, count.*);
+    errdefer allocator.free(seed_ids);
+    for (top[0..count.*], seed_ids) |*item, *id| {
+        id.* = item.file_id;
+        item.score = try rerankVector(rerank, item.file_id, query, decoded);
+    }
+    var parent = count.* / 2;
+    while (parent > 0) {
+        parent -= 1;
+        vectorHeapSiftDown(top[0..count.*], parent);
+    }
+    while (count.* > k) {
+        count.* -= 1;
+        top[0] = top[count.*];
+        vectorHeapSiftDown(top[0..count.*], 0);
+    }
+    return seed_ids;
+}
+
+/// One packed-scan candidate kept for the exact second pass, so ambiguous
+/// candidates are found without stepping SQLite again.
+const PackedCandidate = struct { file_id: i32, upper: f32, source_content_hash: i64 };
+
+/// Unfiltered SQ8 retrieval over `semantic_sq8_blocks`, with dirty blocks read
+/// row by row from `semantic_sq8` in the same read transaction. Returns null
+/// when too few blocks are packed for this path to pay off.
+fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: SemanticInfo, query: []const f32, k: usize, read_generation: i64) !?StreamingVectorMatches {
+    var dirty: std.ArrayList(i64) = .empty;
+    defer dirty.deinit(allocator);
+    {
+        const stmt = try prepareOn(reader, "SELECT block_no FROM semantic_sq8_dirty WHERE model_id=? ORDER BY block_no");
+        defer _ = c.sqlite3_finalize(stmt);
+        try bindInt64(stmt, 1, info.model_id);
+        while (true) {
+            try query_cancel.check();
+            const rc = c.sqlite3_step(stmt);
+            if (rc == c.SQLITE_DONE) break;
+            if (rc != c.SQLITE_ROW) return error.StepFailed;
+            try dirty.append(allocator, c.sqlite3_column_int64(stmt, 0));
+        }
+    }
+    const packed_blocks = blk: {
+        const stmt = try prepareOn(reader, "SELECT COUNT(*) FROM semantic_sq8_blocks WHERE model_id=?");
+        defer _ = c.sqlite3_finalize(stmt);
+        try bindInt64(stmt, 1, info.model_id);
+        if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
+        break :blk @as(usize, @intCast(c.sqlite3_column_int64(stmt, 0)));
+    };
+    // Each dirty block costs a range query; past a quarter, one row scan is simpler.
+    if (packed_blocks == 0 or dirty.items.len * 4 > packed_blocks) return null;
+
+    const stride = info.dimension + 8;
+    const top = try allocator.alloc(vector.Match, @max(k * 4, 128));
+    errdefer allocator.free(top);
+    var count: usize = 0;
+    // Callers hold semantic_reader_mutex (see streamActiveVectorTopKWithMode).
+    const candidates = &packed_candidates;
+    candidates.clearRetainingCapacity();
+    var maximum_error: f32 = 0;
+    var discarded_score = -std.math.inf(f32);
+    const rounding_margin = vector.dotRoundingMargin(info.dimension);
+
+    const Scan = struct {
+        fn offer(list: *std.ArrayList(PackedCandidate), gpa: std.mem.Allocator, heap: []vector.Match, heap_count: *usize, discarded: *f32, max_error: *f32, q: []const f32, id: i32, hash: i64, bytes: []const u8) !void {
+            const score = try vector.quantizedDot(q, bytes);
+            const err = try vector.quantizedError(bytes);
+            max_error.* = @max(max_error.*, err);
+            try list.append(gpa, .{ .file_id = id, .upper = score + err, .source_content_hash = hash });
+            offerVectorMatch(heap, heap_count, .{ .file_id = id, .score = score, .source_content_hash = hash }, discarded);
+        }
+    };
+
+    {
+        const blocks = try prepareOn(reader, "SELECT block_no,ids,hashes,codes FROM semantic_sq8_blocks WHERE model_id=? ORDER BY block_no");
+        defer _ = c.sqlite3_finalize(blocks);
+        try bindInt64(blocks, 1, info.model_id);
+        var dirty_index: usize = 0;
+        while (true) {
+            try query_cancel.check();
+            const rc = c.sqlite3_step(blocks);
+            try query_cancel.check();
+            if (rc == c.SQLITE_DONE) break;
+            if (rc != c.SQLITE_ROW) return error.StepFailed;
+            const block_no = c.sqlite3_column_int64(blocks, 0);
+            while (dirty_index < dirty.items.len and dirty.items[dirty_index] < block_no) dirty_index += 1;
+            if (dirty_index < dirty.items.len and dirty.items[dirty_index] == block_no) continue;
+            const ids = columnBytes(blocks, 1);
+            const hashes = columnBytes(blocks, 2);
+            const codes = columnBytes(blocks, 3);
+            const n = ids.len / 4;
+            if (ids.len % 4 != 0 or hashes.len != n * 8 or codes.len != n * stride) return error.InvalidStoredVector;
+            for (0..n) |i| {
+                const id = std.mem.readInt(i32, ids[i * 4 ..][0..4], .little);
+                if (id <= 0 or @divTrunc(@as(i64, id), semantic_blocks.BLOCK_FILES) != block_no) return error.InvalidStoredVector;
+                const hash = std.mem.readInt(i64, hashes[i * 8 ..][0..8], .little);
+                try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, query, id, hash, codes[i * stride ..][0..stride]);
+            }
+        }
+    }
+    {
+        const rows = try prepareOn(reader, "SELECT f.id,e.code,f.content_hash FROM semantic_sq8 e CROSS JOIN files f ON f.id=e.file_id WHERE e.model_id=?1 AND e.file_id>=?2 AND e.file_id<?3 AND e.source_content_hash=f.content_hash");
+        defer _ = c.sqlite3_finalize(rows);
+        try bindInt64(rows, 1, info.model_id);
+        for (dirty.items) |block_no| {
+            _ = c.sqlite3_reset(rows);
+            try bindInt64(rows, 2, block_no * semantic_blocks.BLOCK_FILES);
+            try bindInt64(rows, 3, (block_no + 1) * semantic_blocks.BLOCK_FILES);
+            while (true) {
+                try query_cancel.check();
+                const rc = c.sqlite3_step(rows);
+                try query_cancel.check();
+                if (rc == c.SQLITE_DONE) break;
+                if (rc != c.SQLITE_ROW) return error.StepFailed;
+                const raw_id = c.sqlite3_column_int64(rows, 0);
+                if (raw_id <= 0 or raw_id > std.math.maxInt(i32)) return error.ResultIdOverflow;
+                try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, query, @intCast(raw_id), c.sqlite3_column_int64(rows, 2), columnBytes(rows, 1));
+            }
+        }
+    }
+
+    const rerank = try prepareOn(reader, "SELECT vector FROM file_embeddings WHERE model_id=? AND file_id=?");
+    defer _ = c.sqlite3_finalize(rerank);
+    try bindInt64(rerank, 1, info.model_id);
+    const decoded = try allocator.alloc(f32, info.dimension);
+    defer allocator.free(decoded);
+    const seed_ids = try rerankSeeds(allocator, rerank, top, &count, k, query, decoded);
+    defer allocator.free(seed_ids);
+    var reranked = seed_ids.len;
+    var refinement_scanned: usize = 0;
+    if (count > 0 and discarded_score + maximum_error + rounding_margin >= top[0].score) {
+        // Same recall bound as the row path, applied to the remembered scores.
+        refinement_scanned = candidates.items.len;
+        for (candidates.items) |candidate| {
+            if (candidate.upper + rounding_margin < top[0].score) continue;
+            if (std.mem.indexOfScalar(i32, seed_ids, candidate.file_id) != null) continue;
+            const item = vector.Match{ .file_id = candidate.file_id, .score = try rerankVector(rerank, candidate.file_id, query, decoded), .source_content_hash = candidate.source_content_hash };
+            reranked += 1;
+            if (vectorMatchBetter(item, top[0])) {
+                top[0] = item;
+                vectorHeapSiftDown(top[0..count], 0);
+            }
+        }
+    }
+    std.mem.sort(vector.Match, top[0..count], {}, struct {
+        fn lessThan(_: void, a: vector.Match, b: vector.Match) bool {
+            return vectorMatchBetter(a, b);
+        }
+    }.lessThan);
+    return .{ .model_id = info.model_id, .connection_serial = info.connection_serial, .generation = read_generation, .matches = try allocator.realloc(top, @min(count, k)), .quantized = true, .packed_blocks = true, .scanned = candidates.items.len, .reranked = reranked, .refinement_scanned = refinement_scanned };
+}
+
+fn columnBytes(stmt: *c.sqlite3_stmt, column: c_int) []const u8 {
+    const blob = c.sqlite3_column_blob(stmt, column) orelse return &.{};
+    return @as([*]const u8, @ptrCast(blob))[0..@intCast(c.sqlite3_column_bytes(stmt, column))];
+}
+
+/// Packs the active model's dirty SQ8 blocks once it has no pending
+/// embeddings, so bulk refinement does not rewrite a block per file. Unpacked
+/// blocks stay correct through row scans; this only restores the fast path.
+pub fn packSemanticBlocks() !usize {
+    lock();
+    defer mutex.unlock();
+    return packSemanticBlocksLocked();
+}
+
+fn packSemanticBlocksLocked() !usize {
+    const h = try handleLocked();
+    const model = blk: {
+        const stmt = try prepareOn(h, "SELECT m.id,m.dimension FROM semantic_state s JOIN embedding_models m ON m.id=s.active_model_id WHERE s.singleton=1 AND NOT EXISTS(SELECT 1 FROM pending_embeddings p WHERE p.model_id=m.id)");
+        defer _ = c.sqlite3_finalize(stmt);
+        if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return 0;
+        break :blk .{ .id = c.sqlite3_column_int64(stmt, 0), .stride = @as(usize, @intCast(c.sqlite3_column_int64(stmt, 1))) + 8 };
+    };
+    const next = try prepareOn(h, "SELECT block_no FROM semantic_sq8_dirty WHERE model_id=? ORDER BY block_no LIMIT 1");
+    defer _ = c.sqlite3_finalize(next);
+    const rows = try prepareOn(h, "SELECT e.file_id,f.content_hash,e.code FROM semantic_sq8 e CROSS JOIN files f ON f.id=e.file_id WHERE e.model_id=?1 AND e.file_id>=?2 AND e.file_id<?3 AND e.source_content_hash=f.content_hash ORDER BY e.file_id");
+    defer _ = c.sqlite3_finalize(rows);
+    const store = try prepareOn(h, "INSERT OR REPLACE INTO semantic_sq8_blocks(model_id,block_no,ids,hashes,codes) VALUES(?,?,?,?,?)");
+    defer _ = c.sqlite3_finalize(store);
+    const remove = try prepareOn(h, "DELETE FROM semantic_sq8_blocks WHERE model_id=?1 AND block_no=?2");
+    defer _ = c.sqlite3_finalize(remove);
+    const clean = try prepareOn(h, "DELETE FROM semantic_sq8_dirty WHERE model_id=?1 AND block_no=?2");
+    defer _ = c.sqlite3_finalize(clean);
+    const allocator = std.heap.c_allocator;
+    var ids: std.ArrayList(u8) = .empty;
+    defer ids.deinit(allocator);
+    var hashes: std.ArrayList(u8) = .empty;
+    defer hashes.deinit(allocator);
+    var codes: std.ArrayList(u8) = .empty;
+    defer codes.deinit(allocator);
+    var packed_count: usize = 0;
+    while (true) {
+        _ = c.sqlite3_reset(next);
+        try bindInt64(next, 1, model.id);
+        const next_rc = c.sqlite3_step(next);
+        if (next_rc == c.SQLITE_DONE) break;
+        if (next_rc != c.SQLITE_ROW) return error.StepFailed;
+        const block_no = c.sqlite3_column_int64(next, 0);
+        _ = c.sqlite3_reset(next);
+        // One short transaction per block keeps the writer lock brief.
+        try execOn(h, "BEGIN IMMEDIATE;");
+        errdefer execOn(h, "ROLLBACK;") catch {};
+        ids.clearRetainingCapacity();
+        hashes.clearRetainingCapacity();
+        codes.clearRetainingCapacity();
+        _ = c.sqlite3_reset(rows);
+        try bindInt64(rows, 1, model.id);
+        try bindInt64(rows, 2, block_no * semantic_blocks.BLOCK_FILES);
+        try bindInt64(rows, 3, (block_no + 1) * semantic_blocks.BLOCK_FILES);
+        while (true) {
+            const rc = c.sqlite3_step(rows);
+            if (rc == c.SQLITE_DONE) break;
+            if (rc != c.SQLITE_ROW) return error.StepFailed;
+            const code = columnBytes(rows, 2);
+            if (code.len != model.stride) return error.InvalidStoredVector;
+            var id_bytes: [4]u8 = undefined;
+            std.mem.writeInt(i32, &id_bytes, @intCast(c.sqlite3_column_int64(rows, 0)), .little);
+            var hash_bytes: [8]u8 = undefined;
+            std.mem.writeInt(i64, &hash_bytes, c.sqlite3_column_int64(rows, 1), .little);
+            try ids.appendSlice(allocator, &id_bytes);
+            try hashes.appendSlice(allocator, &hash_bytes);
+            try codes.appendSlice(allocator, code);
+        }
+        _ = c.sqlite3_reset(rows);
+        const write = if (ids.items.len == 0) remove else store;
+        _ = c.sqlite3_reset(write);
+        try bindInt64(write, 1, model.id);
+        try bindInt64(write, 2, block_no);
+        if (ids.items.len != 0) {
+            if (c.sqlite3_bind_blob(write, 3, ids.items.ptr, @intCast(ids.items.len), null) != c.SQLITE_OK or
+                c.sqlite3_bind_blob(write, 4, hashes.items.ptr, @intCast(hashes.items.len), null) != c.SQLITE_OK or
+                c.sqlite3_bind_blob(write, 5, codes.items.ptr, @intCast(codes.items.len), null) != c.SQLITE_OK) return error.BindFailed;
+        }
+        if (c.sqlite3_step(write) != c.SQLITE_DONE) return error.StepFailed;
+        _ = c.sqlite3_reset(write);
+        _ = c.sqlite3_reset(clean);
+        try bindInt64(clean, 1, model.id);
+        try bindInt64(clean, 2, block_no);
+        if (c.sqlite3_step(clean) != c.SQLITE_DONE) return error.StepFailed;
+        _ = c.sqlite3_reset(clean);
+        try execOn(h, "COMMIT;");
+        packed_count += 1;
+    }
+    return packed_count;
 }
 
 fn rerankVector(stmt: *c.sqlite3_stmt, id: i32, query: []const f32, decoded: []f32) !f32 {
@@ -4015,6 +4274,7 @@ fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) !voi
         11 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8')",
         12 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df')",
         13, 14, 15, 16, 17, 18 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints')",
+        19 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints','semantic_sq8_blocks','semantic_sq8_dirty')",
         else => return error.UnsupportedSchemaVersion,
     };
     const expected_tables: c_int = switch (version) {
@@ -4029,6 +4289,7 @@ fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) !voi
         11 => 19,
         12 => 23,
         13, 14, 15, 16, 17, 18 => 25,
+        19 => 27,
         else => unreachable,
     };
     var tables: ?*c.sqlite3_stmt = null;
@@ -4175,6 +4436,13 @@ fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) !voi
         defer _ = c.sqlite3_finalize(triggers);
         if (c.sqlite3_step(triggers) != c.SQLITE_ROW or c.sqlite3_column_int(triggers, 0) != 18) return error.InvalidBackupSchema;
     }
+    if (version >= 19) {
+        const blocks = prepareOn(handle, "SELECT b.model_id,b.block_no,b.ids,b.hashes,b.codes,d.model_id,d.block_no FROM semantic_sq8_blocks b,semantic_sq8_dirty d LIMIT 0") catch return error.InvalidBackupSchema;
+        defer _ = c.sqlite3_finalize(blocks);
+        const triggers = prepareOn(handle, "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN (" ++ semantic_blocks.triggerNames ++ ")") catch return error.InvalidBackupSchema;
+        defer _ = c.sqlite3_finalize(triggers);
+        if (c.sqlite3_step(triggers) != c.SQLITE_ROW or c.sqlite3_column_int(triggers, 0) != semantic_blocks.triggerCount) return error.InvalidBackupSchema;
+    }
 }
 
 fn migrateRestoredLocked() !void {
@@ -4191,6 +4459,7 @@ fn migrateRestoredLocked() !void {
     try execLocked("BEGIN IMMEDIATE;");
     errdefer execLocked("ROLLBACK;") catch {};
     try execLocked(optimization_schema.reconcile);
+    try execLocked(semantic_blocks.rebuild);
     // Pending rows are derived from canonical sources/results/failures. Rebuild
     // backup input so a stale or missing work row cannot strand refinement.
     try execLocked(refinement_schema.rebuild);
@@ -4494,6 +4763,8 @@ test "SQ8 indexed retrieval reranks exactly, filters early, maintains identity, 
     try open(allocator, path);
     try std.testing.expectEqual(SCHEMA_VERSION, try schemaVersion());
     const reopened_info = (try activeSemanticInfo()).?;
+    // Opening packed blocks; drop them so this exercises the row scan.
+    try execLocked("DELETE FROM semantic_sq8_blocks;");
     const reused_reader = try semanticReaderLocked(path, reopened_info.connection_serial);
     var request: query_cancel.Request = .{};
     query_cancel.current = &request;
@@ -4536,6 +4807,113 @@ test "SQ8 indexed retrieval reranks exactly, filters early, maintains identity, 
     try std.testing.expect(c.sqlite3_get_autocommit(reused_reader) != 0);
     try std.testing.expect(c.sqlite3_next_stmt(reused_reader, null) == null);
     query_cancel.current = null;
+}
+
+test "packed SQ8 blocks match exact retrieval and never serve stale codes" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/blocks.sqlite", .{root}, 0);
+    defer allocator.free(path);
+    const backup_path = try std.fmt.allocPrint(allocator, "{s}/backup.sqlite", .{root});
+    defer allocator.free(backup_path);
+    try open(allocator, path);
+    defer close();
+    // IDs 1...4,196 span blocks 0...4 and stay above the SQ8 threshold
+    // after the removals below.
+    const files = SQ8_MIN_ROWS + 100;
+    try insertSyntheticBenchmarkFiles(files);
+    _ = try setSemanticModel("test/blocks-v1", 16);
+    var rng = std.Random.DefaultPrng.init(99);
+    var values: [16]f32 = undefined;
+    for (0..files) |i| {
+        for (&values) |*value| value.* = rng.random().float(f32) * 2 - 1;
+        try vector.normalize(&values);
+        try upsertSemanticEmbedding(allocator, @intCast(i + 1), @intCast(i + 1), &values);
+    }
+    const query = values;
+    const Check = struct {
+        fn packedMatchesExact(gpa: std.mem.Allocator, q: []const f32, expect_packed: bool) ![]vector.Match {
+            const exact = (try streamActiveVectorTopKWithMode(gpa, q, .{}, 20, .exact)).?;
+            defer gpa.free(exact.matches);
+            const compact = (try streamActiveVectorTopK(gpa, q, .{}, 20)).?;
+            errdefer gpa.free(compact.matches);
+            try std.testing.expect(compact.quantized);
+            try std.testing.expectEqual(expect_packed, compact.packed_blocks);
+            try std.testing.expectEqual(exact.matches.len, compact.matches.len);
+            for (exact.matches, compact.matches) |a, b| {
+                try std.testing.expectEqual(a.file_id, b.file_id);
+                try std.testing.expectEqual(a.score, b.score);
+                try std.testing.expectEqual(a.source_content_hash, b.source_content_hash);
+            }
+            return compact.matches;
+        }
+        fn contains(matches: []const vector.Match, id: i32) bool {
+            for (matches) |match| if (match.file_id == id) return true;
+            return false;
+        }
+    };
+    // Unpacked codes use the row scan; packing switches to blocks.
+    allocator.free(try Check.packedMatchesExact(allocator, &query, false));
+    try std.testing.expectEqual(@as(usize, 5), try packSemanticBlocks());
+    try std.testing.expectEqual(@as(usize, 0), try packSemanticBlocks());
+    allocator.free(try Check.packedMatchesExact(allocator, &query, true));
+
+    // Cancellation interrupts the block scan and leaves the reader reusable.
+    const Cancel = struct {
+        fn duringScan(_: ?*anyopaque) callconv(.c) c_int {
+            query_cancel.current.?.cancel();
+            return 1;
+        }
+    };
+    const reader = try semanticReaderLocked(path, (try activeSemanticInfo()).?.connection_serial);
+    var request: query_cancel.Request = .{};
+    query_cancel.current = &request;
+    c.sqlite3_progress_handler(reader, 50, Cancel.duringScan, null);
+    try std.testing.expectError(error.Cancelled, streamActiveVectorTopK(allocator, &query, .{}, 20));
+    query_cancel.current = null;
+    c.sqlite3_progress_handler(reader, 1000, queryProgress, null);
+    try std.testing.expect(c.sqlite3_get_autocommit(reader) != 0);
+    try std.testing.expect(c.sqlite3_next_stmt(reader, null) == null);
+    allocator.free(try Check.packedMatchesExact(allocator, &query, true));
+
+    // A changed embedding dirties its block; the row scan serves it at once.
+    var near = query;
+    near[0] += 0.001;
+    try vector.normalize(&near);
+    try upsertSemanticEmbedding(allocator, 10, 10, &near);
+    const updated = try Check.packedMatchesExact(allocator, &near, true);
+    defer allocator.free(updated);
+    try std.testing.expectEqual(@as(i32, 10), updated[0].file_id);
+
+    // A source change invalidates the embedding and queues the file again,
+    // which defers packing.
+    try execLocked("UPDATE files SET content_hash=-1 WHERE id=10;");
+    try std.testing.expectEqual(@as(usize, 0), try packSemanticBlocks());
+    const changed = try Check.packedMatchesExact(allocator, &near, true);
+    defer allocator.free(changed);
+    try std.testing.expect(!Check.contains(changed, 10));
+    try execLocked("DELETE FROM files WHERE id IN (10,4096);");
+    try std.testing.expectEqual(@as(usize, 2), try packSemanticBlocks());
+    const removed = try Check.packedMatchesExact(allocator, &query, true);
+    defer allocator.free(removed);
+    try std.testing.expect(!Check.contains(removed, 4096));
+
+    // Restored blocks are rebuilt from canonical rows, never trusted.
+    try execLocked("UPDATE semantic_sq8_blocks SET codes=zeroblob(length(codes)) WHERE block_no=0;");
+    try backupTo(backup_path);
+    try restoreFrom(backup_path);
+    try std.testing.expect(try packSemanticBlocks() > 0);
+    allocator.free(try Check.packedMatchesExact(allocator, &query, true));
+
+    // Schema-18 catalogs gain blocks and are packed when opened.
+    try execLocked(semantic_blocks.dropForTests ++ "PRAGMA user_version=18;");
+    close();
+    try open(allocator, path);
+    try std.testing.expectEqual(SCHEMA_VERSION, try schemaVersion());
+    allocator.free(try Check.packedMatchesExact(allocator, &query, true));
 }
 
 test "SQLite progress interrupts only the executing query and leaves the connection usable" {

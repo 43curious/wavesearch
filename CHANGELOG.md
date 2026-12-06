@@ -13,6 +13,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Unfiltered semantic search reads SQ8 codes from derived blocks of 1,024
+  files (schema 19), 3–5.6× faster at 100K synthetic vectors with identical
+  results. Changed blocks fall back to the row scan until repacked after
+  refinement, scans and opening.
 - Scan and background refinement progress is published by a separate status
   object, so per-file progress updates redraw only the status button, popover
   and semantic settings instead of the results list, sidebar and player.

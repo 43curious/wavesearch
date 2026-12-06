@@ -140,7 +140,15 @@ fn indexFolderExtended(folder_id: c_int, path: ?[*:0]const u8, flags: u32) c_int
         setLastError(err);
         return -1;
     };
+    packSemanticBlocks();
     return 0;
+}
+
+/// Repacks semantic search blocks after catalog or embedding changes. The
+/// mutation already succeeded: like group rebuilding, a packing failure is
+/// reported through the last error, and searches use the row scan meanwhile.
+fn packSemanticBlocks() void {
+    _ = db.packSemanticBlocks() catch |err| setLastError(err);
 }
 
 pub export fn ws_cancel_indexing() c_int {
@@ -269,6 +277,7 @@ pub export fn ws_remove_folder(folder_id: c_int) c_int {
     };
     semantic.reset();
     acoustic.rebuildGroups(allocator) catch |err| setLastError(err);
+    packSemanticBlocks();
     return 0;
 }
 
@@ -771,6 +780,7 @@ fn clapIndexPending(folder_id: c_int, max_files: c_int, expected_generation: ?u6
         return -1;
     };
     semantic.reset();
+    packSemanticBlocks();
     if (value.successful > std.math.maxInt(c_int)) {
         setLastErrorMessage("IndexCountOverflow");
         return -1;
