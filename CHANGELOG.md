@@ -19,6 +19,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Waveforms and loudness use only the vectorized libwavesearch analyzer. It is
+  as fast as the removed Swift/vDSP analyzer (34.6 vs 35.0 ms exact+LUFS for
+  181 s) instead of 2.2× slower, and checks EBU Tech 3341 loudness references.
 - Unfiltered semantic search reads SQ8 codes from derived blocks of 1,024
   files (schema 19), 3–5.6× faster at 100K synthetic vectors with identical
   results. Changed blocks fall back to the row scan until repacked after

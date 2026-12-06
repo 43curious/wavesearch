@@ -236,8 +236,8 @@ actor AudioAnalysisRepository {
                 case .selectedFull:
                     return try AudioAnalyzer.exact(file: file, signature: signature, purpose: .selectedLoudnessComplete)
                 case .selectedLoudness:
-                    guard let envelope else { throw CocoaError(.fileReadCorruptFile) }
-                    return try AudioAnalyzer.refineLoudness(file: file, signature: signature, envelope: envelope)
+                    guard envelope?.fidelity == .exact else { throw CocoaError(.fileReadCorruptFile) }
+                    return try AudioAnalyzer.exact(file: file, signature: signature, purpose: .selectedLoudnessComplete)
                 case .backgroundUniversal:
                     return try AudioAnalyzer.exact(file: file, signature: signature, purpose: .backgroundUniversal)
                 }

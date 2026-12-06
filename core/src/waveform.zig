@@ -106,6 +106,63 @@ const KFilter = struct {
     }
 };
 
+/// Two K-weighting filters advanced in vector lanes; each lane performs
+/// exactly the scalar `Biquad.process` arithmetic.
+const KFilterPair = struct {
+    const V = @Vector(2, f64);
+    shelf: [5]V,
+    shelf_state: [2]V,
+    high: [5]V,
+    high_state: [2]V,
+
+    fn load(filters: *const [2]KFilter) KFilterPair {
+        return .{
+            .shelf = coefficients(filters[0].shelf_filter, filters[1].shelf_filter),
+            .shelf_state = .{ .{ filters[0].shelf_filter.z1, filters[1].shelf_filter.z1 }, .{ filters[0].shelf_filter.z2, filters[1].shelf_filter.z2 } },
+            .high = coefficients(filters[0].high_pass, filters[1].high_pass),
+            .high_state = .{ .{ filters[0].high_pass.z1, filters[1].high_pass.z1 }, .{ filters[0].high_pass.z2, filters[1].high_pass.z2 } },
+        };
+    }
+
+    fn store(self: KFilterPair, filters: *[2]KFilter) void {
+        inline for (filters, 0..) |*filter, lane| {
+            filter.shelf_filter.z1 = self.shelf_state[0][lane];
+            filter.shelf_filter.z2 = self.shelf_state[1][lane];
+            filter.high_pass.z1 = self.high_state[0][lane];
+            filter.high_pass.z2 = self.high_state[1][lane];
+        }
+    }
+
+    fn coefficients(a: Biquad, b: Biquad) [5]V {
+        return .{ .{ a.b0, b.b0 }, .{ a.b1, b.b1 }, .{ a.b2, b.b2 }, .{ a.a1, b.a1 }, .{ a.a2, b.a2 } };
+    }
+
+    fn section(c: [5]V, state: *[2]V, input: V) V {
+        const output = c[0] * input + state[0];
+        state[0] = c[1] * input - c[3] * output + state[1];
+        state[1] = c[2] * input - c[4] * output;
+        return output;
+    }
+
+    fn process(self: *KFilterPair, input: [2]f32) V {
+        const x: V = .{ input[0], input[1] };
+        return section(self.high, &self.high_state, section(self.shelf, &self.shelf_state, x));
+    }
+};
+
+fn sumSquares(values: []const f64) f64 {
+    const V = @Vector(4, f64);
+    var lanes: V = @splat(0);
+    var index: usize = 0;
+    while (index + 4 <= values.len) : (index += 4) {
+        const value: V = values[index..][0..4].*;
+        lanes += value * value;
+    }
+    var total = @reduce(.Add, lanes);
+    for (values[index..]) |value| total += value * value;
+    return total;
+}
+
 const Loudness = struct {
     allocator: std.mem.Allocator,
     filters: []KFilter,
@@ -160,15 +217,42 @@ const Loudness = struct {
         self.allocator.free(self.counts);
     }
 
-    fn consumeFrame(self: *Loudness, samples: []const f32) void {
-        for (samples, 0..) |raw, channel| {
-            if (self.weights[channel] == 0) continue;
-            const sample: f64 = if (std.math.isFinite(raw)) @floatCast(raw) else 0;
-            const weighted = self.filters[channel].process(sample);
-            self.segment_energy += weighted * weighted * self.weights[channel];
+    /// Filters a block of sanitized channel planes into `filtered`
+    /// (channel-major), then adds each channel's sum of squares per 100 ms
+    /// segment run, the order the Accelerate analyzer used.
+    fn consumeBlock(self: *Loudness, planes: []const []const f32, frames: usize, filtered: []f64) void {
+        // Channel pairs share vector lanes: the same per-lane arithmetic as
+        // scalar filtering, with two independent recurrences in flight.
+        var channel: usize = 0;
+        while (channel + 2 <= planes.len) : (channel += 2) {
+            var pair = KFilterPair.load(self.filters[channel..][0..2]);
+            const left = planes[channel][0..frames];
+            const right = planes[channel + 1][0..frames];
+            const left_out = filtered[channel * frames ..][0..frames];
+            const right_out = filtered[(channel + 1) * frames ..][0..frames];
+            for (left, right, left_out, right_out) |l, r, *lo, *ro| {
+                const output = pair.process(.{ l, r });
+                lo.* = output[0];
+                ro.* = output[1];
+            }
+            pair.store(self.filters[channel..][0..2]);
         }
-        self.frames_in_segment += 1;
-        if (self.frames_in_segment == self.segment_frames) self.appendSegment();
+        if (channel < planes.len) {
+            var local = self.filters[channel];
+            for (filtered[channel * frames ..][0..frames], planes[channel][0..frames]) |*output, raw| output.* = local.process(@floatCast(raw));
+            self.filters[channel] = local;
+        }
+        var start: usize = 0;
+        while (start < frames) {
+            const run: usize = @intCast(@min(self.segment_frames - self.frames_in_segment, frames - start));
+            for (self.weights, 0..) |weight, index| {
+                if (weight == 0) continue;
+                self.segment_energy += sumSquares(filtered[index * frames + start ..][0..run]) * weight;
+            }
+            start += run;
+            self.frames_in_segment += run;
+            if (self.frames_in_segment == self.segment_frames) self.appendSegment();
+        }
     }
 
     fn finishStream(self: *Loudness) void {
@@ -304,7 +388,12 @@ pub const Analyzer = struct {
     loudness: ?Loudness,
     sample_peak: f32 = 0,
     frames_seen: u64 = 0,
-    frame_samples: []f32,
+    /// Sanitized channel-major samples and loudness filter output for one block.
+    block_samples: []f32,
+    block_filtered: []f64,
+    block_planes: [][]const f32,
+
+    const BLOCK_FRAMES: usize = 1024;
 
     pub fn create(allocator: std.mem.Allocator, config: types.WSWaveformAnalyzerConfig) !*Analyzer {
         try validateConfig(config);
@@ -325,8 +414,12 @@ pub const Analyzer = struct {
         const touched = try allocator.alloc(bool, base_count);
         errdefer allocator.free(touched);
         @memset(touched, false);
-        const frame_samples = try allocator.alloc(f32, config.channel_count);
-        errdefer allocator.free(frame_samples);
+        const block_samples = try allocator.alloc(f32, BLOCK_FRAMES * config.channel_count);
+        errdefer allocator.free(block_samples);
+        const block_filtered = try allocator.alloc(f64, if ((config.flags & FLAG_LOUDNESS) != 0) BLOCK_FRAMES * config.channel_count else 0);
+        errdefer allocator.free(block_filtered);
+        const block_planes = try allocator.alloc([]const f32, config.channel_count);
+        errdefer allocator.free(block_planes);
         var loudness: ?Loudness = null;
         if ((config.flags & FLAG_LOUDNESS) != 0) loudness = try Loudness.init(allocator, config.sample_rate, config.channel_count);
         analyzer.* = .{
@@ -338,7 +431,9 @@ pub const Analyzer = struct {
             .maxima = maxima,
             .touched = touched,
             .loudness = loudness,
-            .frame_samples = frame_samples,
+            .block_samples = block_samples,
+            .block_filtered = block_filtered,
+            .block_planes = block_planes,
         };
         return analyzer;
     }
@@ -348,7 +443,9 @@ pub const Analyzer = struct {
         self.allocator.free(self.minima);
         self.allocator.free(self.maxima);
         self.allocator.free(self.touched);
-        self.allocator.free(self.frame_samples);
+        self.allocator.free(self.block_samples);
+        self.allocator.free(self.block_filtered);
+        self.allocator.free(self.block_planes);
         self.allocator.destroy(self);
     }
 
@@ -363,26 +460,54 @@ pub const Analyzer = struct {
         if (buffer.frame_count > self.config.total_frames - self.frames_seen) return error.FrameCountMismatch;
         const frames: usize = @intCast(buffer.frame_count);
         const channels: usize = self.config.channel_count;
-        for (0..frames) |frame| {
-            if ((frame & 1023) == 0 and self.cancelled.load(.acquire)) return error.Cancelled;
-            const absolute = self.frames_seen + frame;
-            const bucket: usize = @intCast((@as(u128, absolute) * self.base_bucket_count) / self.config.total_frames);
-            self.touched[bucket] = true;
-            for (0..channels) |channel| {
-                const raw = sampleAt(buffer, frame, channel, channels);
-                const sample: f32 = if (std.math.isFinite(raw)) raw else 0;
-                self.frame_samples[channel] = sample;
-                const magnitude = @abs(sample);
-                if (magnitude > self.sample_peak) self.sample_peak = magnitude;
-                if (channel < self.rendered_channels) {
-                    const index = channel * self.base_bucket_count + bucket;
-                    self.minima[index] = @min(self.minima[index], sample);
-                    self.maxima[index] = @max(self.maxima[index], sample);
+        var block_start: usize = 0;
+        while (block_start < frames) : (block_start += BLOCK_FRAMES) {
+            if (self.cancelled.load(.acquire)) return error.Cancelled;
+            const count = @min(BLOCK_FRAMES, frames - block_start);
+            // Envelope-only analysis needs neither the peak nor unrendered
+            // channels, which only feed loudness.
+            const used = if (self.loudness == null) self.rendered_channels else channels;
+            // Sanitize into channel-major planes so later passes are branch-free.
+            for (0..used) |channel| {
+                const plane = self.block_samples[channel * count ..][0..count];
+                if (buffer.layout == LAYOUT_PLANAR) {
+                    sanitize(plane, buffer.planes.?[channel].?[block_start..][0..count]);
+                } else for (plane, block_start..) |*sample, frame| {
+                    const raw = buffer.interleaved.?[frame * channels + channel];
+                    sample.* = if (std.math.isFinite(raw)) raw else 0;
                 }
+                self.block_planes[channel] = plane;
             }
-            if (self.loudness) |*loudness| loudness.consumeFrame(self.frame_samples);
+            const first = self.frames_seen + block_start;
+            self.accumulateExtrema(first, count);
+            if (self.loudness == null) continue;
+            for (self.block_planes[0..channels]) |plane| self.sample_peak = @max(self.sample_peak, peakMagnitude(plane));
+            self.loudness.?.consumeBlock(self.block_planes[0..channels], count, self.block_filtered[0 .. count * channels]);
         }
         self.frames_seen += buffer.frame_count;
+    }
+
+    /// Reduces the sanitized block into its buckets, one contiguous frame
+    /// range per bucket instead of one division per frame.
+    fn accumulateExtrema(self: *Analyzer, first: u64, count: usize) void {
+        const total = self.config.total_frames;
+        const buckets: u64 = self.base_bucket_count;
+        var offset: usize = 0;
+        while (offset < count) {
+            const absolute = first + offset;
+            const bucket: usize = @intCast((@as(u128, absolute) * buckets) / total);
+            // First frame of the next bucket: ceil((bucket + 1) * total / buckets).
+            const next_start: u64 = @intCast((@as(u128, bucket + 1) * total + buckets - 1) / buckets);
+            const end: usize = @intCast(@min(@as(u64, count), next_start - first));
+            self.touched[bucket] = true;
+            for (self.block_planes[0..self.rendered_channels], 0..) |plane, channel| {
+                const range = minMax(plane[offset..end]);
+                const index = channel * self.base_bucket_count + bucket;
+                self.minima[index] = @min(self.minima[index], range[0]);
+                self.maxima[index] = @max(self.maxima[index], range[1]);
+            }
+            offset = end;
+        }
     }
 
     pub fn finish(self: *Analyzer) !*Result {
@@ -446,11 +571,48 @@ fn validateBuffer(analyzer: *const Analyzer, buffer: types.WSWaveformPCMBuffer) 
     } else return error.InvalidArgument;
 }
 
-fn sampleAt(buffer: types.WSWaveformPCMBuffer, frame: usize, channel: usize, channels: usize) f32 {
-    return if (buffer.layout == LAYOUT_PLANAR)
-        buffer.planes.?[channel].?[frame]
-    else
-        buffer.interleaved.?[frame * channels + channel];
+const Lane = @Vector(8, f32);
+
+/// Copies `source`, replacing NaN and infinities with zero.
+fn sanitize(destination: []f32, source: []const f32) void {
+    const infinity: Lane = @splat(std.math.inf(f32));
+    const zero: Lane = @splat(0);
+    var index: usize = 0;
+    while (index + 8 <= source.len) : (index += 8) {
+        const lane: Lane = source[index..][0..8].*;
+        destination[index..][0..8].* = @select(f32, @abs(lane) < infinity, lane, zero);
+    }
+    for (destination[index..source.len], source[index..]) |*sample, raw| sample.* = if (std.math.isFinite(raw)) raw else 0;
+}
+
+fn peakMagnitude(samples: []const f32) f32 {
+    var peak: Lane = @splat(0);
+    var index: usize = 0;
+    while (index + 8 <= samples.len) : (index += 8) {
+        const lane: Lane = samples[index..][0..8].*;
+        peak = @max(peak, @abs(lane));
+    }
+    var result = @reduce(.Max, peak);
+    for (samples[index..]) |sample| result = @max(result, @abs(sample));
+    return result;
+}
+
+/// Minimum and maximum of finite samples; empty input yields (+inf, -inf).
+fn minMax(samples: []const f32) [2]f32 {
+    var low: Lane = @splat(std.math.inf(f32));
+    var high: Lane = @splat(-std.math.inf(f32));
+    var index: usize = 0;
+    while (index + 8 <= samples.len) : (index += 8) {
+        const lane: Lane = samples[index..][0..8].*;
+        low = @min(low, lane);
+        high = @max(high, lane);
+    }
+    var result = [2]f32{ @reduce(.Min, low), @reduce(.Max, high) };
+    for (samples[index..]) |sample| {
+        result[0] = @min(result[0], sample);
+        result[1] = @max(result[1], sample);
+    }
+    return result;
 }
 
 fn muEncode(raw: f32) i8 {
@@ -760,4 +922,141 @@ fn readI64(bytes: []const u8, offset: usize) !i64 {
 }
 fn readF64(bytes: []const u8, offset: usize) !f64 {
     return @bitCast(try readU64(bytes, offset));
+}
+
+fn testConfig(frames: u64, channels: u32, purpose: u32, loudness: bool) types.WSWaveformAnalyzerConfig {
+    return .{
+        .struct_size = @sizeOf(types.WSWaveformAnalyzerConfig),
+        .version = types.WS_WAVEFORM_ANALYZER_ABI_VERSION,
+        .purpose = purpose,
+        .flags = if (loudness) FLAG_LOUDNESS else 0,
+        .backend = BACKEND_PORTABLE,
+        .reserved0 = 0,
+        .sample_rate = 48_000,
+        .total_frames = frames,
+        .channel_count = channels,
+        .reserved1 = 0,
+        .source_file_size = 1,
+        .source_mtime_ns = 1,
+        .source_content_hash = 1,
+        .reserved = .{ 0, 0 },
+    };
+}
+
+fn testPush(analyzer: *Analyzer, planes: []const []const f32, offset: usize, count: usize) !void {
+    var pointers: [8]?[*]const f32 = undefined;
+    for (planes, 0..) |plane, channel| pointers[channel] = plane[offset..].ptr;
+    try analyzer.push(.{
+        .struct_size = @sizeOf(types.WSWaveformPCMBuffer),
+        .version = types.WS_WAVEFORM_PCM_BUFFER_VERSION,
+        .layout = LAYOUT_PLANAR,
+        .channel_count = @intCast(planes.len),
+        .frame_count = count,
+        .interleaved = null,
+        .planes = &pointers,
+        .reserved = .{ 0, 0 },
+    });
+}
+
+test "bucket-range extrema and sample peak match per-frame reduction" {
+    const allocator = std.testing.allocator;
+    var random = std.Random.DefaultPrng.init(91);
+    for ([_]struct { frames: usize, purpose: u32 }{
+        .{ .frames = 10_007, .purpose = PURPOSE_DETAILED },
+        .{ .frames = 1_500, .purpose = PURPOSE_DETAILED },
+        .{ .frames = 100_003, .purpose = PURPOSE_UNIVERSAL },
+    }) |case| {
+        var storage: [3][]f32 = undefined;
+        for (&storage) |*plane| plane.* = try allocator.alloc(f32, case.frames);
+        defer for (storage) |plane| allocator.free(plane);
+        for (storage) |plane| for (plane) |*sample| {
+            sample.* = random.random().float(f32) * 2 - 1;
+        };
+        storage[0][17] = std.math.nan(f32);
+        storage[1][case.frames / 2] = std.math.inf(f32);
+        storage[2][case.frames - 1] = 1.5; // Peak only: channel 3 is not rendered.
+        const planes = [_][]const f32{ storage[0], storage[1], storage[2] };
+
+        const analyzer = try Analyzer.create(allocator, testConfig(case.frames, 3, case.purpose, true));
+        defer analyzer.deinit();
+        var offset: usize = 0;
+        for ([_]usize{ 1, 333, 4096, 1023 }) |chunk| {
+            const count = @min(chunk, case.frames - offset);
+            if (count == 0) break;
+            try testPush(analyzer, &planes, offset, count);
+            offset += count;
+        }
+        while (offset < case.frames) {
+            const count = @min(32_768, case.frames - offset);
+            try testPush(analyzer, &planes, offset, count);
+            offset += count;
+        }
+
+        const buckets = analyzer.base_bucket_count;
+        const minima = try allocator.alloc(f32, buckets * 2);
+        defer allocator.free(minima);
+        const maxima = try allocator.alloc(f32, buckets * 2);
+        defer allocator.free(maxima);
+        @memset(minima, std.math.inf(f32));
+        @memset(maxima, -std.math.inf(f32));
+        var peak: f32 = 0;
+        for (0..case.frames) |frame| {
+            const bucket = frame * buckets / case.frames;
+            for (planes, 0..) |plane, channel| {
+                const sample = if (std.math.isFinite(plane[frame])) plane[frame] else 0;
+                peak = @max(peak, @abs(sample));
+                if (channel >= 2) continue;
+                minima[channel * buckets + bucket] = @min(minima[channel * buckets + bucket], sample);
+                maxima[channel * buckets + bucket] = @max(maxima[channel * buckets + bucket], sample);
+            }
+        }
+        try std.testing.expectEqualSlices(f32, minima, analyzer.minima);
+        try std.testing.expectEqualSlices(f32, maxima, analyzer.maxima);
+        try std.testing.expectEqual(@as(f32, 1.5), analyzer.sample_peak);
+        try std.testing.expectEqual(peak, analyzer.sample_peak);
+        for (analyzer.touched) |touched| try std.testing.expect(touched);
+    }
+}
+
+test "integrated loudness matches EBU Tech 3341 reference signals" {
+    // Stereo 1 kHz sines; levels are dBFS peak per channel. Cases 1, 2 and 3
+    // (relative gating) must read their nominal loudness within 0.1 LU.
+    const allocator = std.testing.allocator;
+    const Segment = struct { dbfs: f64, seconds: usize };
+    const cases = [_]struct { segments: []const Segment, expected: f64 }{
+        .{ .segments = &.{.{ .dbfs = -23, .seconds = 20 }}, .expected = -23 },
+        .{ .segments = &.{.{ .dbfs = -33, .seconds = 20 }}, .expected = -33 },
+        .{ .segments = &.{ .{ .dbfs = -36, .seconds = 10 }, .{ .dbfs = -23, .seconds = 60 }, .{ .dbfs = -36, .seconds = 10 } }, .expected = -23 },
+    };
+    const chunk = 32_768;
+    const buffer = try allocator.alloc(f32, chunk);
+    defer allocator.free(buffer);
+    for (cases) |case| {
+        var total: usize = 0;
+        for (case.segments) |segment| total += segment.seconds * 48_000;
+        const analyzer = try Analyzer.create(allocator, testConfig(total, 2, PURPOSE_DETAILED, true));
+        defer analyzer.deinit();
+        var frame: usize = 0;
+        while (frame < total) {
+            const count = @min(chunk, total - frame);
+            for (buffer[0..count], frame..) |*sample, index| {
+                var boundary: usize = 0;
+                var amplitude: f64 = 0;
+                for (case.segments) |segment| {
+                    boundary += segment.seconds * 48_000;
+                    if (index < boundary) {
+                        amplitude = std.math.pow(f64, 10, segment.dbfs / 20);
+                        break;
+                    }
+                }
+                sample.* = @floatCast(amplitude * @sin(2 * std.math.pi * 1000 * @as(f64, @floatFromInt(index)) / 48_000));
+            }
+            const planes = [_][]const f32{ buffer, buffer };
+            try testPush(analyzer, &planes, 0, count);
+            frame += count;
+        }
+        const result = try analyzer.finish();
+        defer result.deinit();
+        try std.testing.expectApproxEqAbs(case.expected, result.integrated_lufs.?, 0.1);
+    }
 }

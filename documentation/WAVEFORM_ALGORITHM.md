@@ -161,23 +161,25 @@ For absolute source frame `f`:
 bucket(f) = min(B - 1, floor(f * B / N))
 ```
 
-Bucket runs are split at exact mathematical boundaries. Accelerate/vDSP computes
-every run's minimum and maximum, with scalar sanitization only when a decoded
-run contains NaN or infinity. For displayed channel `c`:
+Bucket runs are split at exact mathematical boundaries. The analyzer replaces
+NaN and infinity with zero, then reduces each run with 8-lane vector minimum and
+maximum. For displayed channel `c`:
 
 ```text
 minimum[c,b] = min(minimum[c,b], sample[c,f])
 maximum[c,b] = max(maximum[c,b], sample[c,f])
 ```
 
-On macOS, vDSP computes sample magnitude peaks, cascaded Double-precision
-K-weighting, and 100 ms segment energy while preserving filter state across
-chunks. Its highest-resolution Float32 extrema enter libwavesearch through
-`ws_waveform_result_create_v1`; Zig then performs canonical μ-law, tier
-construction, and WVT3 serialization. The portable alternative streams each
-32,768-frame decoded chunk through `ws_waveform_analyzer_push_v1`, where Zig
-computes the same extrema, sample peak, and loudness semantics. Thus either
-backend requires one sequential source decode, not two full passes.
+Hosts stream each 32,768-frame decoded chunk through
+`ws_waveform_analyzer_push_v1`. In 1,024-frame blocks, Zig computes extrema,
+the sample peak and cascaded Double-precision K-weighting, preserving filter
+state across chunks. Channel pairs share 2-lane vectors so their filter
+recurrences overlap; each lane performs the scalar filter arithmetic exactly.
+Each channel's 100 ms segment energy is a sum of squares added per run. Zig then
+performs canonical μ-law, tier construction, and WVT3 serialization, so analysis
+takes one sequential source decode. Envelope-only analysis skips the peak and
+the channels beyond the two displayed ones. EBU Tech 3341 cases 1–3 read their
+nominal loudness within 0.1 LU in the core tests.
 
 The v1 streaming lifecycle is `create -> push* -> finish -> destroy`; a result
 returned by `finish` has independent ownership and its own destroy call. Push

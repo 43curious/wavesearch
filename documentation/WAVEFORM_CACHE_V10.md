@@ -44,9 +44,9 @@ concurrent source reads.
 The default AVAudioFile reader supplies non-interleaved Float32 PCM in
 32,768-frame chunks. A conservative direct mapped PCM WAV/AIFF reader is
 implemented behind `WS_ENABLE_MAPPED_PCM=1`; unsupported layouts fall back to
-AVFoundation. Accelerate/vDSP vectorizes extrema, sample peak, Double-precision
-K-weighting, and segment energy. One selected long-file pass performs all
-authoritative work:
+AVFoundation. The portable Zig analyzer vectorizes extrema, sample peak,
+Double-precision K-weighting, and segment energy. One selected long-file pass
+performs all authoritative work:
 
 - Min/max aggregation for the first two channels into at most 4,096 buckets.
 - K-weighted energy accumulation for all channels.
@@ -191,8 +191,8 @@ ws_clap_index_pending_v2
 `WSWaveformCacheStatus` are versioned with `struct_size`. The v1 work ABI remains
 available. Zig now owns WVT3 validation, serialization, μ-law, tier reduction,
 and a portable streaming Float32 analyzer on both macOS and Linux. Codec
-decoding remains in the host; macOS uses AVFoundation and may submit a faster
-Accelerate-produced highest level through `ws_waveform_result_create_v1`.
+decoding remains in the host; macOS uses AVFoundation and streams its PCM
+through the same analyzer.
 
 ## Resumable background coordinator
 

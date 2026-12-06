@@ -105,14 +105,6 @@ nonisolated enum ZigWaveformCore {
         return try waveformData(from: result, standardizedPath: signature.standardizedPath)
     }
 
-    static func canonicalize(_ waveform: WaveformData, purpose: ExactAnalysisPurpose) throws -> WaveformData {
-        guard let highest = waveform.levels.last else { throw CocoaError(.fileReadCorruptFile) }
-        let tier: PersistentWaveformTier = purpose == .backgroundUniversal ? .universal : .detailed
-        let result = try makeResult(from: waveform, level: highest, tier: tier)
-        defer { ws_waveform_result_destroy(result) }
-        return try waveformData(from: result, standardizedPath: waveform.signature.standardizedPath)
-    }
-
     static func encode(_ waveform: WaveformData, tier: PersistentWaveformTier) throws -> Data {
         guard waveform.fidelity == .exact, waveform.loudness.analysisComplete,
               let level = tier == .universal ? waveform.levels.first : waveform.levels.last else {
@@ -184,7 +176,7 @@ nonisolated enum ZigWaveformCore {
         info.analyzer_version = analyzerVersion
         info.codec_version = codecVersion
         info.purpose = tier == .universal ? 2 : 1
-        info.resolved_backend = 2 // Host Accelerate adapter.
+        info.resolved_backend = 2 // Host-supplied canonical peaks.
         info.flags = 8 | (tier == .detailed ? 16 : 0)
         if waveform.loudness.analysisComplete { info.flags |= 1 }
         if let lufs = waveform.loudness.integratedLUFS {

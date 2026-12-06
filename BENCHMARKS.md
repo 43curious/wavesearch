@@ -110,21 +110,21 @@ AVFoundation-readable fixture:
 
 The harness runs preview/cache paths 30 times and duration-dependent exact paths
 `WS_WAVEFORM_BENCH_RUNS` times (default 5). It fails when uncached first waveform
-p95 exceeds 50 ms or SQLite tier p95 exceeds 16 ms. It differentially requires
-portable Zig and Swift/vDSP to produce identical μ-law tiers, LUFS/sample peak
-within `0.000001`, and byte-identical WVT3 against the frozen schema-v10 Swift
-reference. It reports both backend timings, exact envelope, loudness refinement,
-background universal, and real-time factor. Local warm-storage fixtures measured:
+p95 exceeds 50 ms or SQLite tier p95 exceeds 16 ms. It requires byte-identical
+WVT3 against the frozen schema-v10 Swift reference and reports exact envelope,
+selected exact+LUFS, background universal, and real-time factor. On 2026-12-06,
+the vectorized Zig analyzer replaced the Swift/vDSP one. Same-session warm runs
+on a generated 181 s 48 kHz 24-bit stereo WAV:
 
-```text
-181 s WAV: preview p50=0.256 ms p95=0.334 ms
-           exact envelope p50=7.599 ms
-           selected Accelerate exact+LUFS p50=33.383 ms
-           portable Zig exact+LUFS p50=78.296 ms
-           background 512+LUFS p50=33.580 ms
-           SQLite p50=0.266 ms p95=0.302 ms
-2 s WAV:   exact first display p50≈0.65 ms · selected exact+LUFS p50≈1.0 ms
-```
+| Path (p50) | Swift/vDSP | Zig before | Zig vectorized |
+| --- | ---: | ---: | ---: |
+| Exact envelope | 9.8 ms | — | 11.2 ms |
+| Selected exact+LUFS | 35.0 ms | 78.2 ms | 34.6 ms |
+| Background 512+LUFS | 34.9 ms | — | 34.3 ms |
+
+Before removal, both backends produced identical μ-law tiers and LUFS/sample
+peak within `0.000001`. A 2 s 44.1 kHz mono WAV takes 0.9 ms to its exact
+envelope and 1.3 ms for exact+LUFS.
 
 On the same 181-second WAV, the pre-vDSP scalar envelope-plus-loudness baseline
 was 68.391 ms p50; the vectorized path is 40.752 ms p50 (40.4% lower). The old
@@ -153,7 +153,8 @@ It streams a deterministic 60-second, 48 kHz stereo Float32 signal in bounded
 32,768-frame chunks and fails above 250 ms in ReleaseSafe. `zig build test` also
 compiles and runs `core/src/waveform_abi_test.c`, whose static layout assertions
 and lifecycle calls verify the public C header against the linked library. The Apple M5 Pro
-reference run completed in `38.881 ms` (`1543x` real time). Cross-compilation is
+reference run completed in `20.631 ms` (`2908x` real time; `38.881 ms` before
+vectorization). Cross-compilation is
 also verified with `zig build lib -Dtarget=x86_64-linux-gnu` and
 `-Dtarget=aarch64-linux-gnu`.
 

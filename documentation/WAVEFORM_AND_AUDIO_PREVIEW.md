@@ -270,15 +270,14 @@ universal view is visible. In each 32,768-frame chunk it:
 - Runs K-weighting and energy accumulation for every source channel.
 - Tracks sample peak before display clamping.
 
-Accelerate/vDSP performs exact bucket-run extrema, sample peak, cascaded
-Double-precision K-weighting, and segment energy. It remains the default macOS
-backend because current long-file benchmarks are more than twice as fast as the
-portable scalar implementation. `WS_WAVEFORM_ANALYZER_BACKEND=zig` selects the
-versioned libwavesearch streaming analyzer for differential testing. Compatible
+The libwavesearch streaming analyzer performs exact bucket-run extrema, sample
+peak, cascaded Double-precision K-weighting, and segment energy with vectorized
+loops, as fast as the former Swift/vDSP analyzer it replaced (see
+[benchmarks](../BENCHMARKS.md#macos-waveform-latency-gate)). Compatible
 selected callers join one task. A selected request cancels an incompatible 512-only background
 pass instead of running two decoders concurrently.
 
-After EOF, both backends pass through libwavesearch's canonical result path.
+After EOF, the result passes through libwavesearch's canonical result path.
 Zig μ-law-quantizes peaks to Int8, constructs exact 512/1,024/2,048/4,096 tiers,
 and immediately reconstructs display values. Selected work reduces a
 512-bucket universal level from detailed extrema. Background work aggregates
@@ -393,8 +392,8 @@ which prevents publication when a source changes during analysis.
 
 The current analyzer revision is `3` and WVT3 codec version is `3`. The Zig
 ownership migration retains these revisions because canonical WVT3 bytes remain
-byte-for-byte compatible, portable and vDSP tiers are identical, and LUFS/sample
-peak differ by no more than 0.000001 in the differential gate. Revision changes invalidate older analysis automatically.
+byte-for-byte compatible. When the portable analyzer replaced the Swift/vDSP
+one, both produced identical tiers and LUFS/sample peak within 0.000001. Revision changes invalidate older analysis automatically.
 
 ## 9. Memory and SQLite cache
 

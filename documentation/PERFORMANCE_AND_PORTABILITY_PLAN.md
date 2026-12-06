@@ -154,9 +154,9 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 ## H. Profile smaller audio/rendering improvements
 
 - [ ] Cache stationary waveform geometry; update playhead/progress separately (`WaveformView`). Current playback updates every 40 ms rebuild envelope paths.
-- [ ] Process portable waveform pushes as bucket-aligned runs rather than wide bucket division per frame; add appropriate vector reductions (`waveform.Analyzer.push`).
+- [x] Process portable waveform pushes as bucket-aligned runs rather than wide bucket division per frame; add appropriate vector reductions (`waveform.Analyzer.push`).
 - [ ] Reuse bounded resampler coefficient tables and buffers; precompute PCM scales; use incremental rational phase stepping. Preserve preprocessing identity and numerical parity.
-- [ ] Reduce redundant peak scans and high-channel-count scratch buffers in Accelerate loudness. Preserve channel weighting and gating semantics.
+- [x] Reduce redundant peak scans and high-channel-count scratch buffers in Accelerate loudness. Superseded: the Swift analyzer was removed; Zig scratch is bounded to 1,024-frame blocks.
 - [ ] Reuse loudness workspaces/touched histogram bins where tiny-file setup dominates.
 - [ ] Address acoustic candidate generation separately under I; this is a library-scaling concern, not merely a small DSP optimization.
 - [ ] Replace or migrate legacy `ws_waveform` callers: it uses fingerprint preprocessing, materializes the resampled timeline, and inherits a five-minute limit. Preserve RMS semantics for compatibility; the modern extrema analyzer is not a drop-in numerical replacement.
@@ -203,14 +203,14 @@ SQLite is built with a 64 MiB default page-cache setting and uses `temp_store=ME
 
 ## K. Make audio semantics an explicit portable contract
 
-The Swift Accelerate path and Zig path implement overlapping loudness behavior. Channel count/index is used to infer LFE and surround weighting; this is not a general channel-layout contract, especially for unusual multichannel files.
+The Zig analyzer is the only loudness implementation. Channel count/index is used to infer LFE and surround weighting; this is not a general channel-layout contract, especially for unusual multichannel files.
 
 - [ ] Define channel layout, LFE exclusion, surround weighting, sample format, and numerical tolerances at the PCM boundary.
 - [ ] Extend differential tests across mono, stereo, unusual channel layouts, sample rates, silence, clipped/non-finite input, and chunk boundaries.
 - [ ] Preserve borrowed planar PCM buffers and bounded pushes; keep AVFoundation decoding/playback in the macOS adapter.
-- [ ] Document backend selection: portable Zig currently rejects an explicit Accelerate backend. Swift computes accelerated results and imports them through the host-result path; core `AUTO` does not independently discover Accelerate.
+- [x] Document backend selection. Superseded: the app always uses the portable Zig analyzer.
 
-**Memory opportunities:** the reviewed Swift loudness path allocates per-channel Double scratch. At the supported 256-channel, 32,768-frame extreme, this can be about 64 MiB of scratch plus 32 MiB of Float input; ordinary stereo is much smaller. Two 120,001-bin loudness histograms cost about 1.92 MB per analyzer. Reuse one filtered-channel workspace/shared energy accumulation where semantics permit, and measure setup cost on very short effects.
+**Memory opportunities:** the Zig analyzer's per-channel scratch is bounded to 1,024-frame blocks (about 3 MiB at 256 channels). Two 120,001-bin loudness histograms cost about 1.92 MB per analyzer. Reuse one filtered-channel workspace/shared energy accumulation where semantics permit, and measure setup cost on very short effects.
 
 The resampler builds an approximately 128 KiB coefficient table per conversion; it already shares that table across windows. Cache it only with a bounded key space and preserve the existing Int16 round-trip and preprocessing-version identity.
 
@@ -223,7 +223,7 @@ The resampler builds an approximately 128 KiB coefficient table per conversion; 
 - The existing 32-entry text-embedding cache, cooperative scan bursts, and generation-aware background cancellation.
 - Sparse preview before full selected-file analysis; the second pass is an intentional first-display latency tradeoff, not automatically redundant work.
 - Interaction, idle/AC, thermal, memory-pressure and pause admission rules.
-- Accelerate/AVFoundation fast paths and differential waveform tests. Recorded 181-second exact+LUFS results are about 33 ms Accelerate versus 78 ms portable Zig; these are historical warm-storage measurements, not new measurements.
+- AVFoundation decoding and the vectorized portable waveform analyzer (about 35 ms exact+LUFS for 181 seconds, warm storage).
 
 Treat CLAP as a separate resource tier. Its approximately 754 MiB installation size is disk size, not measured resident RAM. Measure text/audio session memory independently, consider separate lifetimes, retain integrity verification, and avoid frequent load/unload churn. Keep SQLite/cache/worker budgets explicit and bounded; do not blindly increase thread counts or cache sizes.
 

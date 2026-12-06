@@ -63,45 +63,19 @@ struct WaveformBenchmark {
 
         let benchmarkSignature = try WaveformSourceSignature.capture(file, analyzerVersion: AudioAnalyzer.version)
         var envelopeMilliseconds: [Double] = []
-        var loudnessMilliseconds: [Double] = []
-        var totalMilliseconds: [Double] = []
         var selectedCompleteMilliseconds: [Double] = []
-        var portableMilliseconds: [Double] = []
         var backgroundMilliseconds: [Double] = []
         var referenceWaveform: WaveformData?
         for _ in 0..<analysisRuns {
             var start = ContinuousClock.now
-            let envelope = try AudioAnalyzer.analyze(file: file, signature: benchmarkSignature, includeLoudness: false)
+            let envelope = try AudioAnalyzer.exact(file: file, signature: benchmarkSignature, purpose: .selectedEnvelopeOnly)
             envelopeMilliseconds.append(elapsedMilliseconds(since: start))
-            start = .now
-            let completed = try AudioAnalyzer.refineLoudness(file: file, signature: benchmarkSignature, envelope: envelope)
-            loudnessMilliseconds.append(elapsedMilliseconds(since: start))
-            guard completed.fidelity == .exact, completed.loudness.analysisComplete else { throw CocoaError(.fileReadCorruptFile) }
-            totalMilliseconds.append(envelopeMilliseconds.last! + loudnessMilliseconds.last!)
             start = .now
             let selectedComplete = try AudioAnalyzer.exact(file: file, signature: benchmarkSignature, purpose: .selectedLoudnessComplete)
             selectedCompleteMilliseconds.append(elapsedMilliseconds(since: start))
-            guard selectedComplete.levels.last?.bucketCount == envelope.levels.last?.bucketCount,
+            guard selectedComplete.levels == envelope.levels,
                   selectedComplete.loudness.analysisComplete else { throw CocoaError(.fileReadCorruptFile) }
             referenceWaveform = selectedComplete
-            start = .now
-            let portable = try AudioAnalyzer.exact(
-                file: file,
-                signature: benchmarkSignature,
-                purpose: .selectedLoudnessComplete,
-                backend: .zigPortable
-            )
-            portableMilliseconds.append(elapsedMilliseconds(since: start))
-            let lufsDelta = abs((portable.loudness.integratedLUFS ?? 0) - (selectedComplete.loudness.integratedLUFS ?? 0))
-            let peakDelta = abs((portable.loudness.samplePeakDBFS ?? 0) - (selectedComplete.loudness.samplePeakDBFS ?? 0))
-            guard portable.levels == selectedComplete.levels,
-                  lufsDelta <= 0.000_001,
-                  peakDelta <= 0.000_001 else {
-                FileHandle.standardError.write(Data(
-                    "waveform zig_parity=failed levels=\(portable.levels == selectedComplete.levels) lufs_delta=\(lufsDelta) peak_delta=\(peakDelta)\n".utf8
-                ))
-                throw CocoaError(.fileReadCorruptFile)
-            }
             start = .now
             let universal = try AudioAnalyzer.exact(file: file, signature: benchmarkSignature, purpose: .backgroundUniversal)
             backgroundMilliseconds.append(elapsedMilliseconds(since: start))
@@ -117,20 +91,16 @@ struct WaveformBenchmark {
             let legacyBytes = try LegacyWaveformReference.encode(referenceWaveform, tier: tier)
             guard coreBytes == legacyBytes else { throw CocoaError(.fileReadCorruptFile) }
         }
-        print("waveform zig_parity=passed wvt3_byte_parity=passed")
+        print("waveform wvt3_byte_parity=passed")
 
         if ProcessInfo.processInfo.environment["WS_WAVEFORM_MAPPED_PARITY"] == "1" {
-            let av = try AudioAnalyzer.analyze(
-                file: file,
-                signature: benchmarkSignature,
-                includeLoudness: true,
-                readerPreference: .avFoundation
+            let av = try AudioAnalyzer.exact(
+                file: file, signature: benchmarkSignature,
+                purpose: .selectedLoudnessComplete, readerPreference: .avFoundation
             )
-            let mapped = try AudioAnalyzer.analyze(
-                file: file,
-                signature: benchmarkSignature,
-                includeLoudness: true,
-                readerPreference: .mappedPCM
+            let mapped = try AudioAnalyzer.exact(
+                file: file, signature: benchmarkSignature,
+                purpose: .selectedLoudnessComplete, readerPreference: .mappedPCM
             )
             let lufsDelta = abs((av.loudness.integratedLUFS ?? 0) - (mapped.loudness.integratedLUFS ?? 0))
             let peakDelta = abs((av.loudness.samplePeakDBFS ?? 0) - (mapped.loudness.samplePeakDBFS ?? 0))
@@ -168,10 +138,7 @@ struct WaveformBenchmark {
         let durationSeconds = max(Double(finalStage.frameCount) / finalStage.sampleRate, 0.001)
         print(String(format: "waveform preview_ms p50=%.3f p95=%.3f", percentile(previewMilliseconds, 0.50), previewP95))
         print(String(format: "waveform exact_envelope_ms p50=%.3f p95=%.3f", percentile(envelopeMilliseconds, 0.50), percentile(envelopeMilliseconds, 0.95)))
-        print(String(format: "waveform lufs_refine_ms p50=%.3f p95=%.3f", percentile(loudnessMilliseconds, 0.50), percentile(loudnessMilliseconds, 0.95)))
-        print(String(format: "waveform envelope_then_lufs_ms p50=%.3f p95=%.3f realtime_x=%.1f", percentile(totalMilliseconds, 0.50), percentile(totalMilliseconds, 0.95), durationSeconds * 1_000 / percentile(totalMilliseconds, 0.50)))
-        print(String(format: "waveform selected_complete_ms p50=%.3f p95=%.3f", percentile(selectedCompleteMilliseconds, 0.50), percentile(selectedCompleteMilliseconds, 0.95)))
-        print(String(format: "waveform zig_portable_ms p50=%.3f p95=%.3f", percentile(portableMilliseconds, 0.50), percentile(portableMilliseconds, 0.95)))
+        print(String(format: "waveform selected_complete_ms p50=%.3f p95=%.3f realtime_x=%.1f", percentile(selectedCompleteMilliseconds, 0.50), percentile(selectedCompleteMilliseconds, 0.95), durationSeconds * 1_000 / percentile(selectedCompleteMilliseconds, 0.50)))
         print(String(format: "waveform background_universal_ms p50=%.3f p95=%.3f", percentile(backgroundMilliseconds, 0.50), percentile(backgroundMilliseconds, 0.95)))
         print(String(format: "waveform sqlite_ms p50=%.3f p95=%.3f", percentile(cacheMilliseconds, 0.50), cacheP95))
         guard previewP95 <= 50, cacheP95 <= 16 else { exit(1) }

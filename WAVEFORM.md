@@ -8,9 +8,8 @@ instant display and bounded storage.
    PCM frames are decoded, independent of source duration.
 2. Long selected files use one exact Float32 pass for up to 4,096 min/max
    buckets, integrated LUFS, and sample peak. Short files publish an exact
-   envelope first, then complete a small loudness-only refinement. macOS keeps
-   its faster Accelerate implementation; the same decoded PCM can instead be
-   streamed through the portable Zig analyzer.
+   envelope first, then complete a small loudness-only refinement. Every host
+   streams its decoded PCM through the same portable Zig analyzer.
 3. `libwavesearch` owns canonical tier construction, signed Int8 μ-law, and
    WVT3 serialization for both paths. The selected file reconstructs Float32
    Canvas values from those same codes, so fresh and cached rendering agree.
@@ -56,8 +55,8 @@ compatibility. Product waveform previews use the additive schema-v10
 The versioned `ws_waveform_analyzer_*_v1` streaming ABI accepts planar or
 interleaved Float32 PCM and is identical on macOS and Linux. Host decoders own
 codec I/O; the core copies each pushed chunk and never retains host pointers.
-`ws_waveform_result_create_v1` lets Accelerate supply its highest-resolution
-Float32 extrema while Zig still performs canonical reduction and encoding.
+`ws_waveform_result_create_v1` turns host-supplied canonical peaks, such as
+cached display levels, into a result for encoding.
 
 ## Background generation
 

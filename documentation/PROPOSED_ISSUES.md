@@ -82,6 +82,12 @@ After issue 1, batch several files' windows per inference call while keeping can
 
 ## 6. Remove the duplicated Swift/vDSP waveform analyzer
 
+**Status:** implemented. The vectorized Zig analyzer matches the Swift/vDSP
+timings (34.6 vs 35.0 ms exact+LUFS on a 181 s WAV), and the Swift exact
+analyzer and its differential gate were removed. EBU Tech 3341 reference
+signals replace the differential LUFS check. See
+[benchmarks](../BENCHMARKS.md#macos-waveform-latency-gate).
+
 ### Problem
 Waveform analysis exists in both Swift/Accelerate (`AudioAnalysis.swift`) and portable Zig, kept identical by differential parity tests. Swift is selected because it is ~2× faster (33 ms vs 78 ms exact+LUFS for a 181 s WAV).
 
