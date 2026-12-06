@@ -108,6 +108,8 @@ against the implementation before relying on them.
 - DMG packaging supports free `--unsigned` ad-hoc builds and Developer ID
   notarized builds; keep their trust/acceptance status explicit. See the release
   workflow before changing either path.
+- A schema bump adds one step to `migration_steps` in `core/src/db.zig`, its
+  `validateRestoreSchema` contract, and a removal to the step-chain test.
 - Keep generated build products, XCFramework copies, personal Xcode state, and
   model/runtime artifacts out of commits. Vendor updates should be deliberate
   dependency changes.

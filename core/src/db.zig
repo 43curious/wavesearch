@@ -382,104 +382,100 @@ fn userVersionLocked() !i32 {
     return c.sqlite3_column_int(stmt, 0);
 }
 
+/// One schema upgrade, applied by `migrateLocked` in order. Released schemas
+/// before 10 share one step that recreates their derived tables.
+const MigrationStep = struct {
+    from: []const i32,
+    to: i32,
+    apply: *const fn (version: i32) anyerror!void,
+};
+
+const migration_steps = [_]MigrationStep{
+    .{ .from = &.{ 0, 3, 4, 5, 6, 7, 8, 9 }, .to = 11, .apply = migrateLegacyLocked },
+    .{ .from = &.{10}, .to = 11, .apply = migrate10Locked },
+    .{ .from = &.{11}, .to = 12, .apply = struct {
+        fn apply(_: i32) !void {
+            try execLocked(optimization_schema.create);
+        }
+    }.apply },
+    .{ .from = &.{12}, .to = 13, .apply = struct {
+        fn apply(_: i32) !void {
+            try execLocked(refinement_schema.create);
+        }
+    }.apply },
+    .{ .from = &.{13}, .to = 14, .apply = struct {
+        fn apply(_: i32) !void {
+            try addStorageColumnLocked("files", "identity_kind", "ALTER TABLE files ADD COLUMN identity_kind INTEGER NOT NULL DEFAULT 0 CHECK(identity_kind IN(0,1,2,3));");
+            try addStorageColumnLocked("files", "hash_algorithm", "ALTER TABLE files ADD COLUMN hash_algorithm INTEGER NOT NULL DEFAULT 0 CHECK(hash_algorithm IN(0,1));");
+            try addStorageColumnLocked("file_fingerprints", "storage_version", "ALTER TABLE file_fingerprints ADD COLUMN storage_version INTEGER NOT NULL DEFAULT 0 CHECK(storage_version IN(0,1));");
+            try execLocked(storage_schema.create);
+        }
+    }.apply },
+    .{ .from = &.{14}, .to = 15, .apply = struct {
+        fn apply(_: i32) !void {
+            try execLocked(move_schema.create);
+        }
+    }.apply },
+    .{ .from = &.{15}, .to = 16, .apply = struct {
+        fn apply(_: i32) !void {
+            try addStorageColumnLocked("files", "description", "ALTER TABLE files ADD COLUMN description TEXT NOT NULL DEFAULT '';");
+            try execLocked(metadata_schema.create);
+            try execLocked(metadata_schema.rebuild);
+        }
+    }.apply },
+    .{ .from = &.{16}, .to = 17, .apply = struct {
+        fn apply(_: i32) !void {
+            try addStorageColumnLocked("files", "ucs_id", "ALTER TABLE files ADD COLUMN ucs_id INTEGER CHECK(ucs_id>=0 AND ucs_id<753);");
+            try addStorageColumnLocked("file_audio_metadata", "extraction_version", "ALTER TABLE file_audio_metadata ADD COLUMN extraction_version INTEGER NOT NULL DEFAULT 1;");
+            try execLocked(category_schema.create);
+        }
+    }.apply },
+    .{ .from = &.{17}, .to = 18, .apply = struct {
+        fn apply(_: i32) !void {
+            try execLocked(selects.schema);
+        }
+    }.apply },
+    .{ .from = &.{18}, .to = 19, .apply = struct {
+        fn apply(_: i32) !void {
+            try execLocked(semantic_blocks.create);
+        }
+    }.apply },
+};
+
+comptime {
+    // Every chain ends at the current schema; add a step when bumping it.
+    for (migration_steps) |step| std.debug.assert(step.to <= SCHEMA_VERSION);
+    std.debug.assert(migration_steps[migration_steps.len - 1].to == SCHEMA_VERSION);
+}
+
+fn migrationStep(version: i32) ?MigrationStep {
+    for (migration_steps) |step| {
+        if (std.mem.indexOfScalar(i32, step.from, version) != null) return step;
+    }
+    return null;
+}
+
+/// Upgrades the catalog to `SCHEMA_VERSION` in one transaction, validating
+/// the result before commit; any failure leaves the original schema.
 fn migrateLocked() !void {
-    const version = try userVersionLocked();
+    var version = try userVersionLocked();
     if (version > SCHEMA_VERSION) return error.FutureSchemaVersion;
     if (version == SCHEMA_VERSION) return validateRestoreSchema(try handleLocked(), version, true);
-    if (version == 18) {
-        try execLocked("BEGIN IMMEDIATE;");
-        errdefer execLocked("ROLLBACK;") catch {};
-        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
-        try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
-        try execLocked("COMMIT;");
-        return;
-    }
-    if (version == 17) {
-        try execLocked("BEGIN IMMEDIATE;");
-        errdefer execLocked("ROLLBACK;") catch {};
-        try execLocked(selects.schema);
-        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
-        try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
-        try execLocked("COMMIT;");
-        return;
-    }
-    if (version == 16) {
-        try execLocked("BEGIN IMMEDIATE;");
-        errdefer execLocked("ROLLBACK;") catch {};
-        try createCategorySchemaLocked();
-        try execLocked(selects.schema);
-        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
-        try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
-        try execLocked("COMMIT;");
-        return;
-    }
-    if (version == 14 or version == 15) {
-        try execLocked("BEGIN IMMEDIATE;");
-        errdefer execLocked("ROLLBACK;") catch {};
-        try execLocked(move_schema.create);
-        try createMetadataSchemaLocked();
-        try execLocked(selects.schema);
-        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
-        try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
-        try execLocked("COMMIT;");
-        return;
-    }
-    if (version == 13) {
-        try execLocked("BEGIN IMMEDIATE;");
-        errdefer execLocked("ROLLBACK;") catch {};
-        try createStorageSchemaLocked();
-        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
-        try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
-        try execLocked("COMMIT;");
-        return;
-    }
-    if (version == 12) {
-        try execLocked("BEGIN IMMEDIATE;");
-        errdefer execLocked("ROLLBACK;") catch {};
-        try execLocked(refinement_schema.create);
-        try createStorageSchemaLocked();
-        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
-        try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
-        try execLocked("COMMIT;");
-        return;
-    }
-    if (version >= 10) {
-        try execLocked("BEGIN IMMEDIATE;");
-        errdefer execLocked("ROLLBACK;") catch {};
-        // Development schema-v10 databases created before the resumable cursor
-        // was added are upgraded in place; released older schemas still follow
-        // the transactional migration below.
-        execLocked("ALTER TABLE waveform_cache_state ADD COLUMN universal_cursor_file_id INTEGER NOT NULL DEFAULT 0;") catch {};
-        execLocked("ALTER TABLE waveform_cache_state ADD COLUMN universal_scan_complete INTEGER NOT NULL DEFAULT 0 CHECK(universal_scan_complete IN (0,1));") catch {};
-        execLocked("ALTER TABLE waveform_cache_state ADD COLUMN waveform_claimed_file_id INTEGER NOT NULL DEFAULT 0;") catch {};
-        execLocked("ALTER TABLE waveform_cache_state ADD COLUMN waveform_claim_token INTEGER NOT NULL DEFAULT 0;") catch {};
-        execLocked("ALTER TABLE waveform_cache_state ADD COLUMN waveform_claim_until_ns INTEGER NOT NULL DEFAULT 0;") catch {};
-        execLocked("ALTER TABLE waveform_failures ADD COLUMN source_file_size INTEGER NOT NULL DEFAULT -1;") catch {};
-        execLocked("ALTER TABLE waveform_failures ADD COLUMN source_mtime_ns INTEGER NOT NULL DEFAULT -1;") catch {};
-        // Early development-v10 failures lacked complete identity. They cannot
-        // safely block or be updated as current-source failures, so reclaim them.
-        try execLocked("UPDATE waveform_cache_state SET universal_scan_complete=0 WHERE singleton=1 AND EXISTS(SELECT 1 FROM waveform_failures WHERE source_file_size<0 OR source_mtime_ns<0);");
-        try execLocked("DELETE FROM waveform_failures WHERE source_file_size<0 OR source_mtime_ns<0;");
-        execLocked("CREATE TRIGGER IF NOT EXISTS waveform_files_ai AFTER INSERT ON files BEGIN UPDATE waveform_cache_state SET universal_scan_complete=0 WHERE singleton=1; END;") catch {};
-        execLocked("CREATE TRIGGER IF NOT EXISTS waveform_tier_rescan_au AFTER UPDATE OF file_size,mtime_ns,content_hash ON files BEGIN UPDATE waveform_cache_state SET universal_scan_complete=0 WHERE singleton=1; END;") catch {};
-        execLocked("DROP TRIGGER IF EXISTS waveform_claim_source_changed;") catch {};
-        execLocked("CREATE TRIGGER waveform_claim_source_changed AFTER UPDATE OF file_size,mtime_ns,content_hash ON files WHEN (old.file_size!=new.file_size OR old.mtime_ns!=new.mtime_ns OR old.content_hash!=new.content_hash) AND NOT ((old.file_size<0 OR old.mtime_ns<0) AND old.content_hash=new.content_hash) BEGIN UPDATE waveform_cache_state SET waveform_claimed_file_id=0,waveform_claim_token=0,waveform_claim_until_ns=0 WHERE singleton=1 AND waveform_claimed_file_id=new.id; END;") catch {};
-        execLocked("CREATE TRIGGER IF NOT EXISTS waveform_claim_file_ad AFTER DELETE ON files BEGIN UPDATE waveform_cache_state SET waveform_claimed_file_id=0,waveform_claim_token=0,waveform_claim_until_ns=0 WHERE singleton=1 AND waveform_claimed_file_id=old.id; END;") catch {};
-        if (version == 10) try execLocked(QUANTIZED_INDEX_SQL);
-        try execLocked(optimization_schema.create);
-        try execLocked(refinement_schema.create);
-        try createStorageSchemaLocked();
-        try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
-        try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
-        try execLocked("COMMIT;");
-        return;
-    }
-    if (version != 0 and version != 3 and version != 4 and version != 5 and version != 6 and version != 7 and version != 8 and version != 9) return error.UnsupportedSchemaVersion;
-
-    // Every supported path, including v3 directly to v5, commits as one unit.
+    if (migrationStep(version) == null) return error.UnsupportedSchemaVersion;
     try execLocked("BEGIN IMMEDIATE;");
     errdefer execLocked("ROLLBACK;") catch {};
+    while (version < SCHEMA_VERSION) {
+        const step = migrationStep(version) orelse return error.UnsupportedSchemaVersion;
+        try step.apply(version);
+        version = step.to;
+    }
+    try execLocked(std.fmt.comptimePrint("PRAGMA user_version={d};", .{SCHEMA_VERSION}));
+    try validateRestoreSchema(try handleLocked(), SCHEMA_VERSION, true);
+    try execLocked("COMMIT;");
+}
 
+/// Released schemas 0 and 3–9: create or recreate every table through v11.
+fn migrateLegacyLocked(version: i32) !void {
     if (version == 0) {
         try execLocked("CREATE TABLE files (" ++
             "id INTEGER PRIMARY KEY AUTOINCREMENT," ++
@@ -508,19 +504,37 @@ fn migrateLocked() !void {
         try createDerivedSchemaLocked();
     }
 
-    if (version != 5 and version != 6 and version != 7 and version != 8 and version != 9) try createSemanticSchemaLocked();
-    if (version != 6 and version != 7 and version != 8 and version != 9) try createFailureSchemaLocked();
-    if (version != 7 and version != 8 and version != 9) try createFingerprintSchemaLocked();
-    if (version != 8 and version != 9) try createAcousticGroupSchemaLocked();
-    if (version != 9) try createWaveformAnalysisSchemaLocked();
+    // Each of these tables arrived in the version named here.
+    if (version < 5) try createSemanticSchemaLocked();
+    if (version < 6) try createFailureSchemaLocked();
+    if (version < 7) try createFingerprintSchemaLocked();
+    if (version < 8) try createAcousticGroupSchemaLocked();
+    if (version < 9) try createWaveformAnalysisSchemaLocked();
     try createWaveformTierSchemaLocked();
     try execLocked("DELETE FROM waveform_analyses;");
     try execLocked(QUANTIZED_INDEX_SQL);
-    try execLocked(optimization_schema.create);
-    try execLocked(refinement_schema.create);
-    try createStorageSchemaLocked();
-    try execLocked(semantic_blocks.create ++ "PRAGMA user_version=19;");
-    try execLocked("COMMIT;");
+}
+
+fn migrate10Locked(_: i32) !void {
+    // Development schema-v10 databases created before the resumable cursor
+    // was added are upgraded in place.
+    execLocked("ALTER TABLE waveform_cache_state ADD COLUMN universal_cursor_file_id INTEGER NOT NULL DEFAULT 0;") catch {};
+    execLocked("ALTER TABLE waveform_cache_state ADD COLUMN universal_scan_complete INTEGER NOT NULL DEFAULT 0 CHECK(universal_scan_complete IN (0,1));") catch {};
+    execLocked("ALTER TABLE waveform_cache_state ADD COLUMN waveform_claimed_file_id INTEGER NOT NULL DEFAULT 0;") catch {};
+    execLocked("ALTER TABLE waveform_cache_state ADD COLUMN waveform_claim_token INTEGER NOT NULL DEFAULT 0;") catch {};
+    execLocked("ALTER TABLE waveform_cache_state ADD COLUMN waveform_claim_until_ns INTEGER NOT NULL DEFAULT 0;") catch {};
+    execLocked("ALTER TABLE waveform_failures ADD COLUMN source_file_size INTEGER NOT NULL DEFAULT -1;") catch {};
+    execLocked("ALTER TABLE waveform_failures ADD COLUMN source_mtime_ns INTEGER NOT NULL DEFAULT -1;") catch {};
+    // Early development-v10 failures lacked complete identity. They cannot
+    // safely block or be updated as current-source failures, so reclaim them.
+    try execLocked("UPDATE waveform_cache_state SET universal_scan_complete=0 WHERE singleton=1 AND EXISTS(SELECT 1 FROM waveform_failures WHERE source_file_size<0 OR source_mtime_ns<0);");
+    try execLocked("DELETE FROM waveform_failures WHERE source_file_size<0 OR source_mtime_ns<0;");
+    execLocked("CREATE TRIGGER IF NOT EXISTS waveform_files_ai AFTER INSERT ON files BEGIN UPDATE waveform_cache_state SET universal_scan_complete=0 WHERE singleton=1; END;") catch {};
+    execLocked("CREATE TRIGGER IF NOT EXISTS waveform_tier_rescan_au AFTER UPDATE OF file_size,mtime_ns,content_hash ON files BEGIN UPDATE waveform_cache_state SET universal_scan_complete=0 WHERE singleton=1; END;") catch {};
+    execLocked("DROP TRIGGER IF EXISTS waveform_claim_source_changed;") catch {};
+    execLocked("CREATE TRIGGER waveform_claim_source_changed AFTER UPDATE OF file_size,mtime_ns,content_hash ON files WHEN (old.file_size!=new.file_size OR old.mtime_ns!=new.mtime_ns OR old.content_hash!=new.content_hash) AND NOT ((old.file_size<0 OR old.mtime_ns<0) AND old.content_hash=new.content_hash) BEGIN UPDATE waveform_cache_state SET waveform_claimed_file_id=0,waveform_claim_token=0,waveform_claim_until_ns=0 WHERE singleton=1 AND waveform_claimed_file_id=new.id; END;") catch {};
+    execLocked("CREATE TRIGGER IF NOT EXISTS waveform_claim_file_ad AFTER DELETE ON files BEGIN UPDATE waveform_cache_state SET waveform_claimed_file_id=0,waveform_claim_token=0,waveform_claim_until_ns=0 WHERE singleton=1 AND waveform_claimed_file_id=old.id; END;") catch {};
+    try execLocked(QUANTIZED_INDEX_SQL);
 }
 
 fn addStorageColumnLocked(comptime table: []const u8, comptime name: []const u8, sql: [*:0]const u8) !void {
@@ -532,29 +546,6 @@ fn addStorageColumnLocked(comptime table: []const u8, comptime name: []const u8,
     if (rc == c.SQLITE_OK) return;
     if (rc != c.SQLITE_ERROR) return error.PrepareFailed;
     try execLocked(sql);
-}
-
-fn createStorageSchemaLocked() !void {
-    try addStorageColumnLocked("files", "identity_kind", "ALTER TABLE files ADD COLUMN identity_kind INTEGER NOT NULL DEFAULT 0 CHECK(identity_kind IN(0,1,2,3));");
-    try addStorageColumnLocked("files", "hash_algorithm", "ALTER TABLE files ADD COLUMN hash_algorithm INTEGER NOT NULL DEFAULT 0 CHECK(hash_algorithm IN(0,1));");
-    try addStorageColumnLocked("file_fingerprints", "storage_version", "ALTER TABLE file_fingerprints ADD COLUMN storage_version INTEGER NOT NULL DEFAULT 0 CHECK(storage_version IN(0,1));");
-    try execLocked(storage_schema.create);
-    try execLocked(move_schema.create);
-    try createMetadataSchemaLocked();
-    try execLocked(selects.schema);
-}
-
-fn createMetadataSchemaLocked() !void {
-    try addStorageColumnLocked("files", "description", "ALTER TABLE files ADD COLUMN description TEXT NOT NULL DEFAULT '';");
-    try execLocked(metadata_schema.create);
-    try execLocked(metadata_schema.rebuild);
-    try createCategorySchemaLocked();
-}
-
-fn createCategorySchemaLocked() !void {
-    try addStorageColumnLocked("files", "ucs_id", "ALTER TABLE files ADD COLUMN ucs_id INTEGER CHECK(ucs_id>=0 AND ucs_id<753);");
-    try addStorageColumnLocked("file_audio_metadata", "extraction_version", "ALTER TABLE file_audio_metadata ADD COLUMN extraction_version INTEGER NOT NULL DEFAULT 1;");
-    try execLocked(category_schema.create);
 }
 
 fn createDerivedSchemaLocked() !void {
@@ -4947,6 +4938,55 @@ test "packed SQ8 blocks match exact retrieval and never serve stale codes" {
     try open(allocator, path);
     try std.testing.expectEqual(SCHEMA_VERSION, try schemaVersion());
     allocator.free(try Check.packedMatchesExact(allocator, &query, true));
+}
+
+test "every migration step chain reproduces the schema of a new catalog" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/steps.sqlite", .{root}, 0);
+    defer allocator.free(path);
+    const Schema = struct {
+        fn dump(a: std.mem.Allocator) ![]u8 {
+            const stmt = try prepareLocked("SELECT type||'|'||name||'|'||coalesce(sql,'') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name");
+            defer _ = c.sqlite3_finalize(stmt);
+            var text: std.ArrayList(u8) = .empty;
+            errdefer text.deinit(a);
+            while (c.sqlite3_step(stmt) == c.SQLITE_ROW) {
+                try text.appendSlice(a, std.mem.span(c.sqlite3_column_text(stmt, 0)));
+                try text.append(a, '\n');
+            }
+            return text.toOwnedSlice(a);
+        }
+    };
+    try open(allocator, path);
+    defer close();
+    const fresh = try Schema.dump(allocator);
+    defer allocator.free(fresh);
+    // Removing what versions 11...19 added, cumulatively, yields each older
+    // schema; reopening must step it back to the new-catalog schema.
+    const removals = [_][:0]const u8{
+        semantic_blocks.dropForTests ++ "PRAGMA user_version=18;",
+        selects.dropForTests ++ "PRAGMA user_version=17;",
+        category_schema.dropForTests ++ "PRAGMA user_version=16;",
+        metadata_schema.dropForTests ++ "PRAGMA user_version=15;",
+        move_schema.dropForTests ++ "PRAGMA user_version=14;",
+        storage_schema.dropForTests ++ "PRAGMA user_version=13;",
+        refinement_schema.dropForTests ++ "PRAGMA user_version=12;",
+        optimization_schema.dropForTests ++ "PRAGMA user_version=11;",
+        DROP_QUANTIZED_INDEX_SQL ++ "PRAGMA user_version=10;",
+    };
+    for (removals, 0..) |_, depth| {
+        for (removals[0 .. depth + 1]) |sql| try execLocked(sql);
+        close();
+        try open(allocator, path);
+        try std.testing.expectEqual(SCHEMA_VERSION, try schemaVersion());
+        const migrated = try Schema.dump(allocator);
+        defer allocator.free(migrated);
+        try std.testing.expectEqualStrings(fresh, migrated);
+    }
 }
 
 test "SQLite progress interrupts only the executing query and leaves the connection usable" {

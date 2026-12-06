@@ -107,6 +107,12 @@ Split into catalog/waveform/acoustic/semantic/backup modules with co-located tes
 
 ## 8. Replace the branching schema migration with an ordered step list
 
+**Status:** implemented. `migration_steps` holds one step per version, applied
+in one validated transaction; a test checks that the chain from each of schemas
+10–18 reproduces a new catalog's schema. Released pre-10 schemas keep in-place
+upgrades through one shared step, since their tests already exist and the code
+is isolated; development-v10 fixups remain in the v10 step.
+
 ### Problem
 `db.zig` migrations use chained conditions (`if (version != 5 and version != 6 ...)`) and tolerated `ALTER ... catch {}` blocks for development schema-10 catalogs.
 

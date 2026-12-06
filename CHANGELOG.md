@@ -19,6 +19,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Catalog migrations apply one step per schema version in a single validated
+  transaction, replacing per-version branches that each repeated every later
+  change. Upgrades from released schemas 0 and 3–9 are now validated too.
 - Waveforms and loudness use only the vectorized libwavesearch analyzer. It is
   as fast as the removed Swift/vDSP analyzer (34.6 vs 35.0 ms exact+LUFS for
   181 s) instead of 2.2× slower, and checks EBU Tech 3341 loudness references.

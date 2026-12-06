@@ -135,7 +135,13 @@ Recovery procedure:
 Restore validates `quick_check` and the WaveSearch schema contract, copies the
 source into a temporary database, completes any supported migration there, and
 only then publishes through SQLite's backup API. WAL state is handled correctly
-and a malformed legacy backup cannot replace the live index. Schema v7-to-v8 group migration, v8-to-v9 waveform-analysis migration,
+and a malformed legacy backup cannot replace the live index.
+
+Opening a catalog applies one migration step per schema version, from the
+catalog's version to the current one, in a single transaction, and validates the
+schema contract before committing; any failure leaves the original catalog.
+Released schemas 0 and 3–9 share one step. Tests check that the chain from each
+of schemas 10–18 produces exactly the schema of a new catalog. Schema v7-to-v8 group migration, v8-to-v9 waveform-analysis migration,
 v9-to-v10 two-tier waveform-cache migration, and legacy-schema preservation, backup/restore, cancellation rollback, and
 integrity checks have automated regression tests.
 Schema 13 backfills pending queues during migration and rebuilds them from
