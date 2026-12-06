@@ -13,7 +13,8 @@ identifiers, model identities, JSON keys, preference raw values or cancellation
 sentinels. Raw core/runtime diagnostics remain technical details in their source
 language; the host's explanatory UI and recovery instructions are translated.
 Interface localization is separate from bilingual lexical relevance and CLAP
-language capabilities.
+language capabilities; Spanish semantic queries are described in
+[relevance acceptance](../core/models/RELEVANCE.md#bilingual-queries-2026-12-06).
 
 Selects import errors translate malformed/truncated JSON, duplicate fields,
 invalid source paths/identities and size limits before publication. Unexpected

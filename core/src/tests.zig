@@ -38,6 +38,7 @@ test "module tests are included" {
     std.testing.refAllDecls(@import("coverage_relevance.zig"));
     std.testing.refAllDecls(@import("audio_fuzz.zig"));
     std.testing.refAllDecls(@import("sound_vocabulary.zig"));
+    std.testing.refAllDecls(@import("spanish_prompts.zig"));
     _ = @import("tests_selects.zig");
     _ = @import("tests_migrations.zig");
     _ = @import("tests_waveforms.zig");

@@ -229,6 +229,15 @@ verified `muzaiten/clap-htsat-base-onnx` pack and a dynamically loaded ONNX
 Runtime. Lexical search remains available during installation and when the
 provider is absent or cannot load. The pinned macOS runtime requires Apple silicon.
 
+The CLAP text model understands English. Spanish queries such as
+`perro ladrando` are turned into English prompts from a sound vocabulary
+before semantic search; unknown words are kept as typed. Lexical search
+matches the query as written.
+
+On 2026-12-06 the pinned ONNX Runtime release on GitHub returned 404, so both
+installers fail at the runtime download; see the
+[model setup](core/models/README.md#runtime-download-availability).
+
 The core decodes WAV and uncompressed AIFF/AIFC. The macOS app decodes MP3,
 AAC, FLAC and other formats AVFoundation reads once each, so they also receive
 fingerprints and semantic embeddings. Files nothing can decode retain lexical

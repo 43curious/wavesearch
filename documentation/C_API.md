@@ -184,6 +184,8 @@ them before are cleared so they retry.
 
 The session downmixes and resamples exactly as the core's file readers do, so
 the same PCM gives byte-identical v3 fingerprints and identical CLAP windows.
+An opt-in test with the real model (run when `WS_ORT_LIBRARY` and
+`WS_CLAP_MODEL_DIR` are set) checks that the stored embedding is bit-identical.
 Fingerprint analysis runs during push; memory is bounded by one fingerprint
 chunk plus at most five rendered CLAP windows. Files longer than the
 fingerprint limit still receive embeddings and record a fingerprint failure.

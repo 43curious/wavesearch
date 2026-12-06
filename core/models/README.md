@@ -73,6 +73,21 @@ Chunked hashing still enforces byte limits if a file grows after opening.
 The privacy manifest declares app-container metadata access (`C617.1`) under
 Apple's [file metadata API reasons](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype).
 
+### Runtime download availability
+
+On 2026-12-06, `github.com/microsoft/onnxruntime` and its pinned v1.29.0
+release returned 404, so the Settings and CLI installers fail at the runtime
+download after verifying the model files. The PyPI wheel
+`onnxruntime-1.29.0-cp313-cp313-macosx_14_0_arm64.whl` (SHA-256
+`be0f8ed688cfb1d4d5765a137193b7bfab0c8ea214eed99260b380bb525a3a7f`, from
+PyPI's metadata) contains
+`onnxruntime/capi/libonnxruntime.1.29.0.dylib`, a different 1.29.0 build than
+the pinned archive. The December 2026 measurements in
+[relevance acceptance](RELEVANCE.md) and the
+[inference experiments](../../documentation/history/CLAP_INFERENCE_EXPERIMENTS.md)
+used it through `WS_ORT_LIBRARY`. The pinned source and hashes are unchanged
+pending a decision on a new runtime source.
+
 The current model/runtime disk sizes are approximately:
 
 - `audio.onnx`: 285,177,239 bytes (272 MiB)
@@ -152,7 +167,9 @@ representation and its identity remain unchanged.
   loads, registers, and activates the pack.
 - `ws_clap_index_pending(folder_id, max_files)` resumes pending WAV work in
   bounded batches; `-1` means all folders and `0` means no file limit.
-- `ws_search` automatically runs hybrid text retrieval while loaded.
+- `ws_search` automatically runs hybrid text retrieval while loaded. A query
+  with Spanish words is embedded as an English prompt (`spanish_prompts.zig`);
+  English queries are embedded unchanged.
 - `ws_clap_unload()` drains active query/audio references safely.
 - `ws_semantic_status` reports embedded, pending, failed, and provider state.
 

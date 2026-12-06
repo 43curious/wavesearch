@@ -9,6 +9,7 @@ const cancellation = @import("cancellation.zig");
 const sync = @import("sync.zig");
 const vector_mod = @import("vector.zig");
 const query_cancel = @import("query.zig");
+const spanish_prompts = @import("spanish_prompts.zig");
 
 pub const CACHE_CAPACITY: usize = 32;
 pub const INDEX_BATCH_SIZE: usize = 32;
@@ -45,9 +46,12 @@ pub const Provider = struct {
         try query_cancel.check();
         if (output.len != onnx.EMBEDDING_DIMENSION) return error.InvalidEmbeddingDimension;
         if (query.len > MAX_CACHED_QUERY_BYTES) return error.QueryTooLong;
+        // The text encoder is English-only; Spanish queries get English prompts.
+        var prompt_buffer: [1024]u8 = undefined;
+        const prompt = spanish_prompts.prompt(query, &prompt_buffer);
         self.cache_mutex.lock();
         for (self.cache) |entry| if (entry) |value| {
-            if (std.mem.eql(u8, value.query, query)) {
+            if (std.mem.eql(u8, value.query, prompt)) {
                 @memcpy(output, &value.embedding);
                 self.cache_mutex.unlock();
                 return;
@@ -57,19 +61,19 @@ pub const Provider = struct {
 
         var ids: [onnx.TEXT_TOKENS]i64 = undefined;
         var mask: [onnx.TEXT_TOKENS]i64 = undefined;
-        try self.tokenizer.encode(query, &ids, &mask);
+        try self.tokenizer.encode(prompt, &ids, &mask);
         try query_cancel.check();
         try self.sessions.runText(&ids, &mask, output);
         try query_cancel.check();
 
-        if (query.len <= MAX_CACHED_QUERY_BYTES) {
-            const owned = try self.allocator.dupe(u8, query);
+        if (prompt.len <= MAX_CACHED_QUERY_BYTES) {
+            const owned = try self.allocator.dupe(u8, prompt);
             self.cache_mutex.lock();
             defer self.cache_mutex.unlock();
-            // Another inference may have populated the same exact query while
+            // Another inference may have populated the same exact prompt while
             // this session was running. Keep just one owned cache entry.
             for (self.cache) |entry| if (entry) |value| {
-                if (std.mem.eql(u8, value.query, query)) {
+                if (std.mem.eql(u8, value.query, prompt)) {
                     self.allocator.free(owned);
                     return;
                 }

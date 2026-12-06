@@ -8,6 +8,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Semantic search understands Spanish queries: a query with Spanish words is
+  embedded as an English prompt built from a sound vocabulary, since the CLAP
+  text model is English-only. On a held-out 50-category ESC-50 set, Spanish
+  nDCG@10 rose from 0.440 to 0.845; English results are unchanged.
+  `install-relevance-fixtures.sh DEST all` installs that evaluation set.
 - Compressed library files (MP3, AAC/M4A, FLAC and other formats AVFoundation
   reads) receive acoustic fingerprints and semantic embeddings. The app decodes
   each file once and streams its PCM through the new `ws_host_audio_*` C API,
@@ -22,6 +27,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- CoreML inference and batched CLAP windows were measured and not adopted;
+  results are in `documentation/history/CLAP_INFERENCE_EXPERIMENTS.md`. The
+  model documentation notes that the pinned ONNX Runtime download returned 404
+  on 2026-12-06.
 - Dated measurement records and audits move to `documentation/history/`: the
   search optimization results, semantic retrieval benchmark, repository audit,
   and the library watching validation records.

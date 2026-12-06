@@ -470,3 +470,57 @@ test "opt-in real CLAP provider text and generated 48k WAV integration" {
     try std.testing.expect(text_cosine < 0.999 and text_cosine > -1.001);
     try std.testing.expect(@abs(dog_audio - rain_audio) > 1.0e-5);
 }
+
+test "opt-in host-decoded PCM produces the core's semantic embedding with a real CLAP model" {
+    const runtime_ptr = env_c.getenv("WS_ORT_LIBRARY") orelse return error.SkipZigTest;
+    const model_ptr = env_c.getenv("WS_CLAP_MODEL_DIR") orelse return error.SkipZigTest;
+    const host_audio = @import("host_audio.zig");
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    defer host_audio.setEnabled(false) catch {};
+    try fixture.tmp.dir.createDir(io, "host", .default_dir);
+    // 12 s spans two CLAP windows. The stand-in compressed file holds the same
+    // samples without a header, so only the host can decode it.
+    try writeFingerprintWav(fixture.tmp.dir, "host/source.wav", 48_000, 0, 12.0, 0.7, false);
+    const wav = try fixture.tmp.dir.readFileAlloc(io, "host/source.wav", allocator, .limited(4 << 20));
+    defer allocator.free(wav);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "host/copy.flac", .data = wav[44..] });
+    try openFixture(&fixture);
+    const folder = try fixture.path("host");
+    defer allocator.free(folder);
+    try search.indexFolder(allocator, 1, folder);
+    const source_id: i32 = @intCast((try db.inspectFile("source.wav")).?.id);
+    const copy_id: i32 = @intCast((try db.inspectFile("copy.flac")).?.id);
+
+    try clap_provider.load(std.mem.span(runtime_ptr), std.mem.span(model_ptr), 2);
+    defer clap_provider.unload();
+    try host_audio.setEnabled(true);
+    const core = try clap_provider.indexPending(allocator, 1, 0);
+    try std.testing.expectEqual(@as(usize, 1), core.successful);
+    try std.testing.expectEqual(@as(usize, 0), core.failed);
+
+    var item = (try host_audio.next(allocator, 1, 0)).?;
+    defer item.deinit(allocator);
+    try std.testing.expectEqual(copy_id, item.file_id);
+    try std.testing.expect(item.needs.semantic);
+    const frames = (wav.len - 44) / 2;
+    const pcm = try allocator.alloc(f32, frames);
+    defer allocator.free(pcm);
+    for (pcm, 0..) |*sample, i| sample.* = @as(f32, @floatFromInt(std.mem.readInt(i16, wav[44 + i * 2 ..][0..2], .little))) / 32768.0;
+    const session = try host_audio.Session.create(allocator, copy_id, item.content_hash, item.needs, frames, 1, 48_000);
+    defer session.destroy();
+    var offset: usize = 0;
+    while (offset < frames) : (offset += 32_768) try session.push(pcm[offset..@min(frames, offset + 32_768)]);
+    const published = try session.finish(@import("cancellation.zig").currentGeneration());
+    try std.testing.expect(published.semantic);
+
+    var snapshot = (try db.embeddings.loadActiveVectorSnapshot(allocator)).?;
+    defer snapshot.deinit(allocator);
+    var vectors: [2]?[]const f32 = .{ null, null };
+    for (snapshot.file_ids, 0..) |id, row| {
+        const values = snapshot.vectors[row * snapshot.dimension ..][0..snapshot.dimension];
+        if (id == source_id) vectors[0] = values;
+        if (id == copy_id) vectors[1] = values;
+    }
+    try std.testing.expectEqualSlices(f32, vectors[0].?, vectors[1].?);
+}

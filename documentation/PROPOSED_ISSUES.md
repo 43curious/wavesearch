@@ -9,8 +9,9 @@ issue numbers. Status lines record work done in this repository since drafting.
 **Status:** partly implemented. [Host-decoded refinement](C_API.md#host-decoded-refinement)
 decodes each compressed file once with AVFoundation for both its fingerprint and
 its embedding, with byte-identical fingerprints and identical CLAP windows for
-the same PCM. Formats AVFoundation cannot open stay recorded failures; Ogg was
-not tested.
+the same PCM. With the real CLAP model (2026-12-06), an opt-in test confirmed
+that host-pushed PCM yields a bit-identical embedding to the core's WAV path.
+Formats AVFoundation cannot open stay recorded failures; Ogg was not tested.
 Still open: waveform tiers decode separately, and the core still reads WAV/AIFF
 once per queue. The source-read reduction was not measured.
 
@@ -48,6 +49,10 @@ Results list and sidebar bodies are not re-evaluated by refinement progress that
 
 ## 3. Evaluate the CoreML execution provider for CLAP inference
 
+**Status:** evaluated and rejected. CoreML was slower than CPU in every
+configuration that compiled, and the Neural Engine changed embeddings beyond
+use; see [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md).
+
 ### Problem
 `onnx_runtime.zig` creates CPU-only sessions. CLAP audio embedding is the slowest refinement queue.
 
@@ -73,6 +78,10 @@ Store a derived, trigger-maintained block table (e.g. ~1,024 codes per row) and 
 `semantic-bench compare` shows lower p50/p95 with recall@K 1.0 on uniform/clustered/dense distributions; restore/integrity checks cover the new table.
 
 ## 5. Batch semantic and fingerprint refinement once decoding is shared
+
+**Status:** measured and not adopted. Batches of 4–8 windows gained at most
+about 6% per window; intra-op threads matter far more. See
+[CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md#batching-and-threads).
 
 ### Problem
 Refinement runs one file per step for fairness. Each CLAP call evaluates a single file's windows.
@@ -153,6 +162,10 @@ results (for example the waveform and metadata references).
 Move superseded measurements to `documentation/history/` and keep each active reference focused on the current contract, linking history where it remains useful.
 
 ## 11. Make semantic search work for Spanish queries
+
+**Status:** implemented. Spanish queries become English CLAP prompts; on a
+held-out 50-category ESC-50 set, Spanish nDCG@10 rose from 0.440 to 0.845
+(English 0.890). See [bilingual queries](../core/models/RELEVANCE.md#bilingual-queries-2026-12-06).
 
 ### Problem
 Lexical vocabulary is bilingual, but the CLAP text encoder is English-only. Spanish queries get lexical results but weak semantic results, while the interface is localized in Spanish.

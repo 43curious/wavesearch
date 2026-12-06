@@ -44,7 +44,9 @@ would improve a representative library. Camel-case compounds retain the
 existing split behavior; arbitrary concatenated words are not segmented.
 
 The existing 24-query controlled hybrid ranking fixture also remains in normal
-tests. Neither fixture demonstrates bilingual CLAP relevance. Independent
+tests. Neither fixture demonstrates bilingual CLAP relevance; the separate
+[bilingual CLAP evaluation](../core/models/RELEVANCE.md#bilingual-queries-2026-12-06)
+covers Spanish prompts for semantic search. Independent
 held-out library judgments, including ambiguous words and unlisted inflections,
 remain necessary before broader expansion or a field-weighting change.
 
