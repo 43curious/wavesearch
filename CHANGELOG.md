@@ -22,6 +22,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- `core/src/db.zig` is split into catalog modules for waveforms, embeddings,
+  fingerprints and backup, and `tests.zig` into domain test files with shared
+  fixtures. Behavior is unchanged.
 - Nine superseded C API functions (`ws_search`, `ws_list_folder`,
   `ws_index_folder` and the unversioned example-search, pending-refinement and
   waveform-work calls) now trigger compiler deprecation warnings naming their

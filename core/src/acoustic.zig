@@ -40,7 +40,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     const cancel = cancellation.beginExpected(expected_generation);
     defer cancellation.end();
     if (cancel.isCancelled()) return error.Cancelled;
-    const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     var result = IndexResult{};
     var cursor: i32 = 0;
     var groups_dirty = false;
@@ -53,9 +53,9 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         const batch_size = if (max_files == 0) @as(usize, 16) else @min(remaining, 16);
         // With host decoding, compressed files wait for the host instead of
         // failing here; they stay pending, so groups rebuild after them.
-        const formats: db.PendingFormats = if (host_audio.enabled()) .built_in else .all;
-        const files = try db.pendingFingerprintFilesAfter(allocator, algorithm_id, folder_id, batch_size, cursor, formats);
-        defer db.freePendingSemanticFiles(allocator, files);
+        const formats: db.embeddings.PendingFormats = if (host_audio.enabled()) .built_in else .all;
+        const files = try db.fingerprints.pendingFingerprintFilesAfter(allocator, algorithm_id, folder_id, batch_size, cursor, formats);
+        defer db.embeddings.freePendingSemanticFiles(allocator, files);
         if (files.len == 0) break;
         cursor = files[files.len - 1].id;
         for (files) |file| {
@@ -67,7 +67,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
             };
             const landmarks = fingerprint.fromFile(allocator, io, file.path) catch |err| {
                 if (!isTerminalAudioError(err)) return err;
-                try db.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
+                try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
                 result.failed += 1;
                 if (max_files != 0) remaining -= 1;
                 continue;
@@ -83,7 +83,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     // Bounded background calls leave dirty groups hidden until the queue is
     // drained. This avoids a corpus-wide union-find rebuild after every file.
     if (max_files == 0) {
-        if (groups_dirty or try db.acousticGroupsDirty(algorithm_id)) try db.rebuildAcousticGroups(allocator, algorithm_id);
+        if (groups_dirty or try db.fingerprints.acousticGroupsDirty(algorithm_id)) try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
     } else try rebuildGroupsIfDrained(allocator, algorithm_id, folder_id);
     return result;
 }
@@ -97,7 +97,7 @@ pub fn publishLandmarks(allocator: std.mem.Allocator, algorithm_id: i64, file_id
     defer allocator.free(selected);
     const neighbors = try searchLandmarks(allocator, landmarks, folder_id, EDGE_CANDIDATE_LIMIT);
     defer allocator.free(neighbors);
-    var edges: std.ArrayList(db.AcousticEdge) = .empty;
+    var edges: std.ArrayList(db.fingerprints.AcousticEdge) = .empty;
     defer edges.deinit(allocator);
     for (neighbors) |neighbor| {
         if (neighbor.candidate.file_id == file_id or neighbor.fingerprint_votes < 6 or neighbor.fingerprint_score_ppm < 120_000) continue;
@@ -108,7 +108,7 @@ pub fn publishLandmarks(allocator: std.mem.Allocator, algorithm_id: i64, file_id
         });
     }
     if (cancel.isCancelled()) return error.Cancelled;
-    db.upsertFingerprintWithEdges(algorithm_id, file_id, source_content_hash, blob, selected, edges.items) catch |err| {
+    db.fingerprints.upsertFingerprintWithEdges(algorithm_id, file_id, source_content_hash, blob, selected, edges.items) catch |err| {
         if (err == error.StaleContentHash or err == error.FileNotFound) return false;
         return err;
     };
@@ -117,9 +117,9 @@ pub fn publishLandmarks(allocator: std.mem.Allocator, algorithm_id: i64, file_id
 
 /// Rebuilds hidden duplicate groups once no file in scope awaits a fingerprint.
 pub fn rebuildGroupsIfDrained(allocator: std.mem.Allocator, algorithm_id: i64, folder_id: ?i32) !void {
-    const pending = try db.pendingFingerprintFiles(allocator, algorithm_id, folder_id, 1);
-    defer db.freePendingSemanticFiles(allocator, pending);
-    if (pending.len == 0 and try db.acousticGroupsDirty(algorithm_id)) try db.rebuildAcousticGroups(allocator, algorithm_id);
+    const pending = try db.fingerprints.pendingFingerprintFiles(allocator, algorithm_id, folder_id, 1);
+    defer db.embeddings.freePendingSemanticFiles(allocator, pending);
+    if (pending.len == 0 and try db.fingerprints.acousticGroupsDirty(algorithm_id)) try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
 }
 
 pub fn searchPcm(allocator: std.mem.Allocator, samples: []const f32, frames: usize, channels: u16, sample_rate: u32, folder_id: ?i32, max: usize) ![]SearchResult {
@@ -142,11 +142,11 @@ pub fn searchPath(allocator: std.mem.Allocator, path: []const u8, folder_id: ?i3
 }
 
 pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerprint.Landmark, folder_id: ?i32, limit: usize) ![]SearchResult {
-    const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     const selected = try fingerprint.selectors(allocator, landmarks);
     defer allocator.free(selected);
     const candidate_limit = @min(EDGE_CANDIDATE_LIMIT, @max(limit * 8, @as(usize, 32)));
-    const ids = try db.fingerprintCandidateIds(allocator, algorithm_id, selected, folder_id, candidate_limit);
+    const ids = try db.fingerprints.fingerprintCandidateIds(allocator, algorithm_id, selected, folder_id, candidate_limit);
     defer allocator.free(ids);
 
     const Scored = struct { id: i32, source_hash: i64, match: fingerprint.Match };
@@ -155,7 +155,7 @@ pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerpr
     var offset: usize = 0;
     while (offset < ids.len) {
         const end = @min(ids.len, offset + 8);
-        const batch = try db.loadFingerprintBatch(allocator, algorithm_id, ids[offset..end]);
+        const batch = try db.fingerprints.loadFingerprintBatch(allocator, algorithm_id, ids[offset..end]);
         defer {
             for (batch) |stored| allocator.free(stored.landmarks);
             allocator.free(batch);
@@ -183,7 +183,7 @@ pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerpr
     const ranked_ids = try allocator.alloc(i32, count);
     defer allocator.free(ranked_ids);
     for (scored.items[0..count], ranked_ids) |item, *id| id.* = item.id;
-    const candidates = try db.candidatesForIds(allocator, ranked_ids);
+    const candidates = try db.fingerprints.candidatesForIds(allocator, ranked_ids);
     defer allocator.free(candidates);
     var by_id = std.AutoHashMap(i32, struct { match: fingerprint.Match, rank: usize, source_hash: i64 }).init(allocator);
     defer by_id.deinit();
@@ -194,7 +194,7 @@ pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerpr
         try query_cancel.check();
         const item = by_id.get(candidate.file_id) orelse return error.ConcurrentCandidateChange;
         if (candidate.content_hash != item.source_hash) return error.ConcurrentCandidateChange;
-        const persisted_group = if (item.match.highConfidence()) try db.acousticGroupInfo(algorithm_id, candidate.file_id) else null;
+        const persisted_group = if (item.match.highConfidence()) try db.fingerprints.acousticGroupInfo(algorithm_id, candidate.file_id) else null;
         result.* = .{
             .candidate = candidate,
             .fingerprint_score_ppm = item.match.score_ppm,
@@ -230,7 +230,7 @@ fn searchWithLandmarksAndPath(allocator: std.mem.Allocator, landmarks: []const f
             const semantic_ids = try allocator.alloc(i32, retrieval.matches.len);
             defer allocator.free(semantic_ids);
             for (retrieval.matches, semantic_ids) |item, *id| id.* = item.file_id;
-            const candidates = try db.candidatesForSemanticIds(allocator, semantic_ids, retrieval.model_id, retrieval.connection_serial);
+            const candidates = try db.embeddings.candidatesForSemanticIds(allocator, semantic_ids, retrieval.model_id, retrieval.connection_serial);
             defer allocator.free(candidates);
             const SemanticRank = struct { rank: usize, score: f32, source_hash: i64 };
             var ranks = std.AutoHashMap(i32, SemanticRank).init(allocator);
@@ -272,19 +272,19 @@ fn searchWithLandmarksAndPath(allocator: std.mem.Allocator, landmarks: []const f
 
 pub fn groupInfo(allocator: std.mem.Allocator, file_id: i32) !?GroupInfo {
     _ = allocator;
-    const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
-    const group = (try db.acousticGroupInfo(algorithm_id, file_id)) orelse return null;
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    const group = (try db.fingerprints.acousticGroupInfo(algorithm_id, file_id)) orelse return null;
     return .{ .group_id = group.group_id, .member_count = group.member_count, .confidence_ppm = group.confidence_ppm };
 }
 
 pub fn rebuildGroups(allocator: std.mem.Allocator) !void {
-    const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
-    try db.rebuildAcousticGroups(allocator, algorithm_id);
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
 }
 
-pub fn status() !db.FingerprintStatus {
-    const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
-    return db.fingerprintStatus(algorithm_id);
+pub fn status() !db.fingerprints.FingerprintStatus {
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    return db.fingerprints.fingerprintStatus(algorithm_id);
 }
 
 fn reciprocalRank(rank: usize) u64 {

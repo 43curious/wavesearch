@@ -543,7 +543,7 @@ checking and exercised with a runtime smoke launch.
 | `macos/WaveSearch/WaveSearch/PlayerPanel.swift` | Native transport control, progress timer, staged publication, LUFS gain, panel integration. |
 | `core/include/wavesearch.h` | Public opaque waveform-cache C ABI. |
 | `core/src/main_c.zig` | C ABI validation and error translation. |
-| `core/src/db.zig` | Schema-v10 two-tier cache, work/failure state, budget/LRU, migration and integrity. |
+| `core/src/catalog_waveforms.zig` | Schema-v10 two-tier cache, work/failure state and budget/LRU. Schema, migration and integrity remain in `db.zig` and `catalog_backup.zig`. |
 
 ## 15. Current limitations
 

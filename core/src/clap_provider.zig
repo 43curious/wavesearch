@@ -142,7 +142,7 @@ pub fn isLoaded() bool {
 pub fn canSearch() bool {
     var reference = acquire() orelse return false;
     defer reference.release();
-    const status = db.semanticStatus() catch return false;
+    const status = db.embeddings.semanticStatus() catch return false;
     return status.embedded_count > 0 and std.mem.eql(u8, std.mem.sliceTo(&status.model_key, 0), reference.provider.manifest.key());
 }
 
@@ -171,7 +171,7 @@ pub fn load(runtime_library_path: []const u8, model_dir: []const u8, intra_op_th
     errdefer sessions.deinit();
     const provider = try allocator.create(Provider);
     errdefer allocator.destroy(provider);
-    const model_id = try db.setSemanticModel(manifest.key(), onnx.EMBEDDING_DIMENSION);
+    const model_id = try db.embeddings.setSemanticModel(manifest.key(), onnx.EMBEDDING_DIMENSION);
     provider.* = .{
         .allocator = allocator,
         .manifest = manifest,
@@ -231,9 +231,9 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         if (remaining == 0) break;
         // With host decoding, compressed files wait for the host instead of
         // being recorded as unsupported.
-        const formats: db.PendingFormats = if (host_audio.enabled()) .built_in else .all;
-        const pending = try db.pendingSemanticFilesForModelAfter(allocator, provider.model_id, folder_id, remaining, cursor, formats);
-        defer db.freePendingSemanticFiles(allocator, pending);
+        const formats: db.embeddings.PendingFormats = if (host_audio.enabled()) .built_in else .all;
+        const pending = try db.embeddings.pendingSemanticFilesForModelAfter(allocator, provider.model_id, folder_id, remaining, cursor, formats);
+        defer db.embeddings.freePendingSemanticFiles(allocator, pending);
         if (pending.len == 0) break;
         cursor = pending[pending.len - 1].id;
 
@@ -241,7 +241,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
             if (cancel.isCancelled()) return error.Cancelled;
             result.attempted += 1;
             if (!clap_audio.isBuiltInAudioPath(file.path)) {
-                try db.recordEmbeddingFailureForModel(provider.model_id, file.id, file.source_content_hash, "unsupported", "built-in semantic indexing supports WAV and uncompressed AIFF/AIFC");
+                try db.embeddings.recordEmbeddingFailureForModel(provider.model_id, file.id, file.source_content_hash, "unsupported", "built-in semantic indexing supports WAV and uncompressed AIFF/AIFC");
                 result.failed += 1;
                 continue;
             }
@@ -254,12 +254,12 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
                 // memory, I/O, and model failures remain pending and abort this
                 // pass so a later call can retry them.
                 if (!isTerminalDecodeError(err)) return err;
-                try db.recordEmbeddingFailureForModel(provider.model_id, file.id, file.source_content_hash, "decode", @errorName(err));
+                try db.embeddings.recordEmbeddingFailureForModel(provider.model_id, file.id, file.source_content_hash, "decode", @errorName(err));
                 result.failed += 1;
                 continue;
             };
             if (cancel.isCancelled()) return error.Cancelled;
-            db.upsertSemanticEmbeddingForModel(allocator, provider.model_id, file.id, file.source_content_hash, &embedding) catch |err| {
+            db.embeddings.upsertSemanticEmbeddingForModel(allocator, provider.model_id, file.id, file.source_content_hash, &embedding) catch |err| {
                 // A stale row is an indexing race, not a permanent audio
                 // failure. Leave it pending under its new content hash.
                 if (err == error.StaleContentHash or err == error.FileNotFound) continue;

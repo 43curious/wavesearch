@@ -601,7 +601,7 @@ pub fn searchWithEmbedding(
     const semantic_ids = try allocator.alloc(i32, retrieval.matches.len);
     defer allocator.free(semantic_ids);
     for (retrieval.matches, semantic_ids) |match, *id| id.* = match.file_id;
-    const semantic_rows = try db.candidatesForSemanticIds(allocator, semantic_ids, retrieval.model_id, retrieval.connection_serial);
+    const semantic_rows = try db.embeddings.candidatesForSemanticIds(allocator, semantic_ids, retrieval.model_id, retrieval.connection_serial);
     defer allocator.free(semantic_rows);
 
     var candidates: std.ArrayList(db.Candidate) = .empty;

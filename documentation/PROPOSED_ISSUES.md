@@ -99,6 +99,13 @@ Vectorize the Zig analyzer (`@Vector`) to close the gap, then delete the Swift i
 
 ## 7. Split db.zig and tests.zig by domain and make the catalog an explicit object
 
+**Status:** split implemented without behavior changes. `db.zig` (2,272 lines)
+keeps the connection, schema, migrations, scan staging and lexical queries;
+`catalog_waveforms`, `catalog_embeddings`, `catalog_fingerprints` and
+`catalog_backup` hold the rest. Tests moved to six `tests_*.zig` files plus
+`test_support.zig`. The explicit `Catalog` object remains open: modules still
+share `db.zig`'s global connection and locks.
+
 ### Problem
 `core/src/db.zig` (~256 KB) holds catalog, moves, waveform cache, fingerprints, semantic retrieval, backup and recovery behind module-global connections and mutexes. `core/src/tests.zig` is ~245 KB.
 

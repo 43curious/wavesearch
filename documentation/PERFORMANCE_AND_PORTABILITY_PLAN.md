@@ -165,7 +165,7 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 
 ## I. Bound acoustic candidate generation and refinement
 
-**Evidence:** acoustic candidate retrieval in `db.zig` counts the fingerprint corpus, probes up to 96 selectors with 27 neighboring hashes each, accumulates candidate IDs, and sorts before applying the final verification cap. At a million fingerprints, the frequency cutoff can permit roughly 50,000 document IDs per selector before rejection. `acoustic.zig` repeats retrieval per indexed file and can load/compare up to 1,024 references individually.
+**Evidence:** acoustic candidate retrieval (now in `catalog_fingerprints.zig`) counts the fingerprint corpus, probes up to 96 selectors with 27 neighboring hashes each, accumulates candidate IDs, and sorts before applying the final verification cap. At a million fingerprints, the frequency cutoff can permit roughly 50,000 document IDs per selector before rejection. `acoustic.zig` repeats retrieval per indexed file and can load/compare up to 1,024 references individually.
 
 A cap of 128 full query verifications does **not** bound posting enumeration, candidate-map memory, or refinement reference reads.
 
@@ -262,7 +262,7 @@ Keep the library in-process; no daemon, RPC protocol, web frontend, or shared GP
 
 ### Engine ownership and C interface
 
-- [ ] Replace singleton DB/provider/job state with an opaque engine handle. `db.zig`, `clap_provider.zig`, `operations.zig`, and `cancellation.zig` hold shared process-global state today. Normally one engine serves the application, not one per window; independent engines should not cancel or close each other's work.
+- [ ] Replace singleton DB/provider/job state with an opaque engine handle. `db.zig` (shared by the `catalog_*.zig` modules), `clap_provider.zig`, `operations.zig`, and `cancellation.zig` hold shared process-global state today. Normally one engine serves the application, not one per window; independent engines should not cancel or close each other's work.
 - [x] Document current blocking behavior, cancellation/draining, ownership, buffer lifetimes, ABI negotiation and compiled capabilities in the [C API contract](C_API.md). Calls are synchronous and invoke no host callbacks.
 - [ ] Prefer submit/result/progress operations over exposing internal scheduler bookkeeping.
 - [ ] Replace fixed path buffers in new interfaces with length-bearing strings or immutable result handles. Existing `WSResult.path[1024]` and `name[256]` are limiting; `db.copyText` and waveform work-item/claim copies in `main_c.zig` can silently truncate paths. Define UTF-8 byte lengths, embedded-NUL rejection, and explicit insufficient-buffer errors.

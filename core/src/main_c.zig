@@ -182,7 +182,7 @@ fn indexFolderWithSubtrees(folder_id: c_int, path: ?[*:0]const u8, flags: u32, s
 /// mutation already succeeded: like group rebuilding, a packing failure is
 /// reported through the last error, and searches use the row scan meanwhile.
 fn packSemanticBlocks() void {
-    _ = db.packSemanticBlocks() catch |err| setLastError(err);
+    _ = db.embeddings.packSemanticBlocks() catch |err| setLastError(err);
 }
 
 pub export fn ws_cancel_indexing() c_int {
@@ -233,7 +233,7 @@ pub export fn ws_integrity_check(flags: u32, out: ?*WSIntegrityReport) c_int {
         setLastErrorMessage("IntegrityReportBufferTooSmall");
         return -1;
     }
-    const report = db.integrityCheck(flags & 1 != 0) catch |err| {
+    const report = db.backup.integrityCheck(flags & 1 != 0) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -255,7 +255,7 @@ pub export fn ws_backup_create(destination: ?[*:0]const u8) c_int {
     };
     lockMutations();
     defer mutation_mutex.unlock();
-    db.backupTo(std.mem.span(path)) catch |err| {
+    db.backup.backupTo(std.mem.span(path)) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -268,7 +268,7 @@ pub export fn ws_backup_compact(destination: ?[*:0]const u8) c_int {
         setLastErrorMessage("NullBackupPath");
         return -1;
     };
-    db.compactTo(std.mem.span(path)) catch |err| {
+    db.backup.compactTo(std.mem.span(path)) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -284,7 +284,7 @@ pub export fn ws_backup_restore(source: ?[*:0]const u8) c_int {
     defer mutation_mutex.unlock();
     clap_provider.unload();
     semantic.reset();
-    db.restoreFrom(std.mem.span(path)) catch |err| {
+    db.backup.restoreFrom(std.mem.span(path)) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -837,7 +837,7 @@ pub export fn ws_semantic_model_set(model_key: ?[*:0]const u8, dimension: c_int)
         setLastErrorMessage("ProviderLoaded");
         return -1;
     }
-    _ = db.setSemanticModel(std.mem.span(key_ptr), @intCast(dimension)) catch |err| {
+    _ = db.embeddings.setSemanticModel(std.mem.span(key_ptr), @intCast(dimension)) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -853,7 +853,7 @@ pub export fn ws_semantic_embedding_upsert(file_id: c_int, content_hash: i64, va
         setLastErrorMessage("InvalidDimensionOrFileId");
         return -1;
     }
-    db.upsertSemanticEmbedding(allocator, file_id, content_hash, vector_ptr[0..@intCast(dimension)]) catch |err| {
+    db.embeddings.upsertSemanticEmbedding(allocator, file_id, content_hash, vector_ptr[0..@intCast(dimension)]) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -908,7 +908,7 @@ pub export fn ws_semantic_status(out: ?*WSSemanticStatus) c_int {
         setLastErrorMessage("SemanticStatusBufferTooSmall");
         return -1;
     }
-    const status = db.semanticStatus() catch |err| {
+    const status = db.embeddings.semanticStatus() catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1154,7 +1154,7 @@ pub export fn ws_waveform(path: ?[*:0]const u8, out_samples: ?[*]f32, num_points
     };
     const path_slice = std.mem.span(path_ptr);
     const n: usize = @intCast(num_points);
-    if (db.getWaveform(allocator, path_slice) catch null) |cached| {
+    if (db.waveforms.getWaveform(allocator, path_slice) catch null) |cached| {
         defer allocator.free(cached);
         // The cache stores the requested resolution. A different resolution
         // must be regenerated rather than truncated or padded with fake data.
@@ -1163,7 +1163,7 @@ pub export fn ws_waveform(path: ?[*:0]const u8, out_samples: ?[*]f32, num_points
             return 0;
         }
     }
-    const catalog_identity = db.legacyWaveformIdentity(path_slice) catch null;
+    const catalog_identity = db.waveforms.legacyWaveformIdentity(path_slice) catch null;
     const source_before = legacySourceIdentity(path_slice) catch null;
     audio.waveform(path_slice, samples_ptr, n) catch |err| {
         setLastError(err);
@@ -1173,7 +1173,7 @@ pub export fn ws_waveform(path: ?[*:0]const u8, out_samples: ?[*]f32, num_points
         const after = legacySourceIdentity(path_slice) catch return 0;
         if (catalog.file_size == before.file_size and catalog.mtime_ns == before.mtime_ns and
             before.file_size == after.file_size and before.mtime_ns == after.mtime_ns)
-            _ = db.saveWaveformIfIdentity(path_slice, catalog, samples_ptr[0..n]) catch false;
+            _ = db.waveforms.saveWaveformIfIdentity(path_slice, catalog, samples_ptr[0..n]) catch false;
     };
     return 0;
 }
@@ -1316,7 +1316,7 @@ pub export fn ws_waveform_cache_size(path: ?[*:0]const u8) i64 {
         setLastErrorMessage("NullAudioPath");
         return -1;
     };
-    const size = db.waveformCacheBlobSize(std.mem.span(path_ptr), MAX_WAVEFORM_CACHE_BYTES) catch |err| {
+    const size = db.waveforms.waveformCacheBlobSize(std.mem.span(path_ptr), MAX_WAVEFORM_CACHE_BYTES) catch |err| {
         setLastError(err);
         return -1;
     } orelse return 0;
@@ -1336,7 +1336,7 @@ pub export fn ws_waveform_cache_load(path: ?[*:0]const u8, out_bytes: ?[*]u8, ca
         setLastErrorMessage("NullWaveformCacheBuffer");
         return -1;
     };
-    const loaded = db.loadWaveformCacheBlob(std.mem.span(path_ptr), output[0..@intCast(capacity)]) catch |err| {
+    const loaded = db.waveforms.loadWaveformCacheBlob(std.mem.span(path_ptr), output[0..@intCast(capacity)]) catch |err| {
         setLastError(err);
         return -1;
     } orelse return 0;
@@ -1356,7 +1356,7 @@ pub export fn ws_waveform_cache_store(path: ?[*:0]const u8, bytes: ?[*]const u8,
         setLastErrorMessage("NullWaveformCacheBytes");
         return -1;
     };
-    db.saveWaveformCacheBlob(std.mem.span(path_ptr), input[0..@intCast(size)]) catch |err| {
+    db.waveforms.saveWaveformCacheBlob(std.mem.span(path_ptr), input[0..@intCast(size)]) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1376,7 +1376,7 @@ fn waveformTierIsDetailed(tier: u32) !bool {
 }
 
 pub export fn ws_waveform_identity_refresh(file_id: c_int, content_hash: i64, file_size: i64, mtime_ns: i64) c_int {
-    const refreshed = db.refreshLegacyWaveformIdentity(file_id, content_hash, file_size, mtime_ns) catch |err| {
+    const refreshed = db.waveforms.refreshLegacyWaveformIdentity(file_id, content_hash, file_size, mtime_ns) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1396,7 +1396,7 @@ pub export fn ws_waveform_tier_size(file_id: c_int, tier: u32) i64 {
         setLastError(err);
         return -1;
     };
-    const size = db.waveformTierBlobSize(file_id, detailed, MAX_WAVEFORM_TIER_BYTES) catch |err| {
+    const size = db.waveforms.waveformTierBlobSize(file_id, detailed, MAX_WAVEFORM_TIER_BYTES) catch |err| {
         setLastError(err);
         return -1;
     } orelse return 0;
@@ -1416,7 +1416,7 @@ pub export fn ws_waveform_tier_load(file_id: c_int, tier: u32, out_bytes: ?[*]u8
         setLastErrorMessage("NullWaveformTierBuffer");
         return -1;
     };
-    const loaded = db.loadWaveformTierBlob(file_id, detailed, output[0..@intCast(capacity)]) catch |err| {
+    const loaded = db.waveforms.loadWaveformTierBlob(file_id, detailed, output[0..@intCast(capacity)]) catch |err| {
         setLastError(err);
         return -1;
     } orelse return 0;
@@ -1459,7 +1459,7 @@ pub export fn ws_waveform_tiers_store(
             return -1;
         }
     };
-    db.storeWaveformTiers(file_id, content_hash, file_size, mtime_ns, @intCast(codec_version), universal_ptr[0..@intCast(universal_size)], detailed) catch |err| {
+    db.waveforms.storeWaveformTiers(file_id, content_hash, file_size, mtime_ns, @intCast(codec_version), universal_ptr[0..@intCast(universal_size)], detailed) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1471,7 +1471,7 @@ pub export fn ws_waveform_tier_touch(file_id: c_int, tier: u32) c_int {
         setLastErrorMessage("InvalidWaveformTierTouch");
         return -1;
     }
-    db.touchDetailedWaveform(file_id) catch |err| {
+    db.waveforms.touchDetailedWaveform(file_id) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1487,7 +1487,7 @@ pub export fn ws_waveform_work_claim(out: ?*WSWaveformWorkItem) c_int {
         setLastErrorMessage("WaveformWorkBufferTooSmall");
         return -1;
     }
-    var item = db.nextWaveformWork(allocator) catch |err| {
+    var item = db.waveforms.nextWaveformWork(allocator) catch |err| {
         setLastError(err);
         return -1;
     } orelse return 0;
@@ -1631,7 +1631,7 @@ pub export fn ws_waveform_work_claim_v2(out: ?*WSWaveformWorkClaim) c_int {
         setLastErrorMessage("WaveformWorkClaimBufferTooSmall");
         return -1;
     }
-    var item = db.nextWaveformWork(allocator) catch |err| {
+    var item = db.waveforms.nextWaveformWork(allocator) catch |err| {
         setLastError(err);
         return -1;
     } orelse return 0;
@@ -1655,7 +1655,7 @@ pub export fn ws_waveform_work_renew(file_id: c_int, claim_token: u64) c_int {
         setLastErrorMessage("InvalidWaveformWorkClaim");
         return -1;
     }
-    db.renewWaveformWork(file_id, claim_token) catch |err| {
+    db.waveforms.renewWaveformWork(file_id, claim_token) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1667,7 +1667,7 @@ pub export fn ws_waveform_work_release(file_id: c_int, claim_token: u64) c_int {
         setLastErrorMessage("InvalidWaveformWorkClaim");
         return -1;
     }
-    db.releaseWaveformWork(file_id, claim_token) catch |err| {
+    db.waveforms.releaseWaveformWork(file_id, claim_token) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1675,7 +1675,7 @@ pub export fn ws_waveform_work_release(file_id: c_int, claim_token: u64) c_int {
 }
 
 pub export fn ws_waveform_work_pending() c_int {
-    return if (db.waveformWorkPending() catch |err| {
+    return if (db.waveforms.waveformWorkPending() catch |err| {
         setLastError(err);
         return -1;
     }) 1 else 0;
@@ -1686,7 +1686,7 @@ pub export fn ws_waveform_work_fail(file_id: c_int, content_hash: i64, file_size
         setLastErrorMessage("NullWaveformFailureDetail");
         return -1;
     };
-    db.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, null, permanent != 0, std.mem.span(detail_ptr)) catch |err| {
+    db.waveforms.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, null, permanent != 0, std.mem.span(detail_ptr)) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1702,7 +1702,7 @@ pub export fn ws_waveform_work_fail_v2(file_id: c_int, content_hash: i64, file_s
         setLastErrorMessage("InvalidWaveformWorkClaim");
         return -1;
     }
-    db.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, claim_token, permanent != 0, std.mem.span(detail_ptr)) catch |err| {
+    db.waveforms.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, claim_token, permanent != 0, std.mem.span(detail_ptr)) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1718,7 +1718,7 @@ pub export fn ws_waveform_cache_status(out: ?*WSWaveformCacheStatus) c_int {
         setLastErrorMessage("WaveformCacheStatusBufferTooSmall");
         return -1;
     }
-    const status = db.waveformCacheStatus() catch |err| {
+    const status = db.waveforms.waveformCacheStatus() catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1737,7 +1737,7 @@ pub export fn ws_waveform_cache_status(out: ?*WSWaveformCacheStatus) c_int {
 }
 
 pub export fn ws_waveform_cache_set_detailed_budget(bytes: i64) c_int {
-    db.setWaveformDetailedBudget(bytes) catch |err| {
+    db.waveforms.setWaveformDetailedBudget(bytes) catch |err| {
         setLastError(err);
         return -1;
     };
@@ -1747,7 +1747,7 @@ pub export fn ws_waveform_cache_set_detailed_budget(bytes: i64) c_int {
 pub export fn ws_waveform_cache_clear() c_int {
     lockMutations();
     defer mutation_mutex.unlock();
-    db.clearWaveformCache() catch |err| {
+    db.waveforms.clearWaveformCache() catch |err| {
         setLastError(err);
         return -1;
     };

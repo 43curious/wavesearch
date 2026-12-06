@@ -32,14 +32,14 @@ pub fn main(init: std.process.Init) !void {
     } else {
         const pipeline = std.mem.eql(u8, command, "pipeline");
         const update = std.mem.eql(u8, command, "update");
-        const mode = if (std.mem.eql(u8, command, "compare")) null else if (pipeline or update) db.VectorRetrievalMode.auto else std.meta.stringToEnum(db.VectorRetrievalMode, command) orelse return error.InvalidMode;
+        const mode = if (std.mem.eql(u8, command, "compare")) null else if (pipeline or update) db.embeddings.VectorRetrievalMode.auto else std.meta.stringToEnum(db.embeddings.VectorRetrievalMode, command) orelse return error.InvalidMode;
         const k = try std.fmt.parseInt(usize, args.next() orelse "20", 10);
         const folder = try std.fmt.parseInt(i32, args.next() orelse "-1", 10);
         const query_arg = args.next();
         const queries = if (query_arg != null and !std.mem.eql(u8, query_arg.?, "-")) query_arg else null;
         const min_ms = try std.fmt.parseInt(i32, args.next() orelse "0", 10);
         const max_ms = try std.fmt.parseInt(i32, args.next() orelse "0", 10);
-        if (args.next() != null or k == 0 or k > db.SQ8_MAX_SEED / 4 or count > 10_000 or min_ms < 0 or max_ms < 0 or (max_ms != 0 and max_ms < min_ms)) return error.InvalidArguments;
+        if (args.next() != null or k == 0 or k > db.embeddings.SQ8_MAX_SEED / 4 or count > 10_000 or min_ms < 0 or max_ms < 0 or (max_ms != 0 and max_ms < min_ms)) return error.InvalidArguments;
         try evaluate(io, path, count, k, .{ .folder_id = if (folder < 0) null else folder, .min_duration_ms = min_ms, .max_duration_ms = max_ms }, mode, queries, pipeline, update);
     }
 }
@@ -106,7 +106,7 @@ fn create(io: std.Io, path: []const u8, count: usize, distribution: Distribution
     const start = std.Io.Clock.awake.now(io);
     try db.open(allocator, path);
     errdefer db.close();
-    _ = try db.setSemanticModel("benchmark/sq8-v1", dimension);
+    _ = try db.embeddings.setSemanticModel("benchmark/sq8-v1", dimension);
     try db.insertSyntheticBenchmarkFiles(count);
     db.close();
     const handle = try openRaw(path, c.SQLITE_OPEN_READWRITE);
@@ -158,7 +158,7 @@ fn create(io: std.Io, path: []const u8, count: usize, distribution: Distribution
     });
 }
 
-fn evaluate(io: std.Io, path: []const u8, runs: usize, k: usize, filter: vector.Filter, mode: ?db.VectorRetrievalMode, query_path: ?[]const u8, pipeline: bool, update: bool) !void {
+fn evaluate(io: std.Io, path: []const u8, runs: usize, k: usize, filter: vector.Filter, mode: ?db.embeddings.VectorRetrievalMode, query_path: ?[]const u8, pipeline: bool, update: bool) !void {
     const validation_start = std.Io.Clock.awake.now(io);
     // Require the benchmark marker before db.open can migrate anything.
     const metadata = blk: {
@@ -207,16 +207,16 @@ fn evaluate(io: std.Io, path: []const u8, runs: usize, k: usize, filter: vector.
     var values: [dimension]f32 = undefined;
     for (0..runs + 1) |run| {
         if (input) |f| try readVector(f, io, if (run == 0) 0 else run - 1, &values) else try generate(count + run, distribution, &values);
-        var exact: ?db.StreamingVectorMatches = null;
+        var exact: ?db.embeddings.StreamingVectorMatches = null;
         defer if (exact) |result| allocator.free(result.matches);
-        var compact: ?db.StreamingVectorMatches = null;
+        var compact: ?db.embeddings.StreamingVectorMatches = null;
         defer if (compact) |result| allocator.free(result.matches);
         // Alternate order in paired comparisons; report first query separately.
         for (0..2) |turn| {
-            const selected: db.VectorRetrievalMode = if (mode) |m| m else if ((turn + run) % 2 == 0) .exact else .auto;
+            const selected: db.embeddings.VectorRetrievalMode = if (mode) |m| m else if ((turn + run) % 2 == 0) .exact else .auto;
             if (mode != null and turn == 1) break;
             const start = std.Io.Clock.awake.now(io);
-            const result = (try db.streamActiveVectorTopKWithMode(allocator, &values, filter, k, selected)) orelse return error.NoModel;
+            const result = (try db.embeddings.streamActiveVectorTopKWithMode(allocator, &values, filter, k, selected)) orelse return error.NoModel;
             const ns: u64 = @intCast(start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds());
             if (selected == .exact) {
                 exact = result;
@@ -245,7 +245,7 @@ fn evaluate(io: std.Io, path: []const u8, runs: usize, k: usize, filter: vector.
         defer allocator.free(ids);
         for (result.matches, ids) |match, *id| id.* = match.file_id;
         const hydrate_start = std.Io.Clock.awake.now(io);
-        const rows = try db.candidatesForSemanticIds(allocator, ids, result.model_id, result.connection_serial);
+        const rows = try db.embeddings.candidatesForSemanticIds(allocator, ids, result.model_id, result.connection_serial);
         defer allocator.free(rows);
         const hydration_ns: u64 = @intCast(hydrate_start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds());
         if (rows.len != ids.len) return error.MissingHydratedResult;
@@ -353,7 +353,7 @@ fn updateEmbeddings(io: std.Io, count: usize, runs: usize, distribution: Distrib
         try generate(count + 20_000 + row, distribution, &values);
         const start = std.Io.Clock.awake.now(io);
         // Production per-file transaction includes canonical vector, SQ8 and counters.
-        try db.upsertSemanticEmbedding(allocator, @intCast(row + 1), @intCast(row + 1), &values);
+        try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(row + 1), @intCast(row + 1), &values);
         times[row] = @intCast(start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds());
         total += times[row];
     }

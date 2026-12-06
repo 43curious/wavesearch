@@ -36,7 +36,7 @@ pub fn enabled() bool {
 /// Turning host decoding on makes compressed files that core refinement
 /// previously recorded as unsupported or undecodable pending again.
 pub fn setEnabled(on: bool) !void {
-    if (on) try db.clearCoreCompressedFailures();
+    if (on) try db.fingerprints.clearCoreCompressedFailures();
     host_decoding.store(on, .release);
 }
 
@@ -55,14 +55,14 @@ pub const Item = struct {
 /// The first compressed file after `after_id` that awaits a fingerprint or,
 /// with a loaded semantic provider, an embedding.
 pub fn next(allocator: std.mem.Allocator, folder_id: ?i32, after_id: i32) !?Item {
-    const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
-    const acoustic_files = try db.pendingFingerprintFilesAfter(allocator, algorithm_id, folder_id, 1, after_id, .host_decoded);
-    defer db.freePendingSemanticFiles(allocator, acoustic_files);
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    const acoustic_files = try db.fingerprints.pendingFingerprintFilesAfter(allocator, algorithm_id, folder_id, 1, after_id, .host_decoded);
+    defer db.embeddings.freePendingSemanticFiles(allocator, acoustic_files);
     const semantic_files = if (activeProviderModel()) |model_id|
-        try db.pendingSemanticFilesForModelAfter(allocator, model_id, folder_id, 1, after_id, .host_decoded)
+        try db.embeddings.pendingSemanticFilesForModelAfter(allocator, model_id, folder_id, 1, after_id, .host_decoded)
     else
-        try allocator.alloc(db.PendingSemanticFile, 0);
-    defer db.freePendingSemanticFiles(allocator, semantic_files);
+        try allocator.alloc(db.embeddings.PendingSemanticFile, 0);
+    defer db.embeddings.freePendingSemanticFiles(allocator, semantic_files);
     const first = if (acoustic_files.len == 0)
         (if (semantic_files.len == 0) return null else semantic_files[0])
     else if (semantic_files.len == 0 or acoustic_files[0].id <= semantic_files[0].id) acoustic_files[0] else semantic_files[0];
@@ -87,11 +87,11 @@ fn activeProviderModel() ?i64 {
 /// that changed or vanished meanwhile stays governed by its new state.
 pub fn fail(allocator: std.mem.Allocator, file_id: i32, content_hash: i64, needs: Needs, detail: []const u8) !void {
     if (needs.fingerprint) {
-        const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
-        try db.recordFingerprintFailure(algorithm_id, file_id, content_hash, FAILURE_CODE, detail);
+        const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+        try db.fingerprints.recordFingerprintFailure(algorithm_id, file_id, content_hash, FAILURE_CODE, detail);
         try acoustic.rebuildGroupsIfDrained(allocator, algorithm_id, null);
     }
-    if (needs.semantic) db.recordEmbeddingFailure(file_id, content_hash, FAILURE_CODE, detail) catch |err| switch (err) {
+    if (needs.semantic) db.embeddings.recordEmbeddingFailure(file_id, content_hash, FAILURE_CODE, detail) catch |err| switch (err) {
         error.NoActiveSemanticModel, error.StaleContentHash, error.FileNotFound => {},
         else => return err,
     };
@@ -164,7 +164,7 @@ pub const Session = struct {
         };
         var published: Needs = .{};
         if (self.needs.fingerprint) {
-            const algorithm_id = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+            const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
             if (self.analyzer) |*analyzer| {
                 if (analyzer.finish()) |landmarks| {
                     defer self.allocator.free(landmarks);
@@ -187,7 +187,7 @@ pub const Session = struct {
             var embedding: [onnx.EMBEDDING_DIMENSION]f32 = undefined;
             try provider.embedAudioReader(&windows, cancel, &embedding);
             if (cancel.isCancelled()) return error.Cancelled;
-            db.upsertSemanticEmbeddingForModel(self.allocator, provider.model_id, self.file_id, self.content_hash, &embedding) catch |err| switch (err) {
+            db.embeddings.upsertSemanticEmbeddingForModel(self.allocator, provider.model_id, self.file_id, self.content_hash, &embedding) catch |err| switch (err) {
                 error.StaleContentHash, error.FileNotFound => break :semantic,
                 else => return err,
             };
@@ -198,5 +198,5 @@ pub const Session = struct {
 };
 
 fn recordFingerprintFailure(algorithm_id: i64, file_id: i32, content_hash: i64, err: anyerror) !void {
-    try db.recordFingerprintFailure(algorithm_id, file_id, content_hash, FAILURE_CODE, @errorName(err));
+    try db.fingerprints.recordFingerprintFailure(algorithm_id, file_id, content_hash, FAILURE_CODE, @errorName(err));
 }

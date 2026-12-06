@@ -21,7 +21,7 @@ pub fn topK(
     k: usize,
 ) !?Retrieval {
     try vector.validateNormalized(query);
-    const streamed = (try db.streamActiveVectorTopK(allocator, query, filter, k)) orelse return null;
+    const streamed = (try db.embeddings.streamActiveVectorTopK(allocator, query, filter, k)) orelse return null;
     return .{
         .model_id = streamed.model_id,
         .connection_serial = streamed.connection_serial,

@@ -1,0 +1,166 @@
+//! Fixtures and helpers shared by the tests_*.zig files.
+const std = @import("std");
+const db = @import("db.zig");
+const main_c = @import("main_c.zig");
+const semantic = @import("semantic.zig");
+const c = db.c;
+
+pub const allocator = std.testing.allocator;
+pub const io = std.testing.io;
+
+pub fn repeatedString(comptime text: []const u8, comptime count: usize) *const [text.len * count:0]u8 {
+    const value = comptime blk: {
+        var bytes: [text.len * count:0]u8 = undefined;
+        for (0..count) |i| @memcpy(bytes[i * text.len ..][0..text.len], text);
+        bytes[bytes.len] = 0;
+        break :blk bytes;
+    };
+    return &value;
+}
+
+pub const Fixture = struct {
+    tmp: std.testing.TmpDir,
+    root: [:0]u8,
+    db_path: []u8,
+
+    pub fn init() !Fixture {
+        var tmp = std.testing.tmpDir(.{ .iterate = true });
+        errdefer tmp.cleanup();
+        const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+        errdefer allocator.free(root);
+        const db_path = try std.fmt.allocPrint(allocator, "{s}/index.sqlite", .{root});
+        return .{ .tmp = tmp, .root = root, .db_path = db_path };
+    }
+
+    pub fn deinit(self: *Fixture) void {
+        semantic.reset();
+        db.close();
+        allocator.free(self.db_path);
+        allocator.free(self.root);
+        self.tmp.cleanup();
+    }
+
+    pub fn path(self: *Fixture, sub: []const u8) ![]u8 {
+        return std.fmt.allocPrint(allocator, "{s}/{s}", .{ self.root, sub });
+    }
+};
+
+pub fn writeWav(dir: std.Io.Dir, relative_path: []const u8, duration_ms: u32, seed: i16) !void {
+    const sample_rate: u32 = 8000;
+    const frames: u32 = @intCast((@as(u64, sample_rate) * duration_ms) / 1000);
+    const data_size: u32 = frames * 2;
+    const bytes = try allocator.alloc(u8, 44 + data_size);
+    defer allocator.free(bytes);
+    @memset(bytes, 0);
+    @memcpy(bytes[0..4], "RIFF");
+    std.mem.writeInt(u32, bytes[4..8], 36 + data_size, .little);
+    @memcpy(bytes[8..12], "WAVE");
+    @memcpy(bytes[12..16], "fmt ");
+    std.mem.writeInt(u32, bytes[16..20], 16, .little);
+    std.mem.writeInt(u16, bytes[20..22], 1, .little);
+    std.mem.writeInt(u16, bytes[22..24], 1, .little);
+    std.mem.writeInt(u32, bytes[24..28], sample_rate, .little);
+    std.mem.writeInt(u32, bytes[28..32], sample_rate * 2, .little);
+    std.mem.writeInt(u16, bytes[32..34], 2, .little);
+    std.mem.writeInt(u16, bytes[34..36], 16, .little);
+    @memcpy(bytes[36..40], "data");
+    std.mem.writeInt(u32, bytes[40..44], data_size, .little);
+    var offset: usize = 44;
+    var value = seed;
+    while (offset < bytes.len) : (offset += 2) {
+        std.mem.writeInt(i16, bytes[offset..][0..2], value, .little);
+        value +%= 97;
+    }
+    try dir.writeFile(io, .{ .sub_path = relative_path, .data = bytes });
+}
+
+pub fn writeFingerprintWav(dir: std.Io.Dir, relative_path: []const u8, rate: u32, start_seconds: f64, duration_seconds: f64, gain: f64, unrelated: bool) !void {
+    const frames: u32 = @intFromFloat(@as(f64, @floatFromInt(rate)) * duration_seconds);
+    const data_size = frames * 2;
+    const bytes = try allocator.alloc(u8, 44 + data_size);
+    defer allocator.free(bytes);
+    @memset(bytes, 0);
+    @memcpy(bytes[0..4], "RIFF");
+    std.mem.writeInt(u32, bytes[4..8], 36 + data_size, .little);
+    @memcpy(bytes[8..12], "WAVE");
+    @memcpy(bytes[12..16], "fmt ");
+    std.mem.writeInt(u32, bytes[16..20], 16, .little);
+    std.mem.writeInt(u16, bytes[20..22], 1, .little);
+    std.mem.writeInt(u16, bytes[22..24], 1, .little);
+    std.mem.writeInt(u32, bytes[24..28], rate, .little);
+    std.mem.writeInt(u32, bytes[28..32], rate * 2, .little);
+    std.mem.writeInt(u16, bytes[32..34], 2, .little);
+    std.mem.writeInt(u16, bytes[34..36], 16, .little);
+    @memcpy(bytes[36..40], "data");
+    std.mem.writeInt(u32, bytes[40..44], data_size, .little);
+    for (0..frames) |i| {
+        const t = start_seconds + @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(rate));
+        const value = if (unrelated)
+            0.55 * @sin(2.0 * std.math.pi * (70.0 * t + 95.0 * t * t))
+        else
+            0.45 * @sin(2.0 * std.math.pi * (180.0 * t + 330.0 * t * t)) + (if (@mod(t, 0.2) < 0.008) 0.3 * @sin(2.0 * std.math.pi * 2100.0 * t) else 0);
+        const sample: i16 = @intFromFloat(std.math.clamp(value * gain, -1.0, 1.0) * 30_000.0);
+        std.mem.writeInt(i16, bytes[44 + i * 2 ..][0..2], sample, .little);
+    }
+    try dir.writeFile(io, .{ .sub_path = relative_path, .data = bytes });
+}
+
+pub fn writeFingerprintAiff(dir: std.Io.Dir, relative_path: []const u8, rate: u32, duration_seconds: f64, gain: f64) !void {
+    const frames: u32 = @intFromFloat(@as(f64, @floatFromInt(rate)) * duration_seconds);
+    const data_size: usize = frames * 2;
+    const total = 12 + 8 + 18 + 8 + 8 + data_size;
+    const bytes = try allocator.alloc(u8, total);
+    defer allocator.free(bytes);
+    @memset(bytes, 0);
+    @memcpy(bytes[0..4], "FORM");
+    std.mem.writeInt(u32, bytes[4..8], @intCast(total - 8), .big);
+    @memcpy(bytes[8..12], "AIFF");
+    @memcpy(bytes[12..16], "COMM");
+    std.mem.writeInt(u32, bytes[16..20], 18, .big);
+    std.mem.writeInt(u16, bytes[20..22], 1, .big);
+    std.mem.writeInt(u32, bytes[22..26], frames, .big);
+    std.mem.writeInt(u16, bytes[26..28], 16, .big);
+    const rate80 = if (rate == 48_000) [_]u8{ 0x40, 0x0e, 0xbb, 0x80, 0, 0, 0, 0, 0, 0 } else [_]u8{ 0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0 };
+    @memcpy(bytes[28..38], &rate80);
+    @memcpy(bytes[38..42], "SSND");
+    std.mem.writeInt(u32, bytes[42..46], @intCast(data_size + 8), .big);
+    for (0..frames) |i| {
+        const t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(rate));
+        const value = 0.45 * @sin(2.0 * std.math.pi * (180.0 * t + 330.0 * t * t)) + (if (@mod(t, 0.2) < 0.008) 0.3 * @sin(2.0 * std.math.pi * 2100.0 * t) else 0);
+        const sample: i16 = @intFromFloat(std.math.clamp(value * gain, -1.0, 1.0) * 30_000.0);
+        std.mem.writeInt(i16, bytes[54 + i * 2 ..][0..2], sample, .big);
+    }
+    try dir.writeFile(io, .{ .sub_path = relative_path, .data = bytes });
+}
+
+pub fn resultName(result: *const main_c.WSResult) []const u8 {
+    return result.name[0..(std.mem.indexOfScalar(u8, &result.name, 0) orelse result.name.len)];
+}
+
+pub fn openFixture(fixture: *Fixture) !void {
+    try db.open(allocator, fixture.db_path);
+}
+
+pub fn rawScalar(path: []const u8, sql: [*:0]const u8) !i64 {
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(path_z);
+    var handle: ?*c.sqlite3 = null;
+    if (c.sqlite3_open(path_z.ptr, &handle) != c.SQLITE_OK) return error.RawOpenFailed;
+    defer _ = c.sqlite3_close(handle);
+    try db.registerVectorFunctions(handle.?);
+    var stmt: ?*c.sqlite3_stmt = null;
+    if (c.sqlite3_prepare_v2(handle, sql, -1, &stmt, null) != c.SQLITE_OK) return error.RawPrepareFailed;
+    defer _ = c.sqlite3_finalize(stmt);
+    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.RawStepFailed;
+    return c.sqlite3_column_int64(stmt, 0);
+}
+
+pub fn rawExec(path: []const u8, sql: [*:0]const u8) !void {
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(path_z);
+    var handle: ?*c.sqlite3 = null;
+    if (c.sqlite3_open(path_z.ptr, &handle) != c.SQLITE_OK) return error.RawOpenFailed;
+    defer _ = c.sqlite3_close(handle);
+    try db.registerVectorFunctions(handle.?);
+    if (c.sqlite3_exec(handle, sql, null, null, null) != c.SQLITE_OK) return error.RawExecFailed;
+}

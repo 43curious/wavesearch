@@ -167,13 +167,13 @@ fn waveformBench(io: std.Io, count: usize) !void {
     const universal: [1024]u8 = @splat(1);
     const start = std.Io.Clock.awake.now(io);
     for (0..count) |row| {
-        try db.storeWaveformTiers(@intCast(row + 1), @intCast(row + 1), @intCast(1000 + row % 1_000_000), @intCast(row), 3, &universal, null);
+        try db.waveforms.storeWaveformTiers(@intCast(row + 1), @intCast(row + 1), @intCast(1000 + row % 1_000_000), @intCast(row), 3, &universal, null);
     }
     std.debug.print("universal_store_count={d} total_ms={d:.3}\n", .{ count, perf.milliseconds(elapsed(io, start)) });
     var status_times: [runs]u64 = undefined;
     for (&status_times) |*time| {
         const t = std.Io.Clock.awake.now(io);
-        const status = try db.waveformCacheStatus();
+        const status = try db.waveforms.waveformCacheStatus();
         if (status.universal_count != count or status.universal_bytes != count * universal.len or status.pending_count != 0) return error.CounterRegression;
         time.* = elapsed(io, t);
     }
@@ -182,7 +182,7 @@ fn waveformBench(io: std.Io, count: usize) !void {
 }
 
 fn acousticBench(io: std.Io, count: usize) !void {
-    const algorithm = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    const algorithm = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     var query: [fingerprint.SELECTOR_COUNT]u32 = undefined;
     for (&query, 0..) |*hash, i| hash.* = @intCast(0x081010 + i * 0x020202);
     var blob: [8]u8 = undefined;
@@ -190,18 +190,18 @@ fn acousticBench(io: std.Io, count: usize) !void {
     for (0..count) |row| {
         const hash = query[row % query.len];
         std.mem.writeInt(u32, blob[0..4], hash, .little);
-        try db.upsertFingerprint(algorithm, @intCast(row + 1), @intCast(row + 1), &blob, &.{hash});
+        try db.fingerprints.upsertFingerprint(algorithm, @intCast(row + 1), @intCast(row + 1), &blob, &.{hash});
     }
     var times: [runs]u64 = undefined;
     for (&times) |*time| {
         const start = std.Io.Clock.awake.now(io);
         const ids = if (comptime @hasDecl(db, "fingerprintCandidateIdsWithStats")) bounded: {
-            var stats = db.FingerprintCandidateStats{};
-            const found = try db.fingerprintCandidateIdsWithStats(allocator, algorithm, &query, null, 128, &stats);
-            if (stats.postings_read > db.FINGERPRINT_POSTING_BUDGET or stats.peak_candidates > db.FINGERPRINT_CANDIDATE_BUDGET) return error.BudgetRegression;
+            var stats = db.fingerprints.FingerprintCandidateStats{};
+            const found = try db.fingerprints.fingerprintCandidateIdsWithStats(allocator, algorithm, &query, null, 128, &stats);
+            if (stats.postings_read > db.fingerprints.FINGERPRINT_POSTING_BUDGET or stats.peak_candidates > db.fingerprints.FINGERPRINT_CANDIDATE_BUDGET) return error.BudgetRegression;
             if (time == &times[0]) std.debug.print("postings_read={d} peak_candidates={d} capped={}\n", .{ stats.postings_read, stats.peak_candidates, stats.capped });
             break :bounded found;
-        } else try db.fingerprintCandidateIds(allocator, algorithm, &query, null, 128);
+        } else try db.fingerprints.fingerprintCandidateIds(allocator, algorithm, &query, null, 128);
         defer allocator.free(ids);
         if (ids.len == 0) return error.AcousticRegression;
         time.* = elapsed(io, start);
@@ -326,15 +326,15 @@ fn benchScalar(h: *db.c.sqlite3, sql: [*:0]const u8) !i64 {
 
 fn fingerprintStorageBench(io: std.Io, path: []const u8, count: usize) !void {
     try db.insertSyntheticBenchmarkFiles(count);
-    const algorithm = try db.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    const algorithm = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     var landmarks: [200]fingerprint.Landmark = undefined;
     for (&landmarks, 0..) |*landmark, i| landmark.* = .{ .hash = @intCast(i / 25), .frame = @intCast((i % 25) * 32) };
     const raw = try fingerprint.serializeRaw(allocator, &landmarks);
     defer allocator.free(raw);
     const selected = try fingerprint.selectors(allocator, &landmarks);
     defer allocator.free(selected);
-    for (0..count) |i| try db.upsertFingerprint(algorithm, @intCast(i + 1), @intCast(i + 1), raw, selected);
-    try db.rebuildAcousticGroups(allocator, algorithm);
+    for (0..count) |i| try db.fingerprints.upsertFingerprint(algorithm, @intCast(i + 1), @intCast(i + 1), raw, selected);
+    try db.fingerprints.rebuildAcousticGroups(allocator, algorithm);
     const h = try benchHandle(path);
     defer _ = db.c.sqlite3_close_v2(h);
     if (db.c.sqlite3_exec(h, "UPDATE file_fingerprints SET storage_version=0;", null, null, null) != db.c.SQLITE_OK) return error.ExecFailed;
@@ -351,12 +351,12 @@ fn fingerprintStorageBench(io: std.Io, path: []const u8, count: usize) !void {
         if (result.processed_count == 0) break;
     }
     const duration = elapsed(io, start);
-    if (processed != count or (try db.integrityCheck(true)).errors_found != 0) return error.StorageRegression;
+    if (processed != count or (try db.backup.integrityCheck(true)).errors_found != 0) return error.StorageRegression;
     const after = try benchScalar(h, "SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()");
     const copy = try std.fmt.allocPrint(allocator, "{s}.compact", .{path});
     defer allocator.free(copy);
     defer std.Io.Dir.cwd().deleteFile(io, copy) catch {};
-    try db.compactTo(copy);
+    try db.backup.compactTo(copy);
     const stat = try std.Io.Dir.cwd().statFile(io, copy, .{});
     std.debug.print("files={d} payload_before={d} payload_after={d} allocated_before={d} allocated_after={d} compact_db_bytes={d} repack_ms={d:.3} peak_rss_bytes={d}\n", .{ count, bytes_before, bytes_after, before, after, stat.size, perf.milliseconds(duration), perf.peakRssBytes() });
 }
@@ -485,10 +485,10 @@ pub fn qualityBench(io: std.Io) !f64 {
         }
         try db.applyFolderIndex(folder, rows.items);
     }
-    _ = try db.setSemanticModel("benchmark/controlled-quality-v1", 8);
+    _ = try db.embeddings.setSemanticModel("benchmark/controlled-quality-v1", 8);
     for (fixture.files) |file| {
         const indexed = (try db.inspectFile(file.name)) orelse return error.InvalidQualityFixture;
-        try db.upsertSemanticEmbedding(allocator, @intCast(indexed.id), indexed.content_hash, file.embedding);
+        try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(indexed.id), indexed.content_hash, file.embedding);
     }
     var total: f64 = 0;
     var empty_results: usize = 0;

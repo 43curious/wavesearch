@@ -21,7 +21,10 @@ user workflows. Check [CHANGELOG.md](CHANGELOG.md) for recent behavior changes.
 
 - `core/src/`: Zig catalog, indexing, search, fingerprints, semantic providers,
   and waveform/audio processing. `core/include/wavesearch.h` is the frontend C
-  API; `core/build.zig` defines the build and tests.
+  API; `core/build.zig` defines the build and tests. `db.zig` owns the catalog
+  connection, schema, migrations and scan staging; `catalog_*.zig` hold waveform,
+  embedding, fingerprint and backup storage. Tests live in `tests_*.zig` by
+  domain, with shared fixtures in `test_support.zig`.
 - `macos/WaveSearch/WaveSearch/`: SwiftUI/AppKit interface, application state,
   native audio decoding/playback, settings, permissions, and platform adapters.
 - `macos/WaveSearch/Tools/` and `scripts/test-*.sh`: existing Swift checks.
