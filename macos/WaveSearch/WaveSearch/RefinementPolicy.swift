@@ -160,18 +160,21 @@ nonisolated struct RefinementSnapshot: Sendable {
     var estimates: [RefinementQueue: RefinementEstimate] = [:]
     var deferredQueues: Set<RefinementQueue> = []
 
-    func estimateDetail(for queue: RefinementQueue) -> String {
-        let pending: Int64
-        switch queue {
-        case .waveform: pending = waveformPending
-        case .acoustic: pending = acousticPending
-        case .semantic: pending = semanticPending
-        }
-        guard pending > 0 else { return String(localized: "No pending work") }
-        guard mode != .fastOnly, blocker == nil, !deferredQueues.contains(queue),
-              queue != .semantic || semanticAvailable else { return String(localized: "Estimate suspended") }
+    /// A remaining-time estimate, or nil when nothing is pending or the queue is not running.
+    func estimate(for queue: RefinementQueue) -> String? {
+        let pending = pending(queue)
+        guard pending > 0, mode != .fastOnly, blocker == nil, !deferredQueues.contains(queue),
+              queue != .semantic || semanticAvailable else { return nil }
         guard let estimate = estimates[queue] else { return String(localized: "Learning processing speed…") }
         return estimate.detail(pending: pending)
+    }
+
+    private func pending(_ queue: RefinementQueue) -> Int64 {
+        switch queue {
+        case .waveform: waveformPending
+        case .acoustic: acousticPending
+        case .semantic: semanticPending
+        }
     }
 
     var hasPendingWork: Bool { waveformPending + acousticPending + semanticPending > 0 }

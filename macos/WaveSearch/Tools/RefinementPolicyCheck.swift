@@ -85,17 +85,17 @@ enum RefinementPolicyCheck {
         var snapshot = RefinementSnapshot(mode: .balanced, activeQueue: .waveform, blocker: nil)
         snapshot.waveformPending = 120
         snapshot.estimates = estimator.estimates
-        precondition(snapshot.estimateDetail(for: .waveform).contains("20 min"))
+        precondition(snapshot.estimate(for: .waveform)?.contains("20 min") == true)
         snapshot.waveformPending = 6
-        precondition(snapshot.estimateDetail(for: .waveform).contains("1 min"))
+        precondition(snapshot.estimate(for: .waveform)?.contains("1 min") == true)
         snapshot.blocker = .batteryPower
-        precondition(snapshot.estimateDetail(for: .waveform) == "Estimate suspended")
+        precondition(snapshot.estimate(for: .waveform) == nil)
         snapshot.blocker = nil
         snapshot.deferredQueues = [.waveform]
-        precondition(snapshot.estimateDetail(for: .waveform) == "Estimate suspended")
+        precondition(snapshot.estimate(for: .waveform) == nil)
         snapshot.deferredQueues = []
         snapshot.waveformPending = 0
-        precondition(snapshot.estimateDetail(for: .waveform) == "No pending work")
+        precondition(snapshot.estimate(for: .waveform) == nil)
         precondition(RefinementEstimator().estimates.isEmpty, "Restart must warm up again")
         print("refinement policy, queue fairness and active processing estimates: passed")
     }

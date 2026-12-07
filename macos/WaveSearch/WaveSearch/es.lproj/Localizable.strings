@@ -6,8 +6,6 @@
 "%@ is searchable; background refinement follows the selected mode" = "Ya puedes buscar en %@; el refinamiento en segundo plano seguirá el modo seleccionado";
 "%@ items/min · %@ active processing" = "%@ elementos/min · %@ de procesamiento activo";
 "%@ of %@" = "%@ de %@";
-"%@ ready · %@ pending" = "%@ listos · %@ pendientes";
-"%@ ready · %@ pending · %@ skipped" = "%@ listos · %@ pendientes · %@ omitidos";
 "%@ · %@" = "%@ · %@";
 "%@ · %u" = "%@ · %u";
 "%@ – %@" = "%@ – %@";
@@ -29,7 +27,6 @@
 "Add your first library" = "Añade tu primera biblioteca";
 "Agree and download" = "Aceptar y descargar";
 "All Libraries" = "Todas las bibliotecas";
-"All filenames and metadata are already searchable" = "Ya puedes buscar en todos los nombres y metadatos";
 "Analyzing %@ and finding matches…" = "Analizando %@ y buscando coincidencias…";
 "Analyzing waveform" = "Analizando la forma de onda";
 "Analyzing waveform…" = "Analizando la forma de onda…";
@@ -132,9 +129,6 @@
 "Duration" = "Duración";
 "Duration unknown" = "Duración desconocida";
 "Editor copy status" = "Estado de copia para el editor";
-"Elapsed %@" = "Tiempo transcurrido: %@";
-"Estimate suspended" = "Estimación suspendida";
-"Estimates use recent files and exclude pauses and other queues. File lengths and storage speeds vary; Balanced mode has no completion deadline." = "Las estimaciones usan archivos recientes y excluyen las pausas y otras colas. Las duraciones y velocidades de almacenamiento varían; el modo Equilibrado no tiene plazo de finalización.";
 "Export JSON…" = "Exportar JSON…";
 "Export tags, collections, saved ranges and favourites. Source audio stays in place." = "Exporta etiquetas, colecciones, rangos guardados y favoritos. El audio original permanece en su ubicación.";
 "Exported audio copied for editor" = "Audio exportado copiado para el editor";
@@ -161,7 +155,6 @@
 "First / last sound" = "Primer / último sonido";
 "Focus search" = "Activar búsqueda";
 "Folder unavailable" = "Carpeta no disponible";
-"Foreground playback, search, and selected analysis always take priority." = "La reproducción, la búsqueda y el análisis seleccionado en primer plano siempre tienen prioridad.";
 "Fully refined" = "Refinamiento completo";
 "General" = "General";
 "Global search shortcut" = "Atajo global de búsqueda";
@@ -219,7 +212,6 @@
 "New tag" = "Nueva etiqueta";
 "Next / previous sound" = "Sonido siguiente / anterior";
 "No libraries connected." = "No hay bibliotecas conectadas.";
-"No pending work" = "No hay trabajo pendiente";
 "No recognized UCS categories. Re-index to refresh metadata." = "No hay categorías UCS reconocidas. Reindexa para actualizar los metadatos.";
 "Not a favourite" = "No es favorito";
 "Not installed. Downloads start only when you choose them." = "No está instalado. Las descargas solo empiezan cuando las eliges.";
@@ -356,7 +348,6 @@
 "The catalog is opening…" = "El catálogo se está abriendo…";
 "The decoded example exceeds the 64 MiB limit. Choose a shorter clip." = "El ejemplo decodificado supera el límite de 64 MiB. Elige un clip más corto.";
 "The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search." = "La versión de runtime fijada solo es compatible con Mac con chip de Apple. Los Mac Intel pueden seguir usando la búsqueda léxica.";
-"The previous index remains available during the scan." = "El índice anterior sigue disponible durante el análisis.";
 "The selected library folder is unavailable." = "La carpeta de biblioteca seleccionada no está disponible.";
 "The source changed while it was being decoded. Try again." = "El archivo ha cambiado durante la decodificación. Vuelve a intentarlo.";
 "This JSON uses an unsupported WaveSearch selects version." = "Este JSON usa una versión de selecciones de WaveSearch no compatible.";
@@ -413,7 +404,6 @@
 "family" = "familia";
 "gg or u / Shift–G" = "gg o u / Mayús–G";
 "less than 1 min" = "menos de 1 min";
-"of about %@" = "de unos %@";
 "semantic embeddings" = "vectores semánticos";
 "waveforms" = "formas de onda";
 "↓ / ↑ or j / k" = "↓ / ↑ o j / k";
@@ -457,3 +447,4 @@
 "Ember" = "Brasa";
 "Rose" = "Rosa";
 "Violet" = "Violeta";
+"%@ skipped" = "%@ omitidos";

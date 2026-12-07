@@ -6,8 +6,6 @@
 "%@ is searchable; background refinement follows the selected mode" = "%@ is searchable; background refinement follows the selected mode";
 "%@ items/min · %@ active processing" = "%@ items/min · %@ active processing";
 "%@ of %@" = "%@ of %@";
-"%@ ready · %@ pending" = "%@ ready · %@ pending";
-"%@ ready · %@ pending · %@ skipped" = "%@ ready · %@ pending · %@ skipped";
 "%@ · %@" = "%@ · %@";
 "%@ · %u" = "%@ · %u";
 "%@ – %@" = "%@ – %@";
@@ -29,7 +27,6 @@
 "Add your first library" = "Add your first library";
 "Agree and download" = "Agree and download";
 "All Libraries" = "All Libraries";
-"All filenames and metadata are already searchable" = "All filenames and metadata are already searchable";
 "Analyzing %@ and finding matches…" = "Analyzing %@ and finding matches…";
 "Analyzing waveform" = "Analyzing waveform";
 "Analyzing waveform…" = "Analyzing waveform…";
@@ -132,9 +129,6 @@
 "Duration" = "Duration";
 "Duration unknown" = "Duration unknown";
 "Editor copy status" = "Editor copy status";
-"Elapsed %@" = "Elapsed %@";
-"Estimate suspended" = "Estimate suspended";
-"Estimates use recent files and exclude pauses and other queues. File lengths and storage speeds vary; Balanced mode has no completion deadline." = "Estimates use recent files and exclude pauses and other queues. File lengths and storage speeds vary; Balanced mode has no completion deadline.";
 "Export JSON…" = "Export JSON…";
 "Export tags, collections, saved ranges and favourites. Source audio stays in place." = "Export tags, collections, saved ranges and favourites. Source audio stays in place.";
 "Exported audio copied for editor" = "Exported audio copied for editor";
@@ -161,7 +155,6 @@
 "First / last sound" = "First / last sound";
 "Focus search" = "Focus search";
 "Folder unavailable" = "Folder unavailable";
-"Foreground playback, search, and selected analysis always take priority." = "Foreground playback, search, and selected analysis always take priority.";
 "Fully refined" = "Fully refined";
 "General" = "General";
 "Global search shortcut" = "Global search shortcut";
@@ -219,7 +212,6 @@
 "New tag" = "New tag";
 "Next / previous sound" = "Next / previous sound";
 "No libraries connected." = "No libraries connected.";
-"No pending work" = "No pending work";
 "No recognized UCS categories. Re-index to refresh metadata." = "No recognized UCS categories. Re-index to refresh metadata.";
 "Not a favourite" = "Not a favourite";
 "Not installed. Downloads start only when you choose them." = "Not installed. Downloads start only when you choose them.";
@@ -356,7 +348,6 @@
 "The catalog is opening…" = "The catalog is opening…";
 "The decoded example exceeds the 64 MiB limit. Choose a shorter clip." = "The decoded example exceeds the 64 MiB limit. Choose a shorter clip.";
 "The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search." = "The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search.";
-"The previous index remains available during the scan." = "The previous index remains available during the scan.";
 "The selected library folder is unavailable." = "The selected library folder is unavailable.";
 "The source changed while it was being decoded. Try again." = "The source changed while it was being decoded. Try again.";
 "This JSON uses an unsupported WaveSearch selects version." = "This JSON uses an unsupported WaveSearch selects version.";
@@ -413,7 +404,6 @@
 "family" = "family";
 "gg or u / Shift–G" = "gg or u / Shift–G";
 "less than 1 min" = "less than 1 min";
-"of about %@" = "of about %@";
 "semantic embeddings" = "semantic embeddings";
 "waveforms" = "waveforms";
 "↓ / ↑ or j / k" = "↓ / ↑ or j / k";
@@ -457,3 +447,4 @@
 "Ember" = "Ember";
 "Rose" = "Rose";
 "Violet" = "Violet";
+"%@ skipped" = "%@ skipped";

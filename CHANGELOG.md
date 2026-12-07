@@ -27,6 +27,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- The indexing status popover is shorter: one line per queue with a progress
+  bar and ready/total count, skipped counts and time estimates only when they
+  apply, file count and remaining time only during a scan, and no repeated
+  explanations. The mode picker no longer wraps its label.
 - Settings → Appearance offers five color themes (Ocean, Forest, Ember, Rose,
   Violet) instead of separate accent, waveform and played-waveform color
   pickers. A theme tints every window's controls, selections and waveforms at

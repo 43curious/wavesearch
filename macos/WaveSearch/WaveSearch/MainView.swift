@@ -365,7 +365,7 @@ private struct IndexingProgressPopover: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
                 if progress.isIndexing {
                     InlineSpinner(size: 15, lineWidth: 2)
@@ -379,139 +379,132 @@ private struct IndexingProgressPopover: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(progress.indexingPhase.isEmpty ? String(localized: "Indexing") : progress.indexingPhase)
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(progress.indexingProgress)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer()
+                Text(progress.indexingPhase.isEmpty ? String(localized: "Indexing") : progress.indexingPhase)
+                    .font(.system(size: 13, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !isScanning {
+            if isScanning {
+                scanProgress
+            } else {
                 Picker("Refinement", selection: modeBinding) {
                     ForEach(RefinementMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 Text(store.refinementMode.summary)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if progress.isIndexing {
-                if isScanning, progress.indexingExpectedCount > 0 {
-                    ProgressView(
-                        value: min(Double(progress.indexingDiscoveredCount), Double(progress.indexingExpectedCount)),
-                        total: Double(progress.indexingExpectedCount)
-                    )
-                } else {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                }
-            }
-
-            if !isScanning {
-                VStack(alignment: .leading, spacing: 7) {
-                    Label("All filenames and metadata are already searchable", systemImage: "bolt.fill")
-                        .foregroundStyle(AppTheme.accent)
-                    HStack {
-                        Text("Waveforms")
-                        Spacer()
-                        Text("\(progress.waveformUniversalCount.formatted()) ready · \(progress.waveformPendingCount.formatted()) pending")
-                    }
-                    Text(progress.refinementSnapshot.estimateDetail(for: .waveform))
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        Text("Acoustic")
-                        Spacer()
-                        Text("\(progress.acousticRefinedCount.formatted()) ready · \(progress.acousticPendingCount.formatted()) pending · \(progress.acousticFailedCount.formatted()) skipped")
-                    }
-                    Text(progress.refinementSnapshot.estimateDetail(for: .acoustic))
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        Text("Semantic")
-                        Spacer()
-                        Text(store.refinementMode == .fastOnly
-                            ? "Disabled by Fast only mode"
-                            : progress.semanticAvailable
-                                ? "\(progress.semanticRefinedCount.formatted()) ready · \(progress.semanticPendingCount.formatted()) pending · \(progress.semanticFailedCount.formatted()) skipped"
-                                : progress.refinementSnapshot.semanticConfigured
-                                    ? "Local model will load when policy allows"
-                                    : "Unavailable — install the optional CLAP model")
-                    }
-                    .foregroundStyle(.secondary)
-                    Text(progress.refinementSnapshot.estimateDetail(for: .semantic))
-                        .foregroundStyle(.secondary)
-                    Text("Estimates use recent files and exclude pauses and other queues. File lengths and storage speeds vary; Balanced mode has no completion deadline.")
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.system(size: 11))
-            }
-
-            if progress.indexingDiscoveredCount > 0 {
-                HStack {
-                    Label(LocalizedText.count(Int(progress.indexingDiscoveredCount), .filesDiscovered), systemImage: "doc.on.doc")
-                    Spacer()
-                    if progress.indexingExpectedCount > 0, isScanning {
-                        Text("of about \(progress.indexingExpectedCount.formatted())")
-                    }
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            }
-
-            if let started = progress.indexingStartedAt {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let elapsed = max(0, context.date.timeIntervalSince(started))
-                    HStack {
-                        Label("Elapsed \(compactDuration(elapsed))", systemImage: "clock")
-                        Spacer()
-                        if isScanning,
-                           progress.indexingExpectedCount > progress.indexingDiscoveredCount,
-                           progress.indexingDiscoveredCount > 0,
-                           elapsed > 1 {
-                            let remaining = elapsed * Double(progress.indexingExpectedCount - progress.indexingDiscoveredCount) / Double(progress.indexingDiscoveredCount)
-                            Text("About \(compactDuration(remaining)) remaining")
-                        }
-                    }
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                }
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Divider()
+                queueRows
             }
 
-            if isScanning || store.refinementMode != .fastOnly || store.isRefinementPaused {
-                Divider()
+            if let action {
                 HStack {
-                    Text(isScanning
-                        ? "The previous index remains available during the scan."
-                        : "Foreground playback, search, and selected analysis always take priority.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
                     Spacer()
-                    if isScanning {
-                        Button("Cancel") { store.cancelIndexing() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    } else if store.isRefinementPaused {
-                        Button("Resume") { store.resumeBackgroundRefinement() }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                    } else if store.refinementMode != .fastOnly {
-                        Button("Pause") { store.pauseBackgroundRefinement() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
+                    action
                 }
             }
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 320)
+    }
+
+    private var scanProgress: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if progress.indexingExpectedCount > 0 {
+                ProgressView(
+                    value: min(Double(progress.indexingDiscoveredCount), Double(progress.indexingExpectedCount)),
+                    total: Double(progress.indexingExpectedCount)
+                )
+            } else {
+                ProgressView().progressViewStyle(.linear)
+            }
+            if let started = progress.indexingStartedAt {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let elapsed = max(0, context.date.timeIntervalSince(started))
+                    HStack {
+                        Text(LocalizedText.count(Int(progress.indexingDiscoveredCount), .filesDiscovered))
+                        Spacer()
+                        if progress.indexingExpectedCount > progress.indexingDiscoveredCount,
+                           progress.indexingDiscoveredCount > 0, elapsed > 1 {
+                            let remaining = elapsed * Double(progress.indexingExpectedCount - progress.indexingDiscoveredCount) / Double(progress.indexingDiscoveredCount)
+                            Text("About \(compactDuration(remaining)) remaining")
+                        }
+                    }
+                }
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+    }
+
+    private var queueRows: some View {
+        let snapshot = progress.refinementSnapshot
+        let semanticStatus: String? = store.refinementMode == .fastOnly
+            ? String(localized: "Disabled by Fast only mode")
+            : !progress.semanticAvailable
+                ? snapshot.semanticConfigured
+                    ? String(localized: "Local model will load when policy allows")
+                    : String(localized: "Unavailable — install the optional CLAP model")
+                : nil
+        return Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+            queueRow("Waveforms", ready: progress.waveformUniversalCount, pending: progress.waveformPendingCount,
+                     skipped: 0, estimate: snapshot.estimate(for: .waveform))
+            queueRow("Acoustic", ready: progress.acousticRefinedCount, pending: progress.acousticPendingCount,
+                     skipped: progress.acousticFailedCount, estimate: snapshot.estimate(for: .acoustic))
+            if let semanticStatus {
+                GridRow {
+                    Text("Semantic")
+                    Text(semanticStatus)
+                        .foregroundStyle(.secondary)
+                        .gridCellColumns(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                queueRow("Semantic", ready: progress.semanticRefinedCount, pending: progress.semanticPendingCount,
+                         skipped: progress.semanticFailedCount, estimate: snapshot.estimate(for: .semantic))
+            }
+        }
+        .font(.system(size: 11))
+    }
+
+    /// One queue: ready of total, skipped only when some were, and a time estimate only while it runs.
+    private func queueRow(_ title: LocalizedStringKey, ready: Int64, pending: Int64, skipped: Int64, estimate: String?) -> some View {
+        GridRow {
+            Text(title)
+            ProgressView(value: Double(ready), total: Double(max(ready + pending + skipped, 1)))
+                .controlSize(.small)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text("\(ready.formatted()) of \((ready + pending + skipped).formatted())")
+                    .monospacedDigit()
+                if skipped > 0 {
+                    Text("\(skipped.formatted()) skipped").foregroundStyle(.secondary)
+                }
+                if let estimate {
+                    Text(estimate).foregroundStyle(.secondary)
+                }
+            }
+            .gridColumnAlignment(.trailing)
+        }
+    }
+
+    @ViewBuilder private var action: (some View)? {
+        if isScanning {
+            Button("Cancel") { store.cancelIndexing() }
+                .controlSize(.small)
+        } else if store.isRefinementPaused {
+            Button("Resume") { store.resumeBackgroundRefinement() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        } else if store.refinementMode != .fastOnly {
+            Button("Pause") { store.pauseBackgroundRefinement() }
+                .controlSize(.small)
+        }
     }
 }
 
