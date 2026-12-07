@@ -171,7 +171,6 @@
 "Import the original file from its library location. Selected ranges import the full file; trim it in your editor. Your editor can manage its own copies." = "Importa el archivo original desde su biblioteca. Los rangos seleccionados importan el archivo completo; recórtalo en tu editor. El editor puede gestionar sus propias copias.";
 "Imported %u, merged %u, unresolved %u, ID conflicts preserved %u." = "Importados: %u, combinados: %u, sin resolver: %u, conflictos de ID conservados: %u.";
 "Importing into editors" = "Importación en editores";
-"In" = "Entrada";
 "In %@, out %@" = "Entrada %@, salida %@";
 "Index a folder to start searching, previewing, and dragging clips into your editor." = "Indexa una carpeta para buscar, escuchar sonidos y arrastrar clips a tu editor.";
 "Index cancelled; previous searchable index preserved" = "Indexación cancelada; se conserva el índice anterior";
@@ -236,7 +235,6 @@
 "Optional semantic model is unavailable" = "El modelo semántico opcional no está disponible";
 "Optional semantic search" = "Búsqueda semántica opcional";
 "Original file copied for editor" = "Archivo original copiado para el editor";
-"Out" = "Salida";
 "Passed %u integrity checks (schema %u)." = "Se han superado %u comprobaciones de integridad (esquema %u).";
 "Pause" = "Pausar";
 "Pause preview" = "Pausar escucha previa";
@@ -256,7 +254,6 @@
 "Preparing installation…" = "Preparando instalación…";
 "Preparing preview" = "Preparando escucha previa";
 "Preview keys work while results have focus. Press Esc in search to focus results; press Esc again or ⌘K to return to search. Tab and Shift–Tab move between controls; arrows adjust the focused control." = "Las teclas de escucha previa funcionan cuando los resultados tienen el foco. Pulsa Esc en la búsqueda para activar los resultados; pulsa Esc de nuevo o ⌘K para volver a la búsqueda. Tab y Mayús–Tab cambian de control; las flechas ajustan el control activo.";
-"Playhead" = "Cabezal de reproducción";
 "Preview unavailable" = "Escucha previa no disponible";
 "Preview volume" = "Volumen de escucha previa";
 "Preview, set in and out points, then drag the clip into DaVinci or any other timeline." = "Escucha el sonido, marca la entrada y la salida y arrastra el clip a DaVinci o a cualquier otra línea de tiempo.";
@@ -321,7 +318,6 @@
 "Search ready" = "Búsqueda lista";
 "Search results" = "Resultados de búsqueda";
 "Search sounds" = "Buscar sonidos";
-"Seek with Left and Right, then use In and Out to mark a range" = "Usa las flechas izquierda y derecha para buscar una posición y Entrada y Salida para marcar un rango";
 "Select a WaveSearch backup folder containing catalog.sqlite and manifest.json." = "Selecciona una carpeta de copia de seguridad de WaveSearch que contenga catalog.sqlite y manifest.json.";
 "Selected range" = "Rango seleccionado";
 "Selected sounds still generate exact waveforms and loudness analysis on demand." = "Los sonidos seleccionados siguen generando formas de onda exactas y análisis de sonoridad bajo demanda.";
@@ -335,8 +331,6 @@
 "Set in / out point at the playhead" = "Marcar entrada / salida en el cabezal de reproducción";
 "Set in point" = "Marcar punto de entrada";
 "Set out point" = "Marcar punto de salida";
-"Set the in point at the playhead (i)" = "Marcar el punto de entrada en el cabezal de reproducción (i)";
-"Set the out point at the playhead (o)" = "Marcar el punto de salida en el cabezal de reproducción (o)";
 "Show %@ in Finder" = "Mostrar %@ en el Finder";
 "Show / hide sidebar" = "Mostrar / ocultar barra lateral";
 "Show Exports in Finder" = "Mostrar Exports en el Finder";
@@ -387,10 +381,10 @@
 "Unresolved" = "Sin resolver";
 "Updating changed folders in %@…" = "Actualizando las carpetas modificadas de %@…";
 "Updating library…" = "Actualizando biblioteca…";
-"Use the playhead slider to seek, and Set in point and Set out point to select a range" = "Usa el deslizador del cabezal de reproducción para buscar una posición y Marcar punto de entrada y Marcar punto de salida para seleccionar un rango";
 "Use Range" = "Usar rango";
 "Use a shorter, non-empty tag or collection name." = "Usa un nombre de etiqueta o colección más corto y no vacío.";
-"Click the waveform or use the playhead slider below it to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs." = "Haz clic en la forma de onda o usa el deslizador del cabezal de reproducción, debajo de ella, para buscar una posición y Entrada y Salida para marcar un rango. Copiar para el editor sigue la preferencia de importación: mantener el archivo original completo en su ubicación o copiarlo a Exports recortando los rangos seleccionados. Pega en un editor que acepte URL de archivos.";
+"Click the waveform to seek and drag across it to select a range, or press I and O to mark one. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs." = "Haz clic en la forma de onda para buscar una posición y arrastra sobre ella para seleccionar un rango, o pulsa I y O para marcarlo. Copiar para el editor sigue la preferencia de importación: mantener el archivo original completo en su ubicación o copiarlo a Exports recortando los rangos seleccionados. Pega en un editor que acepte URL de archivos.";
+"Adjust to seek; use the actions to set or clear the range" = "Ajusta para buscar una posición; usa las acciones para marcar o borrar el rango";
 "Use the selected sound for this reference and merge its annotations" = "Usa el sonido seleccionado para esta referencia y combina sus anotaciones";
 "Verify or repair installation…" = "Verificar o reparar instalación…";
 "Verifying " = "Verificando ";

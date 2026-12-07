@@ -59,7 +59,7 @@ struct KeyboardShortcutsView: View {
                 shortcut("⌘,", String(localized: "Open Settings"))
                 shortcut(String(localized: "? or ⌘?"), String(localized: "Show keyboard shortcuts"))
             }
-            Text("Click the waveform or use the playhead slider below it to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs.")
+            Text("Click the waveform to seek and drag across it to select a range, or press I and O to mark one. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {

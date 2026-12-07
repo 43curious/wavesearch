@@ -31,6 +31,7 @@ private struct WindowAccessibilityElement {
     func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { attribute("accessibilityCustomActions") }
     func isAccessibilityEnabled() -> Bool { attribute("isAccessibilityEnabled", legacy: .enabled) ?? false }
     func accessibilityPerformPress() -> Bool { attribute("accessibilityPerformPress") ?? false }
+    func accessibilityPerformIncrement() -> Bool { attribute("accessibilityPerformIncrement") ?? false }
     func setAccessibilityFocused(_ focused: Bool) {
         precondition(object.responds(to: NSSelectorFromString("setAccessibilityFocused:")), "Element cannot receive accessibility focus")
         object.setValue(focused, forKey: "accessibilityFocused")
@@ -196,17 +197,13 @@ struct WindowChromeCheck: App {
         let waveformValue = (waveform.accessibilityValue() as? String) ?? waveform.accessibilityValueDescription()
         precondition(waveformValue?.contains("In 0:00.20, out 0:00.60") == true,
                      "Waveform must expose the actual shared range: \(String(describing: waveformValue))")
-        let slider = elements.first { $0.accessibilityLabel() == "Playhead" && $0.accessibilityRole() == .slider }!
-        precondition(slider.isAccessibilityEnabled())
         let selectedID = store.selectedFile?.id
-        slider.setAccessibilityFocused(true)
-        try await Task.sleep(for: .milliseconds(100))
         let beforeSeek = player.progress
-        await key(124, "\u{f703}")
+        precondition(waveform.accessibilityPerformIncrement(), "VoiceOver must be able to adjust the waveform")
         precondition(player.progress > beforeSeek && store.selectedFile?.id == selectedID,
-                     "A focused slider must seek instead of navigating results")
-        let out = accessibilityElements(main).first { $0.accessibilityLabel() == "Set out point" }!
-        precondition(out.accessibilityPerformPress(), "VoiceOver must be able to set an out point")
+                     "Adjusting the waveform must seek without changing the selected result")
+        let outAction = waveform.accessibilityCustomActions()?.first { $0.name == "Set out point" }
+        precondition(outAction?.handler?() == true, "VoiceOver must be able to set an out point")
         precondition(player.selection?.upperBound == player.progress)
         player.setSelection(0.2...0.6)
         let spectrumToggle = accessibilityElements(main).first { $0.accessibilityLabel() == "Spectrogram" }!
@@ -259,7 +256,7 @@ struct WindowChromeCheck: App {
         await key(31, "o")
         precondition(player.selection == nil, "Preview commands intercepted search-field editing")
         precondition(main.firstResponder is NSTextView, "Text input must retain focus")
-        print("PASS: native result accessibility/actions, waveform range, slider focus and shortcut help")
+        print("PASS: native result accessibility/actions, waveform range, adjustable seeking and shortcut help")
         print("PASS: native arrow navigation, i/o range, Return, Space and text-input focus")
     }
 

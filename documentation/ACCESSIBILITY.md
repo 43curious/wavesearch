@@ -31,13 +31,13 @@ remains available through **Command–comma**.
 
 ## Seeking, ranges and editor copies
 
-The **Playhead** slider below the waveform seeks continuously, without tick
-marks; its visible label is hidden, but VoiceOver reads it. It exposes
-the current position and duration, and is disabled during preparation or when
-playback is unavailable. **Set in point**, **Set out point** and **Clear Range**
-operate on the same `PlayerController.selection` as pointer selection and i/o.
-The waveform exposes analysis/preparation availability, playhead time and the
-current range. The volume slider has a label and percentage value; favourite
+The preview has no visible seek slider or in/out buttons: the waveform handles
+pointer seeks and range selection, and **h**/**l** and **i**/**o** cover the
+keyboard. For VoiceOver the waveform is adjustable (increment/decrement seek
+one second) and offers **Set in point**, **Set out point** and **Clear Range**
+actions on the same `PlayerController.selection` as pointer selection and i/o.
+It exposes analysis/preparation availability, playhead time and the current
+range. The volume slider has a label and percentage value; favourite
 controls expose their state.
 
 The opt-in spectrogram exposes its source range, linear frequency direction and
@@ -69,8 +69,7 @@ system pasteboard service. Existing drag checks exercise actual pasteboard file
 URLs separately.
 
 The window check includes native result selection/actions, search labeling,
-waveform range values, focused-slider keyboard seeking, an accessibility action
-for the out mark, the native spectrogram toggle and its range/frequency summary,
+waveform range values, waveform adjustable seeking, the waveform's out-mark action, the native spectrogram toggle and its range/frequency summary,
 and opening shortcut help by key and menu. It retains existing
 arrow/mark/playback/text-entry checks. Run GUI checks sequentially with a logged-in
 desktop via `make check`; see [CI](CI.md) for the headless split.
@@ -91,9 +90,7 @@ selected-row, named-action and waveform/control assertions.
 String values can be exposed through either `AXValue` or `AXValueDescription`.
 The window fixture pins English/en-US because its expected labels and range
 timestamps are literal English; the localization script separately covers both
-native language bundles. The preview-position slider has an explicit
-accessibility label: its visible SwiftUI label alone did not name the native
-slider cell on macOS 26.5.2.
+native language bundles.
 
 The native window check now passes on macOS 26.5.2, including result
 selection/actions, waveform ranges, slider focus/keyboard seeking, the out-point
@@ -110,7 +107,7 @@ Complete these checks on a normal desktop before treating
    including disabled controls, empty results, long lists and repeated searches.
 2. With VoiceOver, verify sound names, selected-row announcements, result actions,
    waveform position/range/availability, volume, favourites and copy errors.
-3. Adjust the position slider, set/clear marks and audition the range. Confirm
+3. Adjust the waveform, set/clear marks and audition the range. Confirm
    controls retain Space/Return/arrows and text input retains letters and **?**.
 4. Observe search completion, scan/pause and copy announcements without
    repeated progress-tick speech. Open and close shortcut help by key and menu.

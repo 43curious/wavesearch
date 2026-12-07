@@ -825,19 +825,6 @@ struct PlayerPanel: View {
 
             Divider()
 
-            HStack(spacing: 6) {
-                Button("In") { player.markIn() }
-                    .help("Set the in point at the playhead (i)")
-                    .accessibilityLabel("Set in point")
-                Button("Out") { player.markOut() }
-                    .help("Set the out point at the playhead (o)")
-                    .accessibilityLabel("Set out point")
-                Button { player.setSelection(nil) } label: { Image(systemName: "xmark") }
-                    .disabled(player.selection == nil)
-                    .help("Clear Range")
-                    .accessibilityLabel("Clear Range")
-            }
-            .disabled(!isCurrent)
             Group {
                 if isCurrent, let range = player.selection {
                     Text("\(timeString(range.lowerBound * player.duration)) – \(timeString(range.upperBound * player.duration))")
@@ -891,7 +878,7 @@ struct PlayerPanel: View {
     }
 }
 
-/// Waveform and playhead scrubber. Only this view follows `PlaybackPosition`.
+/// Waveform and elapsed time. Only this view follows `PlaybackPosition`.
 private struct PreviewTimeline: View {
     let file: SoundFile
     @ObservedObject var position: PlaybackPosition
@@ -930,28 +917,21 @@ private struct PreviewTimeline: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Waveform")
             .accessibilityValue(waveformDescription)
-            .accessibilityHint("Use the playhead slider to seek, and Set in point and Set out point to select a range")
-
-            HStack(spacing: 10) {
-                // Keyboard and VoiceOver seeking; the waveform above handles pointer seeks.
-                // Never give it a step: SwiftUI lays out one tick mark per step, and
-                // 0.01 s steps over a long file stalled the main thread for seconds.
-                Slider(value: Binding(
-                    get: { isCurrent ? position.fraction : 0 },
-                    set: { player.seek(to: $0) }
-                ), in: 0...1) {
-                    Text("Playhead")
-                }
-                .labelsHidden()
-                .accessibilityValue(positionDescription)
-                .help("Seek with Left and Right, then use In and Out to mark a range")
-                .disabled(!isCurrent || player.isPreparing || player.duration <= 0)
-                Text(positionDescription)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+            .accessibilityHint("Adjust to seek; use the actions to set or clear the range")
+            .accessibilityAdjustableAction { direction in
+                guard isCurrent, player.duration > 0 else { return }
+                let step = 1 / player.duration
+                player.seek(to: position.fraction + (direction == .increment ? step : -step))
             }
-            .controlSize(.mini)
+            .accessibilityAction(named: "Set in point") { player.markIn() }
+            .accessibilityAction(named: "Set out point") { player.markOut() }
+            .accessibilityAction(named: "Clear Range") { player.setSelection(nil) }
+
+            Text(positionDescription)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityHidden(true)
         }
     }
 }

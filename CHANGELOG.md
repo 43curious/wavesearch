@@ -31,9 +31,10 @@ explicitly assigned. Entries describe changes, not planned features.
   playhead is published separately, the waveform envelope is drawn once per
   source and the played part is a moving mask, and the workspace shadow no
   longer re-renders the results and waveform offscreen. The preview controls
-  moved to a compact column beside the waveform, and the seek slider is now
-  the unlabeled **Playhead** slider below it (Spanish "Cabezal de
-  reproducción" instead of "Posición de escucha previa").
+  moved to a compact column beside the waveform. The seek slider below the
+  waveform and the **In**/**Out**/clear-range buttons were removed: click or
+  drag on the waveform, or use **h**/**l** and **i**/**o**. VoiceOver adjusts
+  the waveform to seek and uses its in/out and clear-range actions.
 - CoreML inference and batched CLAP windows were measured and not adopted;
   results are in `documentation/history/CLAP_INFERENCE_EXPERIMENTS.md`. The
   model documentation notes that the pinned ONNX Runtime download returned 404
@@ -68,7 +69,7 @@ explicitly assigned. Entries describe changes, not planned features.
 - Selecting a sound, resizing the window or switching to the app no longer
   stalls for seconds: the seek slider had a 0.01-second step, and SwiftUI laid
   out one tick mark per step (about 157,000 for a 26-minute file) on the main
-  thread. The playhead slider is now continuous and has no marks.
+  thread. That slider is gone.
 - The "Compressed audio refinement is unavailable" message is translated into
   Spanish.
 - The semantic installer's progress callback builds without capture

@@ -171,7 +171,6 @@
 "Import the original file from its library location. Selected ranges import the full file; trim it in your editor. Your editor can manage its own copies." = "Import the original file from its library location. Selected ranges import the full file; trim it in your editor. Your editor can manage its own copies.";
 "Imported %u, merged %u, unresolved %u, ID conflicts preserved %u." = "Imported %u, merged %u, unresolved %u, ID conflicts preserved %u.";
 "Importing into editors" = "Importing into editors";
-"In" = "In";
 "In %@, out %@" = "In %@, out %@";
 "Index a folder to start searching, previewing, and dragging clips into your editor." = "Index a folder to start searching, previewing, and dragging clips into your editor.";
 "Index cancelled; previous searchable index preserved" = "Index cancelled; previous searchable index preserved";
@@ -236,7 +235,6 @@
 "Optional semantic model is unavailable" = "Optional semantic model is unavailable";
 "Optional semantic search" = "Optional semantic search";
 "Original file copied for editor" = "Original file copied for editor";
-"Out" = "Out";
 "Passed %u integrity checks (schema %u)." = "Passed %u integrity checks (schema %u).";
 "Pause" = "Pause";
 "Pause preview" = "Pause preview";
@@ -256,7 +254,6 @@
 "Preparing installation…" = "Preparing installation…";
 "Preparing preview" = "Preparing preview";
 "Preview keys work while results have focus. Press Esc in search to focus results; press Esc again or ⌘K to return to search. Tab and Shift–Tab move between controls; arrows adjust the focused control." = "Preview keys work while results have focus. Press Esc in search to focus results; press Esc again or ⌘K to return to search. Tab and Shift–Tab move between controls; arrows adjust the focused control.";
-"Playhead" = "Playhead";
 "Preview unavailable" = "Preview unavailable";
 "Preview volume" = "Preview volume";
 "Preview, set in and out points, then drag the clip into DaVinci or any other timeline." = "Preview, set in and out points, then drag the clip into DaVinci or any other timeline.";
@@ -321,7 +318,6 @@
 "Search ready" = "Search ready";
 "Search results" = "Search results";
 "Search sounds" = "Search sounds";
-"Seek with Left and Right, then use In and Out to mark a range" = "Seek with Left and Right, then use In and Out to mark a range";
 "Select a WaveSearch backup folder containing catalog.sqlite and manifest.json." = "Select a WaveSearch backup folder containing catalog.sqlite and manifest.json.";
 "Selected range" = "Selected range";
 "Selected sounds still generate exact waveforms and loudness analysis on demand." = "Selected sounds still generate exact waveforms and loudness analysis on demand.";
@@ -335,8 +331,6 @@
 "Set in / out point at the playhead" = "Set in / out point at the playhead";
 "Set in point" = "Set in point";
 "Set out point" = "Set out point";
-"Set the in point at the playhead (i)" = "Set the in point at the playhead (i)";
-"Set the out point at the playhead (o)" = "Set the out point at the playhead (o)";
 "Show %@ in Finder" = "Show %@ in Finder";
 "Show / hide sidebar" = "Show / hide sidebar";
 "Show Exports in Finder" = "Show Exports in Finder";
@@ -387,10 +381,10 @@
 "Unresolved" = "Unresolved";
 "Updating changed folders in %@…" = "Updating changed folders in %@…";
 "Updating library…" = "Updating library…";
-"Use the playhead slider to seek, and Set in point and Set out point to select a range" = "Use the playhead slider to seek, and Set in point and Set out point to select a range";
 "Use Range" = "Use Range";
 "Use a shorter, non-empty tag or collection name." = "Use a shorter, non-empty tag or collection name.";
-"Click the waveform or use the playhead slider below it to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs." = "Click the waveform or use the playhead slider below it to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs.";
+"Click the waveform to seek and drag across it to select a range, or press I and O to mark one. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs." = "Click the waveform to seek and drag across it to select a range, or press I and O to mark one. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs.";
+"Adjust to seek; use the actions to set or clear the range" = "Adjust to seek; use the actions to set or clear the range";
 "Use the selected sound for this reference and merge its annotations" = "Use the selected sound for this reference and merge its annotations";
 "Verify or repair installation…" = "Verify or repair installation…";
 "Verifying " = "Verifying ";
