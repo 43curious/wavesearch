@@ -65,6 +65,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Selecting a sound, resizing the window or switching to the app no longer
+  stalls for seconds: the seek slider had a 0.01-second step, and SwiftUI laid
+  out one tick mark per step (about 157,000 for a 26-minute file) on the main
+  thread. The playhead slider is now continuous and has no marks.
 - The "Compressed audio refinement is unavailable" message is translated into
   Spanish.
 - The semantic installer's progress callback builds without capture

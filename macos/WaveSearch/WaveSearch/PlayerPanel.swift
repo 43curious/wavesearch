@@ -934,10 +934,12 @@ private struct PreviewTimeline: View {
 
             HStack(spacing: 10) {
                 // Keyboard and VoiceOver seeking; the waveform above handles pointer seeks.
+                // Never give it a step: SwiftUI lays out one tick mark per step, and
+                // 0.01 s steps over a long file stalled the main thread for seconds.
                 Slider(value: Binding(
-                    get: { isCurrent ? position.fraction * player.duration : 0 },
-                    set: { player.seek(to: $0 / max(player.duration, 0.01)) }
-                ), in: 0...max(player.duration, 0.01), step: 0.01) {
+                    get: { isCurrent ? position.fraction : 0 },
+                    set: { player.seek(to: $0) }
+                ), in: 0...1) {
                     Text("Playhead")
                 }
                 .labelsHidden()
