@@ -256,7 +256,7 @@
 "Preparing installation…" = "Preparing installation…";
 "Preparing preview" = "Preparing preview";
 "Preview keys work while results have focus. Press Esc in search to focus results; press Esc again or ⌘K to return to search. Tab and Shift–Tab move between controls; arrows adjust the focused control." = "Preview keys work while results have focus. Press Esc in search to focus results; press Esc again or ⌘K to return to search. Tab and Shift–Tab move between controls; arrows adjust the focused control.";
-"Preview position" = "Preview position";
+"Playhead" = "Playhead";
 "Preview unavailable" = "Preview unavailable";
 "Preview volume" = "Preview volume";
 "Preview, set in and out points, then drag the clip into DaVinci or any other timeline." = "Preview, set in and out points, then drag the clip into DaVinci or any other timeline.";
@@ -387,10 +387,10 @@
 "Unresolved" = "Unresolved";
 "Updating changed folders in %@…" = "Updating changed folders in %@…";
 "Updating library…" = "Updating library…";
-"Use Preview position to seek, and Set in point and Set out point to select a range" = "Use Preview position to seek, and Set in point and Set out point to select a range";
+"Use the playhead slider to seek, and Set in point and Set out point to select a range" = "Use the playhead slider to seek, and Set in point and Set out point to select a range";
 "Use Range" = "Use Range";
 "Use a shorter, non-empty tag or collection name." = "Use a shorter, non-empty tag or collection name.";
-"Use the Preview position slider to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs." = "Use the Preview position slider to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs.";
+"Click the waveform or use the playhead slider below it to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs." = "Click the waveform or use the playhead slider below it to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs.";
 "Use the selected sound for this reference and merge its annotations" = "Use the selected sound for this reference and merge its annotations";
 "Verify or repair installation…" = "Verify or repair installation…";
 "Verifying " = "Verifying ";
@@ -440,7 +440,8 @@
 "Original whole-file loudness and sample peak" = "Original whole-file loudness and sample peak";
 "Analyzing loudness" = "Analyzing loudness";
 "Loudness unknown" = "Loudness unknown";
-"%@ LUFS · %@ dBFS sample peak" = "%@ LUFS · %@ dBFS sample peak";
+"%@ LUFS" = "%@ LUFS";
+"%@ dBFS sample peak" = "%@ dBFS sample peak";
 "Frequency (Hz) · −100–0 dBFS" = "Frequency (Hz) · −100–0 dBFS";
 "Sampled windows; brief events between windows may be missed. Original audio before preview effects." = "Sampled windows; brief events between windows may be missed. Original audio before preview effects.";
 "Analyzing spectrum" = "Analyzing spectrum";
@@ -459,3 +460,4 @@
 "This selects document contains an invalid source identity." = "This selects document contains an invalid source identity.";
 "This sound is no longer in the catalog. Refresh the list and try again." = "This sound is no longer in the catalog. Refresh the list and try again.";
 "This saved reference is already linked to a sound. Refresh the list and try again." = "This saved reference is already linked to a sound. Refresh the list and try again.";
+"Compressed audio refinement is unavailable" = "Compressed audio refinement is unavailable";

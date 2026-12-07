@@ -27,6 +27,13 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Preview playback no longer redraws the whole player 25 times a second: the
+  playhead is published separately, the waveform envelope is drawn once per
+  source and the played part is a moving mask, and the workspace shadow no
+  longer re-renders the results and waveform offscreen. The preview controls
+  moved to a compact column beside the waveform, and the seek slider is now
+  the unlabeled **Playhead** slider below it (Spanish "Cabezal de
+  reproducción" instead of "Posición de escucha previa").
 - CoreML inference and batched CLAP windows were measured and not adopted;
   results are in `documentation/history/CLAP_INFERENCE_EXPERIMENTS.md`. The
   model documentation notes that the pinned ONNX Runtime download returned 404
@@ -58,6 +65,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- The "Compressed audio refinement is unavailable" message is translated into
+  Spanish.
 - The semantic installer's progress callback builds without capture
   diagnostics under Swift 6.4.
 - Starting an audio example search from a tag, collection or favourites view

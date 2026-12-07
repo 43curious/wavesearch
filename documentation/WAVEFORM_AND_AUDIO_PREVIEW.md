@@ -53,8 +53,9 @@ limited to results focus in the main window and leave text editing and native
 control keys intact. Escape moves from search to results, then back to search.
 **Help → Keyboard Shortcuts** opens the command reference.
 
-The labeled **Preview position** slider provides keyboard/VoiceOver seeking
-before setting in/out marks. The waveform exposes time, range and availability
+The **Playhead** slider below the waveform provides keyboard/VoiceOver seeking
+before setting in/out marks; the other preview controls share a column to the
+right of the waveform. The waveform exposes time, range and availability
 values. **Copy for Editor** (**Command–Shift–C**) provides the same original or
 exported URL as a drag, including selected-range trimming only in Copy mode.
 It rejects publication after selection replacement or a library-generation
@@ -327,7 +328,12 @@ level.
 
 ## 6. Rendering
 
-`WaveformView` uses an asynchronously rendered SwiftUI `Canvas`.
+`WaveformView` uses asynchronously rendered SwiftUI `Canvas` layers: a base
+envelope and a played-color copy, each drawn once per source, render level and
+color. Playback only widens a mask over the played copy, so the playhead never
+rebuilds envelope paths. `PlayerController.position` publishes the playhead
+separately from the rest of the player state; only the timeline, time labels
+and waveform observe it.
 
 For the current Canvas width, `WaveformData.level(forPixelWidth:)` chooses the
 smallest level with roughly 1.15 buckets per visible point. Because the complete
@@ -338,7 +344,7 @@ Each lane contains:
 - A subtle zero-amplitude center line.
 - A coherent filled min/max envelope.
 - A light outline.
-- A played-color envelope clipped at playback progress.
+- A played-color envelope masked at playback progress.
 
 After the channels are rendered, the white playhead is drawn on top. The
 selection rectangle is drawn behind the waveform, preventing it from obscuring

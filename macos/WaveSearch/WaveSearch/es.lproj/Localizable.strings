@@ -256,7 +256,7 @@
 "Preparing installation…" = "Preparando instalación…";
 "Preparing preview" = "Preparando escucha previa";
 "Preview keys work while results have focus. Press Esc in search to focus results; press Esc again or ⌘K to return to search. Tab and Shift–Tab move between controls; arrows adjust the focused control." = "Las teclas de escucha previa funcionan cuando los resultados tienen el foco. Pulsa Esc en la búsqueda para activar los resultados; pulsa Esc de nuevo o ⌘K para volver a la búsqueda. Tab y Mayús–Tab cambian de control; las flechas ajustan el control activo.";
-"Preview position" = "Posición de escucha previa";
+"Playhead" = "Cabezal de reproducción";
 "Preview unavailable" = "Escucha previa no disponible";
 "Preview volume" = "Volumen de escucha previa";
 "Preview, set in and out points, then drag the clip into DaVinci or any other timeline." = "Escucha el sonido, marca la entrada y la salida y arrastra el clip a DaVinci o a cualquier otra línea de tiempo.";
@@ -387,10 +387,10 @@
 "Unresolved" = "Sin resolver";
 "Updating changed folders in %@…" = "Actualizando las carpetas modificadas de %@…";
 "Updating library…" = "Actualizando biblioteca…";
-"Use Preview position to seek, and Set in point and Set out point to select a range" = "Usa Posición de escucha previa para buscar una posición y Marcar punto de entrada y Marcar punto de salida para seleccionar un rango";
+"Use the playhead slider to seek, and Set in point and Set out point to select a range" = "Usa el deslizador del cabezal de reproducción para buscar una posición y Marcar punto de entrada y Marcar punto de salida para seleccionar un rango";
 "Use Range" = "Usar rango";
 "Use a shorter, non-empty tag or collection name." = "Usa un nombre de etiqueta o colección más corto y no vacío.";
-"Use the Preview position slider to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs." = "Usa el deslizador Posición de escucha previa para buscar una posición y Entrada y Salida para marcar un rango. Copiar para el editor sigue la preferencia de importación: mantener el archivo original completo en su ubicación o copiarlo a Exports recortando los rangos seleccionados. Pega en un editor que acepte URL de archivos.";
+"Click the waveform or use the playhead slider below it to seek, then In and Out to mark a range. Copy for Editor follows your import preference: keep the full original file in place, or copy to Exports and trim selected ranges. Paste into an editor that accepts file URLs." = "Haz clic en la forma de onda o usa el deslizador del cabezal de reproducción, debajo de ella, para buscar una posición y Entrada y Salida para marcar un rango. Copiar para el editor sigue la preferencia de importación: mantener el archivo original completo en su ubicación o copiarlo a Exports recortando los rangos seleccionados. Pega en un editor que acepte URL de archivos.";
 "Use the selected sound for this reference and merge its annotations" = "Usa el sonido seleccionado para esta referencia y combina sus anotaciones";
 "Verify or repair installation…" = "Verificar o reparar instalación…";
 "Verifying " = "Verificando ";
@@ -440,7 +440,8 @@
 "Original whole-file loudness and sample peak" = "Sonoridad y pico de muestra del archivo original completo";
 "Analyzing loudness" = "Analizando sonoridad";
 "Loudness unknown" = "Sonoridad desconocida";
-"%@ LUFS · %@ dBFS sample peak" = "%@ LUFS · %@ dBFS de pico de muestra";
+"%@ LUFS" = "%@ LUFS";
+"%@ dBFS sample peak" = "%@ dBFS de pico de muestra";
 "Frequency (Hz) · −100–0 dBFS" = "Frecuencia (Hz) · −100–0 dBFS";
 "Sampled windows; brief events between windows may be missed. Original audio before preview effects." = "Ventanas de muestra; pueden omitirse eventos breves entre ventanas. Audio original antes de los efectos de escucha.";
 "Analyzing spectrum" = "Analizando espectro";
@@ -459,3 +460,4 @@
 "This selects document contains an invalid source identity." = "Este documento de selecciones contiene una identidad de origen no válida.";
 "This sound is no longer in the catalog. Refresh the list and try again." = "Este sonido ya no está en el catálogo. Actualiza la lista e inténtalo de nuevo.";
 "This saved reference is already linked to a sound. Refresh the list and try again." = "Esta referencia guardada ya está vinculada a un sonido. Actualiza la lista e inténtalo de nuevo.";
+"Compressed audio refinement is unavailable" = "El refinamiento de audio comprimido no está disponible";

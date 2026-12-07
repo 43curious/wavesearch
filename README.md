@@ -97,8 +97,9 @@ library and checks; Linux and Windows desktop apps are future work.
 3. Select a result to preview it. Click the waveform to seek, or press
    **Space** to play/pause when the search field is not focused.
    Drag to select a range or set **i / o** at the playhead; **Return** plays
-   from its in point and stops at its out point. The preview panel offers
-   **Loop**, **Rate** (0.5×–2×) and **Clear Range** controls.
+   from its in point and stops at its out point. The column beside the waveform
+   holds **Loop**, **Spectrogram**, **Rate** (0.5×–2×), **Pitch**, **In / Out**,
+   clearing the range, loudness and **Copy for Editor**.
 4. Drag a result into your editor. To drag a waveform range, select it first,
    release the mouse, then drag from inside the selection.
 5. Open **Settings → General** to choose how editor imports handle files:
@@ -178,8 +179,8 @@ They exclude pauses and other queues; Balanced mode cannot promise a finish time
 
 Bare preview keys work when results have focus; text editing and other focused
 controls keep their normal keys. Use **Help → Keyboard Shortcuts** for the
-in-app reference. The **Preview position** slider supports keyboard/VoiceOver
-seeking before setting **In / Out** points. **Copy for Editor** provides a file
+in-app reference. The **Playhead** slider below the waveform supports
+keyboard/VoiceOver seeking before setting **In / Out** points. **Copy for Editor** provides a file
 URL to paste into compatible editors; keep-in-place mode supplies the full
 original even for a range. The **Library** menu provides selected-library
 management. See [accessibility workflows and verification limits](documentation/ACCESSIBILITY.md).

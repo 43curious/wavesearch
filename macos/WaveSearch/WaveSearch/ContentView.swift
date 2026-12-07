@@ -66,14 +66,19 @@ struct ContentView: View {
                 MainView()
                 GlobalPlaybackBar()
             }
-            .background(AppTheme.panel)
             .clipShape(RoundedRectangle(cornerRadius: panelCornerRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: panelCornerRadius)
                     .strokeBorder(AppTheme.hairline, lineWidth: 1)
                     .allowsHitTesting(false)
             }
-            .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+            // Shadow the backing shape only: a shadow on the whole workspace
+            // re-renders every result row and the waveform offscreen on each update.
+            .background {
+                RoundedRectangle(cornerRadius: panelCornerRadius)
+                    .fill(AppTheme.panel)
+                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+            }
             .padding(store.isSidebarVisible ? 8 : 0)
             .ignoresSafeArea(.container, edges: store.isSidebarVisible ? .top : [])
         }

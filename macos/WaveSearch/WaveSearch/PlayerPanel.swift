@@ -46,12 +46,24 @@ nonisolated final class PreparedPreviewPlayer: @unchecked Sendable {
     }
 }
 
+/// The playhead, published apart from `PlayerController` so the transport tick
+/// redraws only the views that show it, not every observer of the player.
+@MainActor
+final class PlaybackPosition: ObservableObject {
+    @Published fileprivate(set) var fraction: Double = 0
+}
+
 @MainActor
 final class PlayerController: ObservableObject {
     static let shared = PlayerController()
 
     @Published private(set) var isPlaying: Bool = false
-    @Published private(set) var progress: Double = 0
+    /// Observe `position` to follow the playhead; it changes on every tick.
+    let position = PlaybackPosition()
+    private(set) var progress: Double {
+        get { position.fraction }
+        set { if position.fraction != newValue { position.fraction = newValue } }
+    }
     @Published private(set) var currentFile: SoundFile?
     @Published private(set) var waveformData: WaveformData?
     @Published private(set) var duration: Double = 0
@@ -682,7 +694,7 @@ struct GlobalPlaybackBar: View {
             }
 
             HStack(spacing: 12) {
-                Text(timeString(player.progress * player.duration))
+                ElapsedTimeText(position: player.position, duration: player.duration)
                     .frame(width: 58, alignment: .trailing)
 
                 Button {
@@ -713,6 +725,15 @@ struct GlobalPlaybackBar: View {
     }
 }
 
+private struct ElapsedTimeText: View {
+    @ObservedObject var position: PlaybackPosition
+    let duration: Double
+
+    var body: some View { Text(timeString(position.fraction * duration)) }
+}
+
+/// The waveform fills the panel; transport, range, loudness and editor controls
+/// share a narrow column on its right.
 struct PlayerPanel: View {
     let file: SoundFile
     @EnvironmentObject private var store: AppStore
@@ -721,30 +742,16 @@ struct PlayerPanel: View {
     @State private var showsSpectrum = false
 
     private var isCurrent: Bool { player.currentFile == file }
-    private var positionDescription: String {
-        guard isCurrent, !player.isPreparing else { return String(localized: "Preparing preview") }
-        guard player.duration > 0 else { return String(localized: "Preview unavailable") }
-        return String(localized: "\(timeString(player.progress * player.duration)) of \(timeString(player.duration))")
-    }
 
     private var rangeDescription: String {
         guard isCurrent, let range = player.selection else { return String(localized: "Whole file") }
         return String(localized: "In \(timeString(range.lowerBound * player.duration)), out \(timeString(range.upperBound * player.duration))")
     }
 
-    private var waveformDescription: String {
-        let analysis = !isCurrent || player.isAnalyzingWaveform
-            ? String(localized: "Analyzing waveform") : player.waveformData == nil ? String(localized: "Waveform unavailable") : String(localized: "Waveform ready")
-        return "\(analysis). \(positionDescription). \(rangeDescription)"
-    }
-
-    private var loudnessDescription: String {
-        guard isCurrent, let loudness = player.waveformData?.loudness, loudness.analysisComplete else {
-            return player.isAnalyzingWaveform ? String(localized: "Analyzing loudness") : String(localized: "Loudness unknown")
-        }
-        let lufs = loudness.integratedLUFS.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "—"
-        let peak = loudness.samplePeakDBFS.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "—"
-        return String(localized: "\(lufs) LUFS · \(peak) dBFS sample peak")
+    private var loudness: (lufs: String, peak: String)? {
+        guard isCurrent, let loudness = player.waveformData?.loudness, loudness.analysisComplete else { return nil }
+        let format: (Double?) -> String = { $0.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "—" }
+        return (format(loudness.integratedLUFS), format(loudness.samplePeakDBFS))
     }
 
     private func refreshSpectrum() {
@@ -753,95 +760,163 @@ struct PlayerPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(file.displayName)
-                .font(.system(size: 20, weight: .semibold))
-                .lineLimit(2)
+        HStack(alignment: .top, spacing: 18) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(file.displayName)
+                    .font(.system(size: 17, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(file.displayName)
+                if showsSpectrum { SpectrogramView(model: player.spectrogram) }
+                PreviewTimeline(file: file, position: player.position, rangeDescription: rangeDescription)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            HStack(spacing: 12) {
+            controls
+                .frame(width: 214)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: showsSpectrum ? 400 : 290)
+        .background(AppTheme.panelSunken)
+        .onChange(of: file) { _, _ in clipboard.cancel(); refreshSpectrum() }
+        .onChange(of: player.selection) { _, _ in refreshSpectrum() }
+        .onChange(of: showsSpectrum) { _, _ in refreshSpectrum() }
+        .onAppear { refreshSpectrum() }
+        .onDisappear { clipboard.cancel(); player.spectrogram.clear() }
+        .onChange(of: clipboard.status) { _, status in
+            if !status.isEmpty { announceAccessibility(status) }
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
                 Toggle("Loop", isOn: Binding(get: { player.loops }, set: { player.setLoops($0) }))
-                    .toggleStyle(.button)
                     .help("Loop the selected range, or the whole file when no range is selected")
-                Picker("Rate", selection: Binding(get: { player.previewRate }, set: { player.setPreviewRate($0) })) {
-                    ForEach(PreviewRate.allCases) { rate in Text(rate.title).tag(rate) }
+                    .disabled(!isCurrent)
+                Toggle("Spectrogram", isOn: $showsSpectrum)
+            }
+            .toggleStyle(.button)
+
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    Text("Rate").foregroundStyle(.secondary)
+                    Picker("Rate", selection: Binding(get: { player.previewRate }, set: { player.setPreviewRate($0) })) {
+                        ForEach(PreviewRate.allCases) { rate in Text(rate.title).tag(rate) }
+                    }
+                    .labelsHidden()
+                    .disabled(!isCurrent)
                 }
-                .frame(width: 130)
+                GridRow {
+                    Text("Pitch").foregroundStyle(.secondary)
+                    Picker("Pitch", selection: Binding(get: { player.pitchSemitones }, set: { player.setPitchSemitones($0) })) {
+                        ForEach(-12...12, id: \.self) { value in
+                            Text("\(value.formatted(.number.sign(strategy: .always()))) st").tag(value)
+                        }
+                    }
+                    .labelsHidden()
+                    .accessibilityValue("\(player.pitchSemitones.formatted()) semitones")
+                    .disabled(!isCurrent || !player.pitchAvailable)
+                    .help("Preview pitch in semitones; rate and exports stay independent. Unavailable for unsupported playback formats.")
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 6) {
                 Button("In") { player.markIn() }
                     .help("Set the in point at the playhead (i)")
                     .accessibilityLabel("Set in point")
                 Button("Out") { player.markOut() }
                     .help("Set the out point at the playhead (o)")
                     .accessibilityLabel("Set out point")
-                Button("Clear Range") { player.setSelection(nil) }
+                Button { player.setSelection(nil) } label: { Image(systemName: "xmark") }
                     .disabled(player.selection == nil)
-                Spacer()
-                if let range = player.selection {
+                    .help("Clear Range")
+                    .accessibilityLabel("Clear Range")
+            }
+            .disabled(!isCurrent)
+            Group {
+                if isCurrent, let range = player.selection {
                     Text("\(timeString(range.lowerBound * player.duration)) – \(timeString(range.upperBound * player.duration))")
                         .monospacedDigit()
-                        .accessibilityLabel(rangeDescription)
+                } else {
+                    Text("Whole file")
                 }
             }
-            .font(.system(size: 11))
-            .controlSize(.small)
-            .disabled(!isCurrent)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(rangeDescription)
 
-            HStack(spacing: 12) {
-                Picker("Pitch", selection: Binding(get: { player.pitchSemitones }, set: { player.setPitchSemitones($0) })) {
-                    ForEach(-12...12, id: \.self) { value in
-                        Text("\(value.formatted(.number.sign(strategy: .always()))) st").tag(value)
-                    }
-                }
-                .frame(width: 150)
-                .accessibilityValue("\(player.pitchSemitones.formatted()) semitones")
-                .disabled(!isCurrent || !player.pitchAvailable)
-                .help("Preview pitch in semitones; rate and exports stay independent. Unavailable for unsupported playback formats.")
-                Toggle("Spectrogram", isOn: $showsSpectrum).toggleStyle(.button)
-                Spacer()
-                Text(loudnessDescription)
-                    .font(.caption.monospacedDigit())
-                    .accessibilityLabel("Original whole-file loudness and sample peak")
-                    .accessibilityValue(loudnessDescription)
-            }
-            .controlSize(.small)
+            Divider()
 
-            HStack {
-                Slider(value: Binding(
-                    get: { isCurrent ? player.progress * player.duration : 0 },
-                    set: { player.seek(to: $0 / max(player.duration, 0.01)) }
-                ), in: 0...max(player.duration, 0.01), step: 0.01) {
-                    Text("Preview position")
+            VStack(alignment: .leading, spacing: 2) {
+                if let loudness {
+                    Text("\(loudness.lufs) LUFS")
+                    Text("\(loudness.peak) dBFS sample peak")
+                } else {
+                    Text(player.isAnalyzingWaveform ? "Analyzing loudness" : "Loudness unknown")
                 }
-                .accessibilityLabel("Preview position")
-                .accessibilityValue(positionDescription)
-                .help("Seek with Left and Right, then use In and Out to mark a range")
-                .disabled(!isCurrent || player.isPreparing || player.duration <= 0)
-                Text(positionDescription)
-                    .font(.system(size: 10, design: .monospaced))
-                    .accessibilityHidden(true)
-                Button("Copy for Editor") {
-                    clipboard.copy(file: file, range: player.selection) {
-                        store.canUseLibrary && store.selectedFile == file
-                    }
-                }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(!isCurrent || !store.canUseLibrary || clipboard.isCopying)
-                .help("Copy a file URL using your editor import preference; selected ranges are trimmed only in Copy files to Exports mode")
             }
-            .controlSize(.small)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Original whole-file loudness and sample peak")
+
+            Spacer(minLength: 0)
+
+            Button {
+                clipboard.copy(file: file, range: player.selection) {
+                    store.canUseLibrary && store.selectedFile == file
+                }
+            } label: {
+                Label("Copy for Editor", systemImage: "doc.on.clipboard")
+                    .frame(maxWidth: .infinity)
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(!isCurrent || !store.canUseLibrary || clipboard.isCopying)
+            .help("Copy a file URL using your editor import preference; selected ranges are trimmed only in Copy files to Exports mode")
 
             if !clipboard.status.isEmpty {
                 Text(clipboard.status)
                     .font(.caption)
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .accessibilityLabel("Editor copy status")
                     .accessibilityValue(clipboard.status)
             }
+        }
+        .font(.system(size: 11))
+        .controlSize(.small)
+    }
+}
 
-            if showsSpectrum { SpectrogramView(model: player.spectrogram) }
+/// Waveform and playhead scrubber. Only this view follows `PlaybackPosition`.
+private struct PreviewTimeline: View {
+    let file: SoundFile
+    @ObservedObject var position: PlaybackPosition
+    let rangeDescription: String
+    @ObservedObject private var player = PlayerController.shared
 
+    private var isCurrent: Bool { player.currentFile == file }
+
+    private var positionDescription: String {
+        guard isCurrent, !player.isPreparing else { return String(localized: "Preparing preview") }
+        guard player.duration > 0 else { return String(localized: "Preview unavailable") }
+        return String(localized: "\(timeString(position.fraction * player.duration)) of \(timeString(player.duration))")
+    }
+
+    private var waveformDescription: String {
+        let analysis = !isCurrent || player.isAnalyzingWaveform
+            ? String(localized: "Analyzing waveform") : player.waveformData == nil ? String(localized: "Waveform unavailable") : String(localized: "Waveform ready")
+        return "\(analysis). \(positionDescription). \(rangeDescription)"
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
             WaveformView(
-                data: player.currentFile == file ? player.waveformData : nil,
-                progress: player.progress,
+                data: isCurrent ? player.waveformData : nil,
+                progress: position.fraction,
                 onSeek: { fraction in
                     player.seek(to: fraction)
                 },
@@ -851,26 +926,30 @@ struct PlayerPanel: View {
                 selection: Binding(get: { player.selection }, set: { player.setSelection($0) })
             )
             .id("\(file.id):\(file.contentHash):\(file.path)")
-            .frame(maxWidth: .infinity)
-            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Waveform")
             .accessibilityValue(waveformDescription)
-            .accessibilityHint("Use Preview position to seek, and Set in point and Set out point to select a range")
-        }
-        .padding(.horizontal, 22)
-        .padding(.top, 28)
-        .padding(.bottom, 20)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: showsSpectrum ? 530 : 420)
-        .background(AppTheme.panelSunken)
-        .onChange(of: file) { _, _ in clipboard.cancel(); refreshSpectrum() }
-        .onChange(of: player.selection) { _, _ in refreshSpectrum() }
-        .onChange(of: showsSpectrum) { _, _ in refreshSpectrum() }
-        .onAppear { refreshSpectrum() }
-        .onDisappear { clipboard.cancel(); player.spectrogram.clear() }
-        .onChange(of: clipboard.status) { _, status in
-            if !status.isEmpty { announceAccessibility(status) }
+            .accessibilityHint("Use the playhead slider to seek, and Set in point and Set out point to select a range")
+
+            HStack(spacing: 10) {
+                // Keyboard and VoiceOver seeking; the waveform above handles pointer seeks.
+                Slider(value: Binding(
+                    get: { isCurrent ? position.fraction * player.duration : 0 },
+                    set: { player.seek(to: $0 / max(player.duration, 0.01)) }
+                ), in: 0...max(player.duration, 0.01), step: 0.01) {
+                    Text("Playhead")
+                }
+                .labelsHidden()
+                .accessibilityValue(positionDescription)
+                .help("Seek with Left and Right, then use In and Out to mark a range")
+                .disabled(!isCurrent || player.isPreparing || player.duration <= 0)
+                Text(positionDescription)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .controlSize(.mini)
         }
     }
 }

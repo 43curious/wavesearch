@@ -100,7 +100,10 @@ against the implementation before relying on them.
   fingerprint and CLAP window readers. See
   [host-decoded refinement](documentation/C_API.md#host-decoded-refinement).
 - Publish frequently changing scan/refinement status through
-  `IndexingProgress`, not `AppStore`, so progress does not redraw results.
+  `IndexingProgress`, not `AppStore`, and the playhead through
+  `PlaybackPosition`, not `PlayerController`, so ticks do not redraw results or
+  the player controls. Do not put `.shadow` on large containers; shadow a
+  backing shape.
 - Keep temporary preview ranges in `PlayerController` so waveform selection,
   keyboard marks, auditioning, and selected-range exports share the same bounds.
 - Scope bare preview/navigation keys to results focus. Preserve text editing

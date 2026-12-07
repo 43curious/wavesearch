@@ -31,7 +31,8 @@ remains available through **Command–comma**.
 
 ## Seeking, ranges and editor copies
 
-The labeled **Preview position** slider seeks in 0.01-second steps. It exposes
+The **Playhead** slider below the waveform seeks in 0.01-second steps; its
+visible label is hidden, but VoiceOver reads it. It exposes
 the current position and duration, and is disabled during preparation or when
 playback is unavailable. **Set in point**, **Set out point** and **Clear Range**
 operate on the same `PlayerController.selection` as pointer selection and i/o.

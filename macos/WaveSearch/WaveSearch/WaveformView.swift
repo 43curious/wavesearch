@@ -96,57 +96,64 @@ struct WaveformView: View {
     }
 
     private var renderIdentity: String {
-        guard let data else { return "none" }
-        return "\(data.signature.contentHash):\(data.signature.fileSize):\(data.signature.modificationNanoseconds):\(data.fidelity.rawValue):\(data.levels.last?.bucketCount ?? 0)"
+        data.map(renderIdentity(of:)) ?? "none"
     }
 
-    @ViewBuilder
+    private func renderIdentity(of data: WaveformData) -> String {
+        "\(data.signature.contentHash):\(data.signature.fileSize):\(data.signature.modificationNanoseconds):\(data.fidelity.rawValue):\(data.levels.last?.bucketCount ?? 0)"
+    }
+
+    /// The envelope is drawn once per source and color; playback only widens a
+    /// mask over the played copy, so the playhead tick never rebuilds paths.
     private func waveformCanvas(data: WaveformData, size: CGSize) -> some View {
         let playedWidth = CGFloat(min(max(progress, 0), 1)) * size.width
-        // Read observable colors while building the view, before Canvas draws
-        // asynchronously, so changing a color refreshes a paused waveform too.
-        let waveformColor = AppTheme.waveform
-        let playedColor = AppTheme.waveformPlayed
+        // Read observable colors while building the view so changing a color
+        // refreshes a paused waveform too.
+        return ZStack {
+            WaveformEnvelope(data: data, identity: renderIdentity(of: data), color: AppTheme.waveform, played: false)
+                .equatable()
+            WaveformEnvelope(data: data, identity: renderIdentity(of: data), color: AppTheme.waveformPlayed, played: true)
+                .equatable()
+                .mask(alignment: .leading) {
+                    Rectangle().frame(width: min(playedWidth, size.width))
+                }
+        }
+    }
+}
 
+/// One color layer of the envelope. Equality ignores `data` beyond its render
+/// identity, so SwiftUI skips redrawing while only the playhead moves.
+private struct WaveformEnvelope: View, Equatable {
+    let data: WaveformData
+    let identity: String
+    let color: Color
+    /// The played layer fills only; the base layer adds the center line,
+    /// outline and channel labels.
+    let played: Bool
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.identity == rhs.identity && lhs.color == rhs.color && lhs.played == rhs.played
+    }
+
+    var body: some View {
         Canvas(rendersAsynchronously: true) { context, canvasSize in
-            let waveRect = CGRect(origin: .zero, size: canvasSize)
-
             guard let level = data.level(forPixelWidth: canvasSize.width, visibleFraction: 1) else { return }
             let channelCount = min(level.channels.count, 2)
-
             for channel in 0..<channelCount {
-                let laneHeight = waveRect.height / CGFloat(channelCount)
-                let lane = CGRect(
-                    x: waveRect.minX,
-                    y: waveRect.minY + CGFloat(channel) * laneHeight,
-                    width: waveRect.width,
-                    height: laneHeight
-                ).insetBy(dx: 0, dy: channelCount == 1 ? 10 : 6)
-
+                let laneHeight = canvasSize.height / CGFloat(channelCount)
+                let lane = CGRect(x: 0, y: CGFloat(channel) * laneHeight, width: canvasSize.width, height: laneHeight)
+                    .insetBy(dx: 0, dy: channelCount == 1 ? 10 : 6)
+                let envelope = Self.envelopePath(peaks: level.channels[channel], bucketCount: level.bucketCount, rect: lane)
+                if played {
+                    context.fill(envelope, with: .color(color.opacity(0.96)))
+                    continue
+                }
                 var center = Path()
                 center.move(to: CGPoint(x: lane.minX, y: lane.midY))
                 center.addLine(to: CGPoint(x: lane.maxX, y: lane.midY))
                 context.stroke(center, with: .color(.white.opacity(0.13)), lineWidth: 0.75)
-
-                let envelope = envelopePath(
-                    peaks: level.channels[channel],
-                    bucketCount: level.bucketCount,
-                    rect: lane
-                )
-                context.fill(envelope, with: .color(waveformColor.opacity(0.82)))
+                context.fill(envelope, with: .color(color.opacity(0.82)))
                 context.stroke(envelope, with: .color(.white.opacity(0.16)), lineWidth: 0.45)
-
-                if playedWidth > 0 {
-                    var played = context
-                    played.clip(to: Path(CGRect(
-                        x: 0,
-                        y: lane.minY,
-                        width: min(playedWidth, canvasSize.width),
-                        height: lane.height
-                    )))
-                    played.fill(envelope, with: .color(playedColor.opacity(0.96)))
-                }
-
                 if channelCount == 2 {
                     context.draw(
                         Text(channel == 0 ? "L" : "R")
@@ -156,15 +163,10 @@ struct WaveformView: View {
                     )
                 }
             }
-
         }
     }
 
-    private func envelopePath(
-        peaks: [WaveformPeak],
-        bucketCount: Int,
-        rect: CGRect
-    ) -> Path {
+    private static func envelopePath(peaks: [WaveformPeak], bucketCount: Int, rect: CGRect) -> Path {
         let count = min(peaks.count, bucketCount)
         guard count > 0 else { return Path() }
         let scale = rect.height * 0.48
@@ -192,7 +194,6 @@ struct WaveformView: View {
         path.closeSubpath()
         return path
     }
-
 }
 
 struct WaveformDragPayload {

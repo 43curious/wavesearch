@@ -196,7 +196,7 @@ struct WindowChromeCheck: App {
         let waveformValue = (waveform.accessibilityValue() as? String) ?? waveform.accessibilityValueDescription()
         precondition(waveformValue?.contains("In 0:00.20, out 0:00.60") == true,
                      "Waveform must expose the actual shared range: \(String(describing: waveformValue))")
-        let slider = elements.first { $0.accessibilityLabel() == "Preview position" && $0.accessibilityRole() == .slider }!
+        let slider = elements.first { $0.accessibilityLabel() == "Playhead" && $0.accessibilityRole() == .slider }!
         precondition(slider.isAccessibilityEnabled())
         let selectedID = store.selectedFile?.id
         slider.setAccessibilityFocused(true)
