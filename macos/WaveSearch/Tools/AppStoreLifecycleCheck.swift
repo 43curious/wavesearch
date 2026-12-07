@@ -326,23 +326,18 @@ struct AppStoreLifecycleCheck {
     private static func appearancePreferencesPersistAndRefresh() async throws {
         let appearance = AppearancePreferences(preferences: preferences)
         appearance.mode = .dark
-        appearance.accent = PreferenceColor(red: 0.8, green: 0.3, blue: 0.2)
-        appearance.waveform = PreferenceColor(red: 0.7, green: 0.4, blue: 0.9)
+        appearance.theme = .ember
         let reopened = AppearancePreferences(preferences: preferences)
-        precondition(reopened.mode == .dark && reopened.accent == appearance.accent && reopened.waveform == appearance.waveform,
+        precondition(reopened.mode == .dark && reopened.theme == .ember,
                      "Appearance preferences did not survive reopening")
         let changed = Signal()
-        withObservationTracking { _ = reopened.accent } onChange: { changed.fire() }
-        reopened.accent = PreferenceColor(red: 0.1, green: 0.2, blue: 0.3)
+        withObservationTracking { _ = reopened.theme } onChange: { changed.fire() }
+        reopened.theme = .violet
         await changed.wait()
-        reopened.resetColors()
-        let reset = AppearancePreferences(preferences: preferences)
-        precondition(reset.accent == AppearancePreferences.defaultAccent && reset.waveform == AppearancePreferences.defaultWaveform)
-        let invalid = try JSONEncoder().encode(PreferenceColor(red: 2, green: 0, blue: 0))
-        preferences.set(invalid, forKey: "ws_accent_color_v1")
-        precondition(AppearancePreferences(preferences: preferences).accent == AppearancePreferences.defaultAccent,
-                     "Invalid saved color was not replaced by its default")
-        print("PASS: appearance preferences persist, invalidate observation, reset, and recover invalid colors")
+        preferences.set("unknown", forKey: "ws_color_theme_v1")
+        precondition(AppearancePreferences(preferences: preferences).theme == .default,
+                     "An unknown saved theme was not replaced by the default")
+        print("PASS: appearance preferences persist, invalidate observation, and recover an unknown theme")
     }
 
     private static func playbackPreparationIsBoundedAndDrained() async {

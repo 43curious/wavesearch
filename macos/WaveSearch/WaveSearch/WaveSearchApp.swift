@@ -10,7 +10,6 @@ struct WaveSearchApp: App {
         Window("WaveSearch", id: "main") {
             ContentView()
                 .environmentObject(store)
-                .tint(AppTheme.accent)
                 .appAppearance()
                 .frame(minWidth: 900, minHeight: 600)
                 .onAppear { lifecycle.store = store }
@@ -25,12 +24,11 @@ struct WaveSearchApp: App {
         Settings {
             AppSettingsView()
                 .environmentObject(store)
-                .tint(AppTheme.accent)
                 .appAppearance()
         }
 
         Window("Keyboard Shortcuts", id: "shortcuts") {
-            KeyboardShortcutsView().tint(AppTheme.accent).appAppearance()
+            KeyboardShortcutsView().appAppearance()
         }
         .windowResizability(.contentSize)
     }

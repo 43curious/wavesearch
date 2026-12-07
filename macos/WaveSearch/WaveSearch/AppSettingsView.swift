@@ -23,25 +23,60 @@ private struct AppearanceSettingsView: View {
                 Picker("Appearance", selection: $appearance.mode) {
                     ForEach(AppAppearanceMode.allCases) { mode in Text(mode.title).tag(mode) }
                 }
-                colorPicker(String(localized: "App accent"), value: $appearance.accent)
             }
-            Section("Waveform colors") {
-                colorPicker(String(localized: "Waveform"), value: $appearance.waveform)
-                colorPicker(String(localized: "Played waveform"), value: $appearance.played)
+            Section("Color theme") {
+                HStack(spacing: 14) {
+                    ForEach(ColorTheme.allCases) { theme in
+                        ThemeSwatch(theme: theme, isSelected: appearance.theme == theme) {
+                            appearance.theme = theme
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
                 WaveformColorPreview()
                     .frame(height: 90)
                     .accessibilityLabel("Waveform color preview: played portion on the left")
-                Button("Reset Colors") { appearance.resetColors() }
             }
         }
         .formStyle(.grouped)
         .padding(12)
     }
+}
 
-    private func colorPicker(_ title: String, value: Binding<PreferenceColor>) -> some View {
-        ColorPicker(title, selection: Binding(get: { value.wrappedValue.color }, set: { color in
-            if let rgb = PreferenceColor(color) { value.wrappedValue = rgb }
-        }), supportsOpacity: false)
+/// One preset: accent ring around the two waveform colors.
+private struct ThemeSwatch: View {
+    let theme: ColorTheme
+    let isSelected: Bool
+    let select: () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle().fill(theme.accent)
+                    HStack(spacing: 0) {
+                        Rectangle().fill(theme.played)
+                        Rectangle().fill(theme.waveform)
+                    }
+                    .clipShape(Circle())
+                    .padding(7)
+                }
+                .frame(width: 40, height: 40)
+                .overlay {
+                    Circle()
+                        .strokeBorder(isSelected ? Color.primary : Color.clear, lineWidth: 2)
+                        .padding(-4)
+                }
+                Text(theme.title)
+                    .font(.caption)
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(theme.title)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

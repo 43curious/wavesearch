@@ -9,9 +9,9 @@ enum AppTheme {
     static let chrome = adaptive(light: (0.88, 0.90, 0.93, 1), dark: (0.025, 0.029, 0.036, 1))
     static let hairline = adaptive(light: (0, 0, 0, 0.12), dark: (1, 1, 1, 0.10))
     static let softLine = adaptive(light: (0, 0, 0, 0.06), dark: (1, 1, 1, 0.055))
-    static var accent: Color { AppearancePreferences.shared.accent.color }
-    static var waveform: Color { AppearancePreferences.shared.waveform.color }
-    static var waveformPlayed: Color { AppearancePreferences.shared.played.color }
+    static var accent: Color { AppearancePreferences.shared.theme.accent }
+    static var waveform: Color { AppearancePreferences.shared.theme.waveform }
+    static var waveformPlayed: Color { AppearancePreferences.shared.theme.played }
 
     private static func adaptive(
         light: (Double, Double, Double, Double),

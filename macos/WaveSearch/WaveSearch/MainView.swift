@@ -271,7 +271,7 @@ private struct SearchHeader: View {
         .overlay {
             if isAudioDropTargeted {
                 RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .strokeBorder(AppTheme.accent, lineWidth: 2)
                     .allowsHitTesting(false)
             }
         }

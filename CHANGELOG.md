@@ -27,6 +27,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Settings → Appearance offers five color themes (Ocean, Forest, Ember, Rose,
+  Violet) instead of separate accent, waveform and played-waveform color
+  pickers. A theme tints every window's controls, selections and waveforms at
+  once. Previously chosen custom colors are not migrated; Ocean keeps the old
+  default colors.
 - Preview playback no longer redraws the whole player 25 times a second: the
   playhead is published separately, the waveform envelope is drawn once per
   source and the played part is a moving mask, and the workspace shadow no

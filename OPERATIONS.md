@@ -99,8 +99,9 @@ window. General contains editor import behavior, preview volume, and background
 refinement. **Keep the files in place** is the default and passes the full original
 file URL to the editor; **Copy files to Exports** copies whole files unchanged
 and renders selected waveform ranges as trimmed WAVs. Appearance
-contains System/Light/Dark mode, app accent, and waveform/played-waveform colors
-with a live preview and a color reset. These preferences persist across launches.
+contains System/Light/Dark mode and a color theme (Ocean, Forest, Ember, Rose,
+Violet) that sets the accent and both waveform colors together, with a live
+preview. These preferences persist across launches.
 
 **Delete Waveform Cache…** confirms before clearing both waveform tiers, legacy
 peaks/analyses, failures, and the host's waveform memory cache. The app drains

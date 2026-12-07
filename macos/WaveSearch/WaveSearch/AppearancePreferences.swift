@@ -34,6 +34,7 @@ private struct AppAppearanceModifier: ViewModifier {
         // can leave a hosted Settings Form in its previous scheme. Resolve
         // System explicitly and observe the app's unoverridden OS appearance.
         content
+            .tint(AppTheme.accent)
             .preferredColorScheme(AppearancePreferences.shared.mode.colorScheme ?? systemScheme)
             .onReceive(NSApplication.shared.publisher(for: \.effectiveAppearance)) { appearance in
                 systemScheme = Self.scheme(for: appearance)
@@ -45,27 +46,51 @@ private struct AppAppearanceModifier: ViewModifier {
     }
 }
 
-/// Store RGB components instead of archiving platform color objects.
-nonisolated struct PreferenceColor: Codable, Equatable, Sendable {
-    let red: Double
-    let green: Double
-    let blue: Double
+/// A preset palette applied to the whole interface at once: control tint,
+/// selections and both waveform layers.
+enum ColorTheme: String, CaseIterable, Identifiable {
+    case ocean, forest, ember, rose, violet
+    static let `default` = ColorTheme.ocean
+    var id: String { rawValue }
 
-    var isValid: Bool { [red, green, blue].allSatisfy { $0.isFinite && (0...1).contains($0) } }
-
-    @MainActor var color: Color { Color(red: red, green: green, blue: blue) }
-
-    @MainActor init?(_ color: Color) {
-        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return nil }
-        self.init(red: min(max(Double(rgb.redComponent), 0), 1),
-                  green: min(max(Double(rgb.greenComponent), 0), 1),
-                  blue: min(max(Double(rgb.blueComponent), 0), 1))
+    var title: String {
+        switch self {
+        case .ocean: String(localized: "Ocean")
+        case .forest: String(localized: "Forest")
+        case .ember: String(localized: "Ember")
+        case .rose: String(localized: "Rose")
+        case .violet: String(localized: "Violet")
+        }
     }
 
-    init(red: Double, green: Double, blue: Double) {
-        self.red = red
-        self.green = green
-        self.blue = blue
+    var accent: Color {
+        switch self {
+        case .ocean: Color(red: 0.20, green: 0.62, blue: 1.00)
+        case .forest: Color(red: 0.20, green: 0.70, blue: 0.42)
+        case .ember: Color(red: 0.98, green: 0.52, blue: 0.14)
+        case .rose: Color(red: 0.93, green: 0.33, blue: 0.53)
+        case .violet: Color(red: 0.55, green: 0.40, blue: 1.00)
+        }
+    }
+
+    var waveform: Color {
+        switch self {
+        case .ocean: Color(red: 0.30, green: 0.78, blue: 0.96)
+        case .forest: Color(red: 0.42, green: 0.78, blue: 0.52)
+        case .ember: Color(red: 0.98, green: 0.70, blue: 0.30)
+        case .rose: Color(red: 0.96, green: 0.55, blue: 0.68)
+        case .violet: Color(red: 0.66, green: 0.56, blue: 1.00)
+        }
+    }
+
+    var played: Color {
+        switch self {
+        case .ocean: Color(red: 0.25, green: 0.86, blue: 0.55)
+        case .forest: Color(red: 0.82, green: 0.86, blue: 0.30)
+        case .ember: Color(red: 0.96, green: 0.36, blue: 0.24)
+        case .rose: Color(red: 0.72, green: 0.44, blue: 0.98)
+        case .violet: Color(red: 0.34, green: 0.82, blue: 0.94)
+        }
     }
 }
 
@@ -73,38 +98,14 @@ nonisolated struct PreferenceColor: Codable, Equatable, Sendable {
 @MainActor @Observable
 final class AppearancePreferences {
     static let shared = AppearancePreferences()
-    static let defaultAccent = PreferenceColor(red: 0.20, green: 0.62, blue: 1.0)
-    static let defaultWaveform = PreferenceColor(red: 0.30, green: 0.78, blue: 0.96)
-    static let defaultPlayed = PreferenceColor(red: 0.25, green: 0.86, blue: 0.55)
 
     @ObservationIgnored private let preferences: UserDefaults
     var mode: AppAppearanceMode { didSet { preferences.set(mode.rawValue, forKey: "ws_appearance_v1") } }
-    var accent: PreferenceColor { didSet { save(accent, key: "ws_accent_color_v1") } }
-    var waveform: PreferenceColor { didSet { save(waveform, key: "ws_waveform_color_v1") } }
-    var played: PreferenceColor { didSet { save(played, key: "ws_waveform_played_color_v1") } }
+    var theme: ColorTheme { didSet { preferences.set(theme.rawValue, forKey: "ws_color_theme_v1") } }
 
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
         mode = AppAppearanceMode(rawValue: preferences.string(forKey: "ws_appearance_v1") ?? "") ?? .system
-        accent = Self.load(preferences, key: "ws_accent_color_v1", fallback: Self.defaultAccent)
-        waveform = Self.load(preferences, key: "ws_waveform_color_v1", fallback: Self.defaultWaveform)
-        played = Self.load(preferences, key: "ws_waveform_played_color_v1", fallback: Self.defaultPlayed)
-    }
-
-    func resetColors() {
-        accent = Self.defaultAccent
-        waveform = Self.defaultWaveform
-        played = Self.defaultPlayed
-    }
-
-    private func save(_ color: PreferenceColor, key: String) {
-        guard let data = try? JSONEncoder().encode(color) else { return }
-        preferences.set(data, forKey: key)
-    }
-
-    private static func load(_ preferences: UserDefaults, key: String, fallback: PreferenceColor) -> PreferenceColor {
-        guard let data = preferences.data(forKey: key),
-              let color = try? JSONDecoder().decode(PreferenceColor.self, from: data), color.isValid else { return fallback }
-        return color
+        theme = ColorTheme(rawValue: preferences.string(forKey: "ws_color_theme_v1") ?? "") ?? .default
     }
 }

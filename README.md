@@ -139,7 +139,7 @@ may receive new IDs; see [library reconciliation](documentation/LIBRARY_RECONCIL
 for the policy and verification limits.
 
 **Settings** also provides preview volume and background refinement controls,
-system/light/dark appearance, accent and waveform colors, catalog backup and
+system/light/dark appearance, color themes, catalog backup and
 restore, integrity checks, storage sizes, and generated waveform cache deletion.
 Exported media remains available because editing projects may reference it.
 **Settings → General → Audio preview** also offers **Autoplay selected sounds**,

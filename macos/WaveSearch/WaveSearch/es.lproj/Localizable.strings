@@ -33,7 +33,6 @@
 "Analyzing %@ and finding matches…" = "Analizando %@ y buscando coincidencias…";
 "Analyzing waveform" = "Analizando la forma de onda";
 "Analyzing waveform…" = "Analizando la forma de onda…";
-"App accent" = "Color de acento de la app";
 "App appearance" = "Apariencia de la app";
 "Appearance" = "Apariencia";
 "Artifact exceeds its pinned size limit: %@" = "El archivo supera su límite de tamaño verificado: %@";
@@ -249,7 +248,6 @@
 "Play or pause preview (Space)" = "Reproducir o pausar la escucha previa (Espacio)";
 "Play preview" = "Reproducir escucha previa";
 "Playback will start when preparation finishes" = "La reproducción empezará cuando termine la preparación";
-"Played waveform" = "Forma de onda reproducida";
 "Preparing audio for editor…" = "Preparando audio para el editor…";
 "Preparing installation…" = "Preparando instalación…";
 "Preparing preview" = "Preparando escucha previa";
@@ -288,7 +286,6 @@
 "Rename Tag" = "Renombrar etiqueta";
 "Rename" = "Renombrar";
 "Renamed in the catalog." = "Nombre cambiado en el catálogo.";
-"Reset Colors" = "Restablecer colores";
 "Restore" = "Restaurar";
 "Restore Backup…" = "Restaurar copia de seguridad…";
 "Restore a backup to recover an index that cannot open. The original database and journals will be retained in Recovery." = "Restaura una copia de seguridad para recuperar un índice que no se puede abrir. La base de datos original y sus diarios se conservarán en Recovery.";
@@ -404,7 +401,6 @@
 "Waveform cache is included in the index size. Detailed cache limit: %@." = "La caché de formas de onda se incluye en el tamaño del índice. Límite de caché detallada: %@.";
 "Waveform cache location" = "Ubicación de la caché de formas de onda";
 "Waveform color preview: played portion on the left" = "Vista previa de colores: la parte reproducida está a la izquierda";
-"Waveform colors" = "Colores de la forma de onda";
 "Waveform core error %d" = "Error del motor de formas de onda %d";
 "Waveform ready" = "Forma de onda lista";
 "Waveform unavailable" = "Forma de onda no disponible";
@@ -455,3 +451,9 @@
 "This sound is no longer in the catalog. Refresh the list and try again." = "Este sonido ya no está en el catálogo. Actualiza la lista e inténtalo de nuevo.";
 "This saved reference is already linked to a sound. Refresh the list and try again." = "Esta referencia guardada ya está vinculada a un sonido. Actualiza la lista e inténtalo de nuevo.";
 "Compressed audio refinement is unavailable" = "El refinamiento de audio comprimido no está disponible";
+"Color theme" = "Tema de color";
+"Ocean" = "Océano";
+"Forest" = "Bosque";
+"Ember" = "Brasa";
+"Rose" = "Rosa";
+"Violet" = "Violeta";

@@ -33,7 +33,6 @@
 "Analyzing %@ and finding matches…" = "Analyzing %@ and finding matches…";
 "Analyzing waveform" = "Analyzing waveform";
 "Analyzing waveform…" = "Analyzing waveform…";
-"App accent" = "App accent";
 "App appearance" = "App appearance";
 "Appearance" = "Appearance";
 "Artifact exceeds its pinned size limit: %@" = "Artifact exceeds its pinned size limit: %@";
@@ -249,7 +248,6 @@
 "Play or pause preview (Space)" = "Play or pause preview (Space)";
 "Play preview" = "Play preview";
 "Playback will start when preparation finishes" = "Playback will start when preparation finishes";
-"Played waveform" = "Played waveform";
 "Preparing audio for editor…" = "Preparing audio for editor…";
 "Preparing installation…" = "Preparing installation…";
 "Preparing preview" = "Preparing preview";
@@ -288,7 +286,6 @@
 "Rename Tag" = "Rename Tag";
 "Rename" = "Rename";
 "Renamed in the catalog." = "Renamed in the catalog.";
-"Reset Colors" = "Reset Colors";
 "Restore" = "Restore";
 "Restore Backup…" = "Restore Backup…";
 "Restore a backup to recover an index that cannot open. The original database and journals will be retained in Recovery." = "Restore a backup to recover an index that cannot open. The original database and journals will be retained in Recovery.";
@@ -404,7 +401,6 @@
 "Waveform cache is included in the index size. Detailed cache limit: %@." = "Waveform cache is included in the index size. Detailed cache limit: %@.";
 "Waveform cache location" = "Waveform cache location";
 "Waveform color preview: played portion on the left" = "Waveform color preview: played portion on the left";
-"Waveform colors" = "Waveform colors";
 "Waveform core error %d" = "Waveform core error %d";
 "Waveform ready" = "Waveform ready";
 "Waveform unavailable" = "Waveform unavailable";
@@ -455,3 +451,9 @@
 "This sound is no longer in the catalog. Refresh the list and try again." = "This sound is no longer in the catalog. Refresh the list and try again.";
 "This saved reference is already linked to a sound. Refresh the list and try again." = "This saved reference is already linked to a sound. Refresh the list and try again.";
 "Compressed audio refinement is unavailable" = "Compressed audio refinement is unavailable";
+"Color theme" = "Color theme";
+"Ocean" = "Ocean";
+"Forest" = "Forest";
+"Ember" = "Ember";
+"Rose" = "Rose";
+"Violet" = "Violet";
