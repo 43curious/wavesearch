@@ -244,11 +244,11 @@ fn closeLexicalReader() void {
     }
 }
 
-const LexicalReader = struct {
+pub const LexicalReader = struct {
     handle: *c.sqlite3,
     uses_main_lock: bool,
 
-    fn acquire() !LexicalReader {
+    pub fn acquire() !LexicalReader {
         // Fast path: reuse an already-open read-only WAL connection without
         // touching db.mutex, so lexical searches never wait behind background writes.
         lexical_reader_mutex.lock();
@@ -314,7 +314,7 @@ const LexicalReader = struct {
         return .{ .handle = reader, .uses_main_lock = false };
     }
 
-    fn release(self: LexicalReader) void {
+    pub fn release(self: LexicalReader) void {
         if (self.uses_main_lock) {
             mutex.unlock();
         } else {

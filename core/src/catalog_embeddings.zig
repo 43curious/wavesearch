@@ -333,6 +333,20 @@ pub fn activeSemanticInfo() !?SemanticInfo {
     return activeSemanticInfoLocked();
 }
 
+/// Read-only capability check on the WAL lexical reader so keystroke checks
+/// (`ws_search_needs_refinement`) do not contend with background writes on `db.mutex`.
+pub fn hasActiveEmbeddingsForModel(model_key: []const u8) bool {
+    const reader = db.LexicalReader.acquire() catch return false;
+    defer reader.release();
+    const stmt = db.prepareOn(reader.handle, "SELECT m.embedded_count,m.model_key FROM semantic_state s JOIN embedding_models m ON m.id=s.active_model_id WHERE s.singleton=1") catch return false;
+    defer _ = c.sqlite3_finalize(stmt);
+    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return false;
+    if (c.sqlite3_column_int64(stmt, 0) <= 0) return false;
+    const ptr = c.sqlite3_column_text(stmt, 1) orelse return false;
+    const len: usize = @intCast(c.sqlite3_column_bytes(stmt, 1));
+    return std.mem.eql(u8, ptr[0..len], model_key);
+}
+
 pub fn semanticStatus() !SemanticStatus {
     db.lock();
     defer db.mutex.unlock();

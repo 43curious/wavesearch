@@ -18,6 +18,82 @@ pub const MAX_CACHED_QUERY_BYTES: usize = 4096;
 const CacheEntry = struct {
     query: []u8,
     embedding: [onnx.EMBEDDING_DIMENSION]f32,
+    last_used: u64,
+};
+
+/// Bounded LRU text-embedding cache keyed on ASCII-lowercased, whitespace-collapsed prompts.
+pub const TextCache = struct {
+    entries: [CACHE_CAPACITY]?CacheEntry = @splat(null),
+    tick: u64 = 0,
+
+    pub fn deinit(self: *TextCache, allocator: std.mem.Allocator) void {
+        for (&self.entries) |*entry| if (entry.*) |value| {
+            allocator.free(value.query);
+            entry.* = null;
+        };
+    }
+
+    pub fn normalizeKey(input: []const u8, buf: []u8) []const u8 {
+        var len: usize = 0;
+        var pending_space = false;
+        for (input) |ch| {
+            if (std.ascii.isWhitespace(ch)) {
+                if (len > 0) pending_space = true;
+                continue;
+            }
+            if (pending_space) {
+                if (len == buf.len) return input;
+                buf[len] = ' ';
+                len += 1;
+                pending_space = false;
+            }
+            if (len == buf.len) return input;
+            buf[len] = std.ascii.toLower(ch);
+            len += 1;
+        }
+        return buf[0..len];
+    }
+
+    pub fn get(self: *TextCache, key: []const u8, output: []f32) bool {
+        for (&self.entries) |*slot| if (slot.*) |*value| {
+            if (std.mem.eql(u8, value.query, key)) {
+                self.tick +%= 1;
+                value.last_used = self.tick;
+                @memcpy(output, &value.embedding);
+                return true;
+            }
+        };
+        return false;
+    }
+
+    pub fn put(self: *TextCache, allocator: std.mem.Allocator, key: []const u8, vector: []const f32) !void {
+        if (key.len > MAX_CACHED_QUERY_BYTES or vector.len != onnx.EMBEDDING_DIMENSION) return;
+        self.tick +%= 1;
+        for (&self.entries) |*slot| if (slot.*) |*value| {
+            if (std.mem.eql(u8, value.query, key)) {
+                value.last_used = self.tick;
+                @memcpy(&value.embedding, vector);
+                return;
+            }
+        };
+        var victim: usize = 0;
+        var oldest: u64 = std.math.maxInt(u64);
+        for (self.entries, 0..) |entry, i| {
+            if (entry == null) {
+                victim = i;
+                break;
+            }
+            if (entry.?.last_used < oldest) {
+                oldest = entry.?.last_used;
+                victim = i;
+            }
+        }
+        const owned = try allocator.dupe(u8, key);
+        if (self.entries[victim]) |old| allocator.free(old.query);
+        var copy: [onnx.EMBEDDING_DIMENSION]f32 = undefined;
+        @memcpy(&copy, vector);
+        self.entries[victim] = .{ .query = owned, .embedding = copy, .last_used = self.tick };
+    }
 };
 
 pub const Provider = struct {
@@ -27,11 +103,13 @@ pub const Provider = struct {
     tokenizer: tokenizer_mod.Tokenizer,
     model_id: i64,
     cache_mutex: sync.Mutex = .{},
-    cache: [CACHE_CAPACITY]?CacheEntry = @splat(null),
-    cache_next: usize = 0,
+    // Serializes cache misses (ONNX text inference is already serialized in
+    // onnx_bridge.c) so concurrent identical misses share one inference.
+    text_infer_mutex: sync.Mutex = .{},
+    text_cache: TextCache = .{},
 
     fn deinit(self: *Provider) void {
-        for (&self.cache) |*entry| if (entry.*) |value| self.allocator.free(value.query);
+        self.text_cache.deinit(self.allocator);
         self.tokenizer.deinit();
         self.sessions.deinit();
         self.manifest.deinit();
@@ -49,15 +127,24 @@ pub const Provider = struct {
         // The text encoder is English-only; Spanish queries get English prompts.
         var prompt_buffer: [1024]u8 = undefined;
         const prompt = spanish_prompts.prompt(query, &prompt_buffer);
-        self.cache_mutex.lock();
-        for (self.cache) |entry| if (entry) |value| {
-            if (std.mem.eql(u8, value.query, prompt)) {
-                @memcpy(output, &value.embedding);
-                self.cache_mutex.unlock();
-                return;
-            }
-        };
-        self.cache_mutex.unlock();
+        var key_buffer: [1024]u8 = undefined;
+        const cache_key = TextCache.normalizeKey(prompt, &key_buffer);
+        {
+            self.cache_mutex.lock();
+            defer self.cache_mutex.unlock();
+            if (self.text_cache.get(cache_key, output)) return;
+        }
+
+        // Single-flight miss handling: re-check the cache after acquiring the
+        // inference lock so concurrent callers for the same query reuse the result.
+        self.text_infer_mutex.lock();
+        defer self.text_infer_mutex.unlock();
+        try query_cancel.check();
+        {
+            self.cache_mutex.lock();
+            defer self.cache_mutex.unlock();
+            if (self.text_cache.get(cache_key, output)) return;
+        }
 
         var ids: [onnx.TEXT_TOKENS]i64 = undefined;
         var mask: [onnx.TEXT_TOKENS]i64 = undefined;
@@ -66,25 +153,9 @@ pub const Provider = struct {
         try self.sessions.runText(&ids, &mask, output);
         try query_cancel.check();
 
-        if (prompt.len <= MAX_CACHED_QUERY_BYTES) {
-            const owned = try self.allocator.dupe(u8, prompt);
-            self.cache_mutex.lock();
-            defer self.cache_mutex.unlock();
-            // Another inference may have populated the same exact prompt while
-            // this session was running. Keep just one owned cache entry.
-            for (self.cache) |entry| if (entry) |value| {
-                if (std.mem.eql(u8, value.query, prompt)) {
-                    self.allocator.free(owned);
-                    return;
-                }
-            };
-            const slot = self.cache_next;
-            self.cache_next = (self.cache_next + 1) % CACHE_CAPACITY;
-            if (self.cache[slot]) |old| self.allocator.free(old.query);
-            var vector: [onnx.EMBEDDING_DIMENSION]f32 = undefined;
-            @memcpy(&vector, output);
-            self.cache[slot] = .{ .query = owned, .embedding = vector };
-        }
+        self.cache_mutex.lock();
+        defer self.cache_mutex.unlock();
+        try self.text_cache.put(self.allocator, cache_key, output);
     }
 
     pub fn embedAudio(self: *Provider, path: []const u8, output: []f32) !void {
@@ -146,8 +217,7 @@ pub fn isLoaded() bool {
 pub fn canSearch() bool {
     var reference = acquire() orelse return false;
     defer reference.release();
-    const status = db.embeddings.semanticStatus() catch return false;
-    return status.embedded_count > 0 and std.mem.eql(u8, std.mem.sliceTo(&status.model_key, 0), reference.provider.manifest.key());
+    return db.embeddings.hasActiveEmbeddingsForModel(reference.provider.manifest.key());
 }
 
 pub fn load(runtime_library_path: []const u8, model_dir: []const u8, intra_op_threads: u31) !void {
@@ -307,4 +377,32 @@ fn isTerminalDecodeError(err: anyerror) bool {
         => true,
         else => false,
     };
+}
+
+test "TextCache normalizes case/whitespace and evicts least-recently-used entries" {
+    const allocator = std.testing.allocator;
+    var cache = TextCache{};
+    defer cache.deinit(allocator);
+
+    var key_buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("rain loop", TextCache.normalizeKey("  Rain   LOOP\t", &key_buf));
+
+    var vec: [onnx.EMBEDDING_DIMENSION]f32 = @splat(0);
+    var out: [onnx.EMBEDDING_DIMENSION]f32 = @splat(0);
+    var name_buf: [32]u8 = undefined;
+    for (0..CACHE_CAPACITY) |i| {
+        vec[0] = @floatFromInt(i);
+        const key = std.fmt.bufPrint(&name_buf, "query {d}", .{i}) catch unreachable;
+        try cache.put(allocator, key, &vec);
+    }
+    // Touch "query 0" so "query 1" becomes the LRU victim.
+    try std.testing.expect(cache.get("query 0", &out));
+    try std.testing.expectEqual(@as(f32, 0), out[0]);
+
+    vec[0] = 999;
+    try cache.put(allocator, "query new", &vec);
+    try std.testing.expect(cache.get("query 0", &out));
+    try std.testing.expect(!cache.get("query 1", &out));
+    try std.testing.expect(cache.get("query new", &out));
+    try std.testing.expectEqual(@as(f32, 999), out[0]);
 }

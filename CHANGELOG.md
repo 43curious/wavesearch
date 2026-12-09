@@ -39,6 +39,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- CLAP text embedding lookup normalizes ASCII case and whitespace, uses LRU
+  eviction instead of FIFO, deduplicates concurrent identical cache misses via
+  single-flight locking, and `ws_search_needs_refinement` checks active
+  embeddings on the read-only WAL reader without acquiring `db.mutex` (#36,
+  #37).
 - Acoustic indexing scores landmark neighbors directly without redundant
   metadata/group hydration or duplicate edge deletes, fingerprint candidate
   queries skip joining `files` when unscoped and filter `folder_id` in SQL
