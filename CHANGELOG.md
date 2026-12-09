@@ -31,6 +31,13 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Acoustic indexing scores landmark neighbors directly without redundant
+  metadata/group hydration or duplicate edge deletes, fingerprint candidate
+  queries skip joining `files` when unscoped and filter `folder_id` in SQL
+  before consuming the posting budget, PCM decoding precomputes the integer
+  scale outside the sample loop, the polyphase resampler cache holds 8
+  sample-rate pairs instead of 2, and integrated LUFS scans only touched
+  histogram bins (#36).
 - Folder indexing inserts new files with their identity, UCS category and
   description in a single `INSERT` (avoiding double FTS5/trigram writes and
   redundant `catalog_stats` updates), skips per-row retained path updates when

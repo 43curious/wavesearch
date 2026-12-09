@@ -177,6 +177,8 @@ const Loudness = struct {
     recent_count: usize = 0,
     absolute_power_sum: f64 = 0,
     absolute_block_count: u64 = 0,
+    min_bin: usize = HISTOGRAM_BINS,
+    max_bin: usize = 0,
     total_energy: f64 = 0,
     total_frames: u64 = 0,
 
@@ -296,6 +298,8 @@ const Loudness = struct {
         const index: usize = @intCast(std.math.clamp(raw_index, 0, HISTOGRAM_BINS - 1));
         self.power_sums[index] += power;
         self.counts[index] += 1;
+        if (index < self.min_bin) self.min_bin = index;
+        if (index > self.max_bin) self.max_bin = index;
     }
 
     fn integrated(self: *const Loudness) ?f64 {
@@ -310,12 +314,15 @@ const Loudness = struct {
         const threshold = -0.691 + 10 * @log10(preliminary) - 10;
         var power_sum: f64 = 0;
         var count: u64 = 0;
-        for (self.counts, 0..) |bin_count, index| {
-            if (bin_count == 0) continue;
-            const center = -70 + (@as(f64, @floatFromInt(index)) + 0.5) / 1000;
-            if (center > threshold) {
-                power_sum += self.power_sums[index];
-                count += bin_count;
+        if (self.min_bin <= self.max_bin) {
+            for (self.min_bin..self.max_bin + 1) |index| {
+                const bin_count = self.counts[index];
+                if (bin_count == 0) continue;
+                const center = -70 + (@as(f64, @floatFromInt(index)) + 0.5) / 1000;
+                if (center > threshold) {
+                    power_sum += self.power_sums[index];
+                    count += bin_count;
+                }
             }
         }
         if (count == 0 or !(power_sum > 0) or !std.math.isFinite(power_sum)) return null;

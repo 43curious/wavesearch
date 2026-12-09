@@ -934,6 +934,10 @@ fn decodeMonoInto(input: Input, parsed: Parsed, first_frame: usize, output: []f3
         const frame_offset = std.math.mul(u64, first_frame + done, frame_bytes) catch return error.AudioTooLarge;
         const offset = std.math.add(u64, parsed.data_offset, frame_offset) catch return error.AudioTooLarge;
         try input.readExact(offset, scratch[0..amount]);
+        const pcm_scale: f64 = if (parsed.format.encoding != .float and parsed.format.container_bits != 8)
+            std.math.pow(f64, 2.0, @floatFromInt(parsed.format.valid_bits - 1))
+        else
+            1.0;
         for (0..count) |frame_index| {
             if (frame_index % 1024 == 0) try query_cancel.check();
             const frame = scratch[frame_index * frame_bytes ..][0..frame_bytes];
@@ -941,7 +945,7 @@ fn decodeMonoInto(input: Input, parsed: Parsed, first_frame: usize, output: []f3
             const sample_bytes: usize = parsed.format.container_bits / 8;
             for (0..parsed.format.channels) |channel| {
                 const start: usize = @as(usize, channel) * sample_bytes;
-                const value = decodeSample(frame[start .. start + sample_bytes], parsed.endian, parsed.format);
+                const value = decodeSample(frame[start .. start + sample_bytes], parsed.endian, parsed.format, pcm_scale);
                 if (!std.math.isFinite(value)) return error.NonFiniteSample;
                 sum += value;
             }
@@ -953,7 +957,7 @@ fn decodeMonoInto(input: Input, parsed: Parsed, first_frame: usize, output: []f3
     }
 }
 
-fn decodeSample(bytes: []const u8, endian: std.builtin.Endian, format: Format) f64 {
+fn decodeSample(bytes: []const u8, endian: std.builtin.Endian, format: Format, pcm_scale: f64) f64 {
     if (format.encoding == .float) return decodeFloat(bytes, endian, format.container_bits);
     if (format.container_bits == 8) {
         return if (format.unsigned_pcm8)
@@ -970,8 +974,7 @@ fn decodeSample(bytes: []const u8, endian: std.builtin.Endian, format: Format) f
     };
     const unused: u6 = @intCast(format.container_bits - format.valid_bits);
     const value = raw >> unused;
-    const scale = std.math.pow(f64, 2.0, @floatFromInt(format.valid_bits - 1));
-    return @as(f64, @floatFromInt(value)) / scale;
+    return @as(f64, @floatFromInt(value)) / pcm_scale;
 }
 
 fn decodeFloat(bytes: []const u8, endian: std.builtin.Endian, bits: u16) f64 {
@@ -1009,7 +1012,7 @@ const CachedTable = struct {
     destination_rate: u32 = 0,
     weights: [(FILTER_PHASES + 1) * FILTER_TAPS]f32 = undefined,
 };
-var table_cache: [2]CachedTable = .{ .{}, .{} };
+var table_cache: [8]CachedTable = @splat(.{});
 var table_cache_next: usize = 0;
 var table_cache_mutex: @import("sync.zig").Mutex = .{};
 

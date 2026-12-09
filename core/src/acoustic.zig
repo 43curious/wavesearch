@@ -95,16 +95,16 @@ pub fn publishLandmarks(allocator: std.mem.Allocator, algorithm_id: i64, file_id
     defer allocator.free(blob);
     const selected = try fingerprint.selectors(allocator, landmarks);
     defer allocator.free(selected);
-    const neighbors = try searchLandmarks(allocator, landmarks, folder_id, EDGE_CANDIDATE_LIMIT);
-    defer allocator.free(neighbors);
+    const scored = try scoreLandmarks(allocator, algorithm_id, landmarks, selected, folder_id, EDGE_CANDIDATE_LIMIT);
+    defer allocator.free(scored);
     var edges: std.ArrayList(db.fingerprints.AcousticEdge) = .empty;
     defer edges.deinit(allocator);
-    for (neighbors) |neighbor| {
-        if (neighbor.candidate.file_id == file_id or neighbor.fingerprint_votes < 6 or neighbor.fingerprint_score_ppm < 120_000) continue;
+    for (scored) |item| {
+        if (item.id == file_id or item.match.aligned < 6 or item.match.score_ppm < 120_000) continue;
         try edges.append(allocator, .{
-            .other_file_id = neighbor.candidate.file_id,
-            .score_ppm = neighbor.fingerprint_score_ppm,
-            .aligned = neighbor.fingerprint_votes,
+            .other_file_id = item.id,
+            .score_ppm = item.match.score_ppm,
+            .aligned = item.match.aligned,
         });
     }
     if (cancel.isCancelled()) return error.Cancelled;
@@ -141,17 +141,21 @@ pub fn searchPath(allocator: std.mem.Allocator, path: []const u8, folder_id: ?i3
     return searchWithLandmarksAndPath(allocator, landmarks, path, folder_id, max);
 }
 
-pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerprint.Landmark, folder_id: ?i32, limit: usize) ![]SearchResult {
-    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
-    const selected = try fingerprint.selectors(allocator, landmarks);
-    defer allocator.free(selected);
-    const candidate_limit = @min(EDGE_CANDIDATE_LIMIT, @max(limit * 8, @as(usize, 32)));
+const ScoredLandmark = struct { id: i32, source_hash: i64, match: fingerprint.Match };
+
+fn scoreLandmarks(
+    allocator: std.mem.Allocator,
+    algorithm_id: i64,
+    landmarks: []const fingerprint.Landmark,
+    selected: []const u32,
+    folder_id: ?i32,
+    candidate_limit: usize,
+) ![]ScoredLandmark {
     const ids = try db.fingerprints.fingerprintCandidateIds(allocator, algorithm_id, selected, folder_id, candidate_limit);
     defer allocator.free(ids);
 
-    const Scored = struct { id: i32, source_hash: i64, match: fingerprint.Match };
-    var scored: std.ArrayList(Scored) = .empty;
-    defer scored.deinit(allocator);
+    var scored: std.ArrayList(ScoredLandmark) = .empty;
+    errdefer scored.deinit(allocator);
     var offset: usize = 0;
     while (offset < ids.len) {
         const end = @min(ids.len, offset + 8);
@@ -169,8 +173,8 @@ pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerpr
             if (match.aligned >= 3 and match.score_ppm >= 30_000) try scored.append(allocator, .{ .id = stored.file_id, .source_hash = stored.source_content_hash, .match = match });
         }
     }
-    std.mem.sort(Scored, scored.items, {}, struct {
-        fn lessThan(_: void, a: Scored, b: Scored) bool {
+    std.mem.sort(ScoredLandmark, scored.items, {}, struct {
+        fn lessThan(_: void, a: ScoredLandmark, b: ScoredLandmark) bool {
             const ah = a.match.highConfidence();
             const bh = b.match.highConfidence();
             if (ah != bh) return ah;
@@ -179,15 +183,25 @@ pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerpr
             return a.id < b.id;
         }
     }.lessThan);
-    const count = @min(limit, scored.items.len);
+    return scored.toOwnedSlice(allocator);
+}
+
+pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerprint.Landmark, folder_id: ?i32, limit: usize) ![]SearchResult {
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    const selected = try fingerprint.selectors(allocator, landmarks);
+    defer allocator.free(selected);
+    const candidate_limit = @min(EDGE_CANDIDATE_LIMIT, @max(limit * 8, @as(usize, 32)));
+    const scored = try scoreLandmarks(allocator, algorithm_id, landmarks, selected, folder_id, candidate_limit);
+    defer allocator.free(scored);
+    const count = @min(limit, scored.len);
     const ranked_ids = try allocator.alloc(i32, count);
     defer allocator.free(ranked_ids);
-    for (scored.items[0..count], ranked_ids) |item, *id| id.* = item.id;
+    for (scored[0..count], ranked_ids) |item, *id| id.* = item.id;
     const candidates = try db.fingerprints.candidatesForIds(allocator, ranked_ids);
     defer allocator.free(candidates);
     var by_id = std.AutoHashMap(i32, struct { match: fingerprint.Match, rank: usize, source_hash: i64 }).init(allocator);
     defer by_id.deinit();
-    for (scored.items[0..count], 0..) |item, rank| try by_id.put(item.id, .{ .match = item.match, .rank = rank, .source_hash = item.source_hash });
+    for (scored[0..count], 0..) |item, rank| try by_id.put(item.id, .{ .match = item.match, .rank = rank, .source_hash = item.source_hash });
     const results = try allocator.alloc(SearchResult, candidates.len);
     errdefer allocator.free(results);
     for (candidates, results) |candidate, *result| {

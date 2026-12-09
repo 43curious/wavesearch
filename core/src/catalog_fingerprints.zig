@@ -108,12 +108,14 @@ fn publishFingerprint(algorithm_id: i64, file_id: i32, source_content_hash: i64,
     try db.bindInt(file, 1, file_id);
     if (c.sqlite3_step(file) != c.SQLITE_ROW) return error.FileNotFound;
     if (c.sqlite3_column_int64(file, 0) != source_content_hash) return error.StaleContentHash;
-    const clear_edges = try db.prepareLocked("DELETE FROM acoustic_edges WHERE algorithm_id=? AND (file_id_a=? OR file_id_b=?)");
-    defer _ = c.sqlite3_finalize(clear_edges);
-    try db.bindInt64(clear_edges, 1, algorithm_id);
-    try db.bindInt(clear_edges, 2, file_id);
-    try db.bindInt(clear_edges, 3, file_id);
-    if (c.sqlite3_step(clear_edges) != c.SQLITE_DONE) return error.DeleteFailed;
+    if (edges == null) {
+        const clear_edges = try db.prepareLocked("DELETE FROM acoustic_edges WHERE algorithm_id=? AND (file_id_a=? OR file_id_b=?)");
+        defer _ = c.sqlite3_finalize(clear_edges);
+        try db.bindInt64(clear_edges, 1, algorithm_id);
+        try db.bindInt(clear_edges, 2, file_id);
+        try db.bindInt(clear_edges, 3, file_id);
+        if (c.sqlite3_step(clear_edges) != c.SQLITE_DONE) return error.DeleteFailed;
+    }
     const clear_group = try db.prepareLocked("DELETE FROM acoustic_groups WHERE algorithm_id=? AND file_id=?");
     defer _ = c.sqlite3_finalize(clear_group);
     try db.bindInt64(clear_group, 1, algorithm_id);
@@ -302,7 +304,10 @@ pub fn fingerprintCandidateIdsWithStats(allocator: std.mem.Allocator, algorithm_
     if (c.sqlite3_step(total) != c.SQLITE_ROW) return error.StepFailed;
     const documents: u64 = @intCast(@max(0, c.sqlite3_column_int64(total, 0)));
     const max_df = @max(@as(u64, 32), documents / 20);
-    const postings = try db.prepareLocked("SELECT p.file_id,f.folder_id FROM fingerprint_postings p CROSS JOIN files f ON f.id=p.file_id WHERE p.algorithm_id=? AND p.token_hash=? ORDER BY p.file_id LIMIT ?");
+    const postings = try db.prepareLocked(if (folder_id != null)
+        "SELECT p.file_id FROM fingerprint_postings p CROSS JOIN files f ON f.id=p.file_id WHERE p.algorithm_id=? AND p.token_hash=? AND f.folder_id=? ORDER BY p.file_id LIMIT ?"
+    else
+        "SELECT p.file_id FROM fingerprint_postings p WHERE p.algorithm_id=? AND p.token_hash=? ORDER BY p.file_id LIMIT ?");
     defer _ = c.sqlite3_finalize(postings);
     var scores = std.AutoHashMap(i32, u64).init(allocator);
     defer scores.deinit();
@@ -327,21 +332,25 @@ pub fn fingerprintCandidateIdsWithStats(allocator: std.mem.Allocator, algorithm_
                 _ = c.sqlite3_reset(postings);
                 try db.bindInt64(postings, 1, algorithm_id);
                 try db.bindInt64(postings, 2, probe.hash);
-                try db.bindInt64(postings, 3, @intCast(remaining));
+                if (folder_id) |folder| {
+                    try db.bindInt(postings, 3, folder);
+                    try db.bindInt64(postings, 4, @intCast(remaining));
+                } else {
+                    try db.bindInt64(postings, 3, @intCast(remaining));
+                }
                 while (true) {
                     try query_cancel.check();
                     const rc = c.sqlite3_step(postings);
                     if (rc == c.SQLITE_DONE) break;
                     if (rc != c.SQLITE_ROW) return error.StepFailed;
                     stats.postings_read += 1;
-                    if (folder_id) |folder| if (c.sqlite3_column_int(postings, 1) != folder) continue;
                     const id = c.sqlite3_column_int(postings, 0);
-                    if (visited.contains(id)) continue;
-                    if (!scores.contains(id) and scores.count() == FINGERPRINT_CANDIDATE_BUDGET) {
+                    const visit = try visited.getOrPut(id);
+                    if (visit.found_existing) continue;
+                    if (scores.count() == FINGERPRINT_CANDIDATE_BUDGET and !scores.contains(id)) {
                         stats.capped = true;
                         continue;
                     }
-                    try visited.put(id, {});
                     const score = try scores.getOrPut(id);
                     if (!score.found_existing) score.value_ptr.* = 0;
                     score.value_ptr.* +|= weight;
