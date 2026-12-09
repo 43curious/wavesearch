@@ -2,6 +2,7 @@ const std = @import("std");
 const Reader = @import("audio_file.zig").Reader;
 const query = @import("query.zig");
 const compressed_metadata = @import("compressed_metadata.zig");
+const ucs = @import("ucs.zig");
 
 pub const MAX_CHUNKS = 65_536;
 pub const FAST_BUDGET = 256 * 1024;
@@ -18,6 +19,10 @@ pub const Technical = struct {
 /// Seek over PCM/unknown chunks. Payload and header ceilings are independent;
 /// limits are observable rather than pretending the description is complete.
 pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), reader: Reader, budget: usize, cancel: ?*const std.atomic.Value(bool)) !bool {
+    return readWithCategory(allocator, all, description, null, reader, budget, cancel);
+}
+
+pub fn readWithCategory(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, reader: Reader, budget: usize, cancel: ?*const std.atomic.Value(bool)) !bool {
     if (reader.size < 12) return false;
     var riff: [12]u8 = undefined;
     if (try reader.readAll(&riff, 0) != riff.len) return error.TruncatedMetadata;
@@ -85,8 +90,8 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
                 } else if (std.mem.eql(u8, id, "LIST")) {
                     limited = (try list(allocator, all, description, bytes, endian)) or limited;
                 } else if (is_id3) {
-                    limited = (compressed_metadata.readId3Bytes(allocator, all, description, bytes, remaining) catch true) or limited;
-                } else limited = (try encodedXml(allocator, all, description, bytes, cancel orelse reader.cancel)) or limited;
+                    limited = (compressed_metadata.readId3BytesWithCategory(allocator, all, description, ucs_id, bytes, remaining) catch true) or limited;
+                } else limited = (try encodedXml(allocator, all, description, ucs_id, bytes, cancel orelse reader.cancel)) or limited;
                 remaining -= wanted;
             }
         }
@@ -163,12 +168,25 @@ fn descriptive(name: []const u8) bool {
     return false;
 }
 
+fn isCatIdTag(name: []const u8) bool {
+    const local = if (std.mem.lastIndexOfScalar(u8, name, ':')) |i| name[i + 1 ..] else name;
+    const stripped = if (std.ascii.startsWithIgnoreCase(local, "SM_")) local[3..] else if (std.ascii.startsWithIgnoreCase(local, "ASWG_")) local[5..] else if (std.ascii.startsWithIgnoreCase(local, "UCS_")) local[4..] else local;
+    return std.ascii.eqlIgnoreCase(stripped, "CATID");
+}
+
+fn captureCatId(ucs_id: ?*?u32, raw: []const u8) void {
+    const target = ucs_id orelse return;
+    if (target.* != null) return;
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    if (trimmed.len > 0) target.* = ucs.lookupIgnoreCase(trimmed);
+}
+
 // UTF-16 byte order comes only from a BOM. Decode one budgeted payload before
 // parsing markup so NUL bytes cannot turn element names into searchable text.
-fn encodedXml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), bytes: []const u8, cancel: ?*const std.atomic.Value(bool)) !bool {
+fn encodedXml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, bytes: []const u8, cancel: ?*const std.atomic.Value(bool)) !bool {
     // A UTF-32LE BOM shares UTF-16LE's prefix; do not misinterpret its code units.
     if (std.mem.startsWith(u8, bytes, "\xff\xfe\x00\x00") or std.mem.startsWith(u8, bytes, "\x00\x00\xfe\xff")) return true;
-    const endian: std.builtin.Endian = if (std.mem.startsWith(u8, bytes, "\xff\xfe")) .little else if (std.mem.startsWith(u8, bytes, "\xfe\xff")) .big else return xml(allocator, all, description, bytes);
+    const endian: std.builtin.Endian = if (std.mem.startsWith(u8, bytes, "\xff\xfe")) .little else if (std.mem.startsWith(u8, bytes, "\xfe\xff")) .big else return xml(allocator, all, description, ucs_id, bytes);
     if (bytes.len % 2 != 0) return true;
     var decoded: std.ArrayList(u8) = .empty;
     defer decoded.deinit(allocator);
@@ -192,14 +210,15 @@ fn encodedXml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description
         const len = std.unicode.utf8Encode(scalar, &encoded) catch return true;
         try decoded.appendSlice(allocator, encoded[0..len]);
     }
-    return xml(allocator, all, description, decoded.items);
+    return xml(allocator, all, description, ucs_id, decoded.items);
 }
 
 // A bounded text extractor, not an XML validator. Only recognized descriptive
 // attribute values join character data; markup and namespace declarations stay
 // out of search. No DTD expansion or external resource access is performed.
-fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), bytes: []const u8) !bool {
+fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, bytes: []const u8) !bool {
     var stack: [32]bool = undefined;
+    var cat_stack: [32]bool = undefined;
     var depth: usize = 0;
     var pos: usize = 0;
     var limited = false;
@@ -209,6 +228,7 @@ fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.
             const end = if (std.mem.indexOfScalarPos(u8, bytes, pos, '<')) |i| i else bytes.len;
             try characterData(allocator, all, bytes[pos..end], true);
             if (depth > 0 and stack[depth - 1]) try characterData(allocator, description, bytes[pos..end], true);
+            if (depth > 0 and cat_stack[depth - 1]) captureCatId(ucs_id, bytes[pos..end]);
             pos = end;
             continue;
         }
@@ -220,6 +240,7 @@ fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.
             const end = std.mem.indexOfPos(u8, bytes, pos + 9, "]]>") orelse return true;
             try characterData(allocator, all, bytes[pos + 9 .. end], false);
             if (depth > 0 and stack[depth - 1]) try characterData(allocator, description, bytes[pos + 9 .. end], false);
+            if (depth > 0 and cat_stack[depth - 1]) captureCatId(ucs_id, bytes[pos + 9 .. end]);
             pos = end + 3;
             continue;
         }
@@ -245,10 +266,11 @@ fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.
             depth -= 1;
         } else if (tag.len > 0 and tag[0] != '?' and tag[0] != '!') {
             const name_end = std.mem.indexOfAny(u8, tag, " \t\r\n/") orelse tag.len;
-            limited = (try attributes(allocator, all, description, tag[name_end..])) or limited;
+            limited = (try attributes(allocator, all, description, ucs_id, tag[name_end..])) or limited;
             if (!std.mem.endsWith(u8, tag, "/")) {
                 if (depth == stack.len) return true;
                 stack[depth] = (depth > 0 and stack[depth - 1]) or descriptive(tag[0..name_end]);
+                cat_stack[depth] = isCatIdTag(tag[0..name_end]);
                 depth += 1;
             }
         }
@@ -257,7 +279,7 @@ fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.
     return limited or depth != 0;
 }
 
-fn attributes(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), bytes: []const u8) !bool {
+fn attributes(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, bytes: []const u8) !bool {
     var rest = bytes;
     while (true) {
         try query.check();
@@ -277,6 +299,8 @@ fn attributes(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description
         if (!std.ascii.eqlIgnoreCase(name[0..prefix_end], "xmlns") and descriptive(name)) {
             try characterData(allocator, all, rest[0..end], true);
             try characterData(allocator, description, rest[0..end], true);
+        } else if (!std.ascii.eqlIgnoreCase(name[0..prefix_end], "xmlns") and isCatIdTag(name)) {
+            captureCatId(ucs_id, rest[0..end]);
         }
         rest = rest[end + 1 ..];
         if (rest.len > 0 and std.mem.indexOfScalar(u8, " \t\r\n/", rest[0]) == null) return true;
@@ -324,15 +348,15 @@ test "XML extraction bounds nesting and entities and preserves valid character d
     defer all.deinit(allocator);
     var description: std.ArrayList(u8) = .empty;
     defer description.deinit(allocator);
-    try std.testing.expect(!try xml(allocator, &all, &description, "<!DOCTYPE x [<!ENTITY secret SYSTEM 'file:///etc/passwd'>]><x><dc:description language='attribute > noise'>caf&#233; &secret; <![CDATA[東京]]></dc:description><PRIVATE>море</PRIVATE></x>"));
+    try std.testing.expect(!try xml(allocator, &all, &description, null, "<!DOCTYPE x [<!ENTITY secret SYSTEM 'file:///etc/passwd'>]><x><dc:description language='attribute > noise'>caf&#233; &secret; <![CDATA[東京]]></dc:description><PRIVATE>море</PRIVATE></x>"));
     try std.testing.expectEqualStrings("café 東京 море", all.items);
     try std.testing.expectEqualStrings("café 東京", description.items);
-    try std.testing.expect(try xml(allocator, &all, &description, "<x><NOTE>partial<!-- missing end"));
+    try std.testing.expect(try xml(allocator, &all, &description, null, "<x><NOTE>partial<!-- missing end"));
     try clean(allocator, &all, "x\xff\xc0\x80y\xe2\x82");
     try std.testing.expect(std.unicode.utf8ValidateSlice(all.items));
     var deep: [128]u8 = undefined;
     for (0..32) |i| @memcpy(deep[i * 4 ..][0..4], "<xx>");
-    try std.testing.expect(try xml(allocator, &all, &description, &deep));
+    try std.testing.expect(try xml(allocator, &all, &description, null, &deep));
 }
 
 test "descriptive XML attributes preserve entities and Unicode without indexing namespace or quoted decoys" {
@@ -342,13 +366,13 @@ test "descriptive XML attributes preserve entities and Unicode without indexing 
     var description: std.ArrayList(u8) = .empty;
     defer description.deinit(a);
     const text = "<!DOCTYPE r [<!ENTITY hidden SYSTEM 'file:///not-opened'>]><r xmlns:TITLE='namespacejunk' dc:title = 'caf&#233; &amp; lluvia' private=\"dc:title='quotedjunk'\"><item dm:logComment=\"東京 &lt;sea&gt; &#x1F30A; &hidden;\"/><NOTE>tail</NOTE><PRIVATE>privateword</PRIVATE></r>";
-    try std.testing.expect(!try xml(a, &all, &description, text));
+    try std.testing.expect(!try xml(a, &all, &description, null, text));
     try std.testing.expectEqualStrings("café lluvia 東京 sea 🌊 tail privateword", all.items);
     try std.testing.expectEqualStrings("café lluvia 東京 sea 🌊 tail", description.items);
     for ([_][]const u8{ "<r TITLE=unquoted><NOTE>survives</NOTE></r>", "<r invalid><NOTE>survives</NOTE></r>", "<r TITLE='first'NOTE='decoy'><NOTE>survives</NOTE></r>" }) |malformed| {
         all.clearRetainingCapacity();
         description.clearRetainingCapacity();
-        try std.testing.expect(try xml(a, &all, &description, malformed));
+        try std.testing.expect(try xml(a, &all, &description, null, malformed));
         try std.testing.expect(std.mem.endsWith(u8, description.items, "survives"));
         try std.testing.expect(std.mem.indexOf(u8, all.items, "decoy") == null);
     }

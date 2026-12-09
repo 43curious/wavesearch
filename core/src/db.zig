@@ -165,6 +165,7 @@ pub const ScannedFile = struct {
     sha256: ?[32]u8 = null,
     description: []const u8 = "",
     metadata: ?Technical = null,
+    ucs_id: ?u32 = null,
 };
 
 pub const Candidate = @import("types.zig").SearchCandidate;
@@ -836,7 +837,7 @@ pub const IndexStage = struct {
         errdefer _ = c.sqlite3_close_v2(h);
         // ponytail: disposable staging needs no crash recovery; the live index
         // still publishes atomically with its normal WAL transaction.
-        if (c.sqlite3_exec(h, "PRAGMA journal_mode=OFF; PRAGMA cache_size=-2048; PRAGMA temp_store=FILE; CREATE TABLE old_files(relative_path TEXT PRIMARY KEY,file_size INTEGER,mtime_ns INTEGER,content_hash INTEGER,file_id INTEGER NOT NULL,identity_kind INTEGER,hash_algorithm INTEGER,seen INTEGER NOT NULL DEFAULT 0 CHECK(seen IN (0,1,2,4)),sha256 BLOB,metadata_current INTEGER) WITHOUT ROWID; CREATE TABLE scanned(relative_path TEXT PRIMARY KEY,path TEXT,name TEXT,search_text TEXT,duration_ms INTEGER,content_hash INTEGER,file_size INTEGER,mtime_ns INTEGER,identity_kind INTEGER,hash_algorithm INTEGER,sha256 BLOB,description TEXT,channels INTEGER,sample_rate INTEGER,bit_depth INTEGER,encoding INTEGER,limited INTEGER) WITHOUT ROWID; BEGIN;", null, null, null) != c.SQLITE_OK) return error.StageOpenFailed;
+        if (c.sqlite3_exec(h, "PRAGMA journal_mode=OFF; PRAGMA cache_size=-2048; PRAGMA temp_store=FILE; CREATE TABLE old_files(relative_path TEXT PRIMARY KEY,file_size INTEGER,mtime_ns INTEGER,content_hash INTEGER,file_id INTEGER NOT NULL,identity_kind INTEGER,hash_algorithm INTEGER,seen INTEGER NOT NULL DEFAULT 0 CHECK(seen IN (0,1,2,4)),sha256 BLOB,metadata_current INTEGER) WITHOUT ROWID; CREATE TABLE scanned(relative_path TEXT PRIMARY KEY,path TEXT,name TEXT,search_text TEXT,duration_ms INTEGER,content_hash INTEGER,file_size INTEGER,mtime_ns INTEGER,identity_kind INTEGER,hash_algorithm INTEGER,sha256 BLOB,description TEXT,channels INTEGER,sample_rate INTEGER,bit_depth INTEGER,encoding INTEGER,limited INTEGER,ucs_id INTEGER) WITHOUT ROWID; BEGIN;", null, null, null) != c.SQLITE_OK) return error.StageOpenFailed;
         const copy = try prepareOn(h, "INSERT OR IGNORE INTO old_files(relative_path,file_size,mtime_ns,content_hash,file_id,identity_kind,hash_algorithm,sha256,metadata_current) VALUES(?,?,?,?,?,?,?,?,?)");
         defer _ = c.sqlite3_finalize(copy);
         try execOn(live.handle, "BEGIN DEFERRED;");
@@ -876,7 +877,7 @@ pub const IndexStage = struct {
         try execOn(live.handle, "COMMIT;");
         const lookup = try prepareOn(h, "SELECT file_size,mtime_ns,content_hash FROM old_files WHERE relative_path=?");
         errdefer _ = c.sqlite3_finalize(lookup);
-        const insert = try prepareOn(h, "INSERT INTO scanned VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+        const insert = try prepareOn(h, "INSERT INTO scanned VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
         errdefer _ = c.sqlite3_finalize(insert);
         // 0 = absent from walk, 1 = retained unchanged, 2 = full staged record.
         // A repeated observation violates CHECK rather than accepting ambiguity.
@@ -970,6 +971,7 @@ pub const IndexStage = struct {
         try bindOptionalDigest(self.insert, 11, file.sha256);
         try bindText(self.insert, 12, file.description);
         try bindTechnical(self.insert, 13, file.metadata);
+        if (file.ucs_id) |cat| try bindInt64(self.insert, 18, cat) else if (c.sqlite3_bind_null(self.insert, 18) != c.SQLITE_OK) return error.BindFailed;
         if (c.sqlite3_step(self.insert) != c.SQLITE_DONE) return error.StageWriteFailed;
         if (self.old_count == 0) return;
         _ = c.sqlite3_reset(self.observed);
@@ -1011,7 +1013,7 @@ pub const IndexStage = struct {
         _ = c.sqlite3_reset(self.retain);
         _ = c.sqlite3_reset(self.observed);
         if (c.sqlite3_exec(self.handle, "COMMIT;", null, null, null) != c.SQLITE_OK) return error.StageWriteFailed;
-        self.read = try prepareOn(self.handle, "SELECT path,relative_path,name,search_text,duration_ms,content_hash,file_size,mtime_ns,identity_kind,hash_algorithm,sha256,description,channels,sample_rate,bit_depth,encoding,limited FROM scanned ORDER BY relative_path");
+        self.read = try prepareOn(self.handle, "SELECT path,relative_path,name,search_text,duration_ms,content_hash,file_size,mtime_ns,identity_kind,hash_algorithm,sha256,description,channels,sample_rate,bit_depth,encoding,limited,ucs_id FROM scanned ORDER BY relative_path");
         return applyFolderIndexRows(self.folder_id, &.{}, self, cancel);
     }
 
@@ -1139,7 +1141,7 @@ pub const IndexStage = struct {
         const rc = c.sqlite3_step(stmt);
         if (rc == c.SQLITE_DONE) return null;
         if (rc != c.SQLITE_ROW) return error.StageReadFailed;
-        return .{ .path = columnSlice(stmt, 0), .relative_path = columnSlice(stmt, 1), .name = columnSlice(stmt, 2), .search_text = columnSlice(stmt, 3), .duration_ms = c.sqlite3_column_int(stmt, 4), .content_hash = c.sqlite3_column_int64(stmt, 5), .file_size = c.sqlite3_column_int64(stmt, 6), .mtime_ns = c.sqlite3_column_int64(stmt, 7), .identity_kind = std.enums.fromInt(file_identity.Kind, c.sqlite3_column_int(stmt, 8)) orelse return error.InvalidStoredIdentity, .hash_algorithm = std.enums.fromInt(file_identity.Algorithm, c.sqlite3_column_int(stmt, 9)) orelse return error.InvalidStoredIdentity, .sha256 = columnDigest(stmt, 10), .description = columnSlice(stmt, 11), .metadata = columnTechnical(stmt, 12) };
+        return .{ .path = columnSlice(stmt, 0), .relative_path = columnSlice(stmt, 1), .name = columnSlice(stmt, 2), .search_text = columnSlice(stmt, 3), .duration_ms = c.sqlite3_column_int(stmt, 4), .content_hash = c.sqlite3_column_int64(stmt, 5), .file_size = c.sqlite3_column_int64(stmt, 6), .mtime_ns = c.sqlite3_column_int64(stmt, 7), .identity_kind = std.enums.fromInt(file_identity.Kind, c.sqlite3_column_int(stmt, 8)) orelse return error.InvalidStoredIdentity, .hash_algorithm = std.enums.fromInt(file_identity.Algorithm, c.sqlite3_column_int(stmt, 9)) orelse return error.InvalidStoredIdentity, .sha256 = columnDigest(stmt, 10), .description = columnSlice(stmt, 11), .metadata = columnTechnical(stmt, 12), .ucs_id = if (c.sqlite3_column_type(stmt, 17) == c.SQLITE_NULL) null else @intCast(c.sqlite3_column_int64(stmt, 17)) };
     }
 };
 
@@ -1339,7 +1341,7 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
         const lookup_rc = c.sqlite3_step(lookup);
         var published_id: i64 = 0;
         var is_new = false;
-        const category = ucs.fromFilename(file.name);
+        const category = file.ucs_id orelse ucs.fromFilename(file.name);
         if (lookup_rc == c.SQLITE_ROW) {
             const id = c.sqlite3_column_int64(lookup, 0);
             published_id = id;

@@ -207,18 +207,20 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         const reader = audio_file.Reader{ .handle = &file, .io = io, .size = stat.size, .prefix = prefix.items, .cancel = options.cancel };
         description.clearRetainingCapacity();
         var metadata = wav_metadata.Technical{};
+        var embedded_ucs: ?u32 = null;
         if (wav) {
-            metadata.limited = wav_metadata.read(allocator, text, description, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
+            metadata.limited = wav_metadata.readWithCategory(allocator, text, description, &embedded_ucs, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
                 error.TruncatedMetadata, error.MalformedMetadata => true,
                 else => return err,
             };
         } else {
-            metadata.limited = compressed_metadata.read(allocator, text, description, reader, if (std.ascii.eqlIgnoreCase(std.fs.path.extension(relative_path), ".mp3")) .mp3 else .sniff, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET) catch |err| switch (err) {
+            metadata.limited = compressed_metadata.readWithCategory(allocator, text, description, &embedded_ucs, reader, if (std.ascii.eqlIgnoreCase(std.fs.path.extension(relative_path), ".mp3")) .mp3 else .sniff, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET) catch |err| switch (err) {
                 error.TruncatedMetadata, error.MalformedMetadata => true,
                 else => return err,
             };
         }
-        if (ucs.fromFilename(entry.basename)) |index| {
+        const resolved_ucs = ucs.fromFilename(entry.basename) orelse embedded_ucs;
+        if (resolved_ucs) |index| {
             const category = ucs.entries[index];
             try wav_metadata.clean(allocator, text, category.category);
             try wav_metadata.clean(allocator, text, category.subcategory);
@@ -263,6 +265,7 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
             .search_text = text.items,
             .description = description.items,
             .metadata = metadata,
+            .ucs_id = resolved_ucs,
             .duration_ms = duration_ms,
             .content_hash = identity.value,
             .identity_kind = identity.kind,

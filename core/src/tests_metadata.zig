@@ -996,3 +996,49 @@ test "RF64 WAV extracts duration, technical metadata, and trailing metadata with
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "rf64 ambience ch:stereo sr:48k", 1, &rows, rows.len));
     try std.testing.expectEqual(@as(i32, 1000), rows[0].duration_ms);
 }
+
+test "embedded UCS CatID in iXML and FLAC Vorbis classifies opaque filenames" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    // 1. Opaque WAV with embedded iXML <CATID>WOODHndl</CATID>.
+    try writeWav(fixture.tmp.dir, "track01.wav", 500, 5);
+    const base_wav = try fixture.tmp.dir.readFileAlloc(io, "track01.wav", allocator, .limited(256 * 1024));
+    defer allocator.free(base_wav);
+    var wav: std.ArrayList(u8) = .empty;
+    defer wav.deinit(allocator);
+    try wav.appendSlice(allocator, base_wav);
+    try appendMetadataChunk(&wav, "iXML", "<BWFXML><UCS><CATID>WOODHndl</CATID></UCS></BWFXML>");
+    std.mem.writeInt(u32, wav.items[4..8], @intCast(wav.items.len - 8), .little);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "track01.wav", .data = wav.items });
+
+    // 2. Opaque FLAC with Vorbis comment CATID=AIRBlow.
+    var comments: std.ArrayList(u8) = .empty;
+    defer comments.deinit(allocator);
+    try appendTagInteger(&comments, 1);
+    try comments.append(allocator, 'v');
+    try appendTagInteger(&comments, 1);
+    const tag = "CATID=AIRBlow";
+    try appendTagInteger(&comments, tag.len);
+    try comments.appendSlice(allocator, tag);
+    var flac: std.ArrayList(u8) = .empty;
+    defer flac.deinit(allocator);
+    try flac.appendSlice(allocator, "fLaC");
+    try flac.append(allocator, 0x84); // last block, type 4 (VORBIS_COMMENT)
+    var len24: [3]u8 = undefined;
+    std.mem.writeInt(u24, &len24, @intCast(comments.items.len), .big);
+    try flac.appendSlice(allocator, &len24);
+    try flac.appendSlice(allocator, comments.items);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "track02.flac", .data = flac.items });
+
+    try openFixture(&fixture);
+    const root = try fixture.path("");
+    defer allocator.free(root);
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .fast = true });
+
+    var rows: [4]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "cat:WOODHndl", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("track01.wav", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "cat:airblow", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("track02.flac", std.mem.sliceTo(&rows[0].name, 0));
+}

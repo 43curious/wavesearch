@@ -2,6 +2,7 @@ const std = @import("std");
 const Reader = @import("audio_file.zig").Reader;
 const wav = @import("wav_metadata.zig");
 const query = @import("query.zig");
+const ucs = @import("ucs.zig");
 
 const MAX_FIELDS = 4096;
 const MAX_FIELD = 64 * 1024;
@@ -45,7 +46,11 @@ pub fn headerInfo(reader: Reader) !?HeaderInfo {
 
 /// Metadata only: no decoder, artwork, source writes or unbounded tag allocation.
 pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), reader: Reader, format: Format, budget: usize) !bool {
-    var state = State{ .allocator = allocator, .all = all, .description = description, .reader = reader, .remaining = budget };
+    return readWithCategory(allocator, all, description, null, reader, format, budget);
+}
+
+pub fn readWithCategory(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, reader: Reader, format: Format, budget: usize) !bool {
+    var state = State{ .allocator = allocator, .all = all, .description = description, .ucs_id = ucs_id, .reader = reader, .remaining = budget };
     var header: [10]u8 = @splat(0);
     const n = try reader.readAll(&header, 0);
     if (n >= 10 and std.mem.eql(u8, header[0..3], "ID3")) {
@@ -74,11 +79,16 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
 
 /// Parses an already-buffered ID3v2 tag (e.g. embedded in a WAV `id3 ` chunk).
 pub fn readId3Bytes(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), data: []const u8, budget: usize) !bool {
+    return readId3BytesWithCategory(allocator, all, description, null, data, budget);
+}
+
+pub fn readId3BytesWithCategory(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, data: []const u8, budget: usize) !bool {
     if (data.len < 10 or !std.mem.eql(u8, data[0..3], "ID3")) return false;
     var state = State{
         .allocator = allocator,
         .all = all,
         .description = description,
+        .ucs_id = ucs_id,
         .reader = .{ .handle = undefined, .io = undefined, .size = data.len, .prefix = data },
         .remaining = @min(budget, data.len),
     };
@@ -90,6 +100,7 @@ const State = struct {
     allocator: std.mem.Allocator,
     all: *std.ArrayList(u8),
     description: *std.ArrayList(u8),
+    ucs_id: ?*?u32 = null,
     reader: Reader,
     remaining: usize,
     limited: bool = false,
@@ -108,6 +119,10 @@ const State = struct {
 
     fn value(self: *State, key: []const u8, value_: []const u8) !void {
         if (!textField(key)) return;
+        if (self.ucs_id) |target| if (target.* == null and keyEquals(key, "CATID")) {
+            const trimmed = std.mem.trim(u8, value_, " \t\r\n");
+            if (trimmed.len > 0) target.* = ucs.lookupIgnoreCase(trimmed);
+        };
         try wav.clean(self.allocator, self.all, value_);
         if (descriptive(key)) try wav.clean(self.allocator, self.description, value_);
     }
