@@ -354,8 +354,8 @@ pub fn parseSearchQuery(query: []const u8) ParsedQuery {
     var parsed = ParsedQuery{ .text = QueryBuf{} };
     var it = std.mem.tokenizeAny(u8, query, " \t\n\r");
     while (it.next()) |part| {
-        if (std.mem.startsWith(u8, part, "cat:")) {
-            if (ucs.lookup(part[4..])) |category| {
+        if (part.len >= 4 and std.ascii.eqlIgnoreCase(part[0..4], "cat:")) {
+            if (ucs.lookupIgnoreCase(part[4..])) |category| {
                 if (parsed.category != null and parsed.category.? != category) parsed.impossible = true;
                 parsed.category = category;
             } else parsed.impossible = true;
@@ -836,12 +836,13 @@ fn appendNormalizedPathText(allocator: std.mem.Allocator, out: *std.ArrayList(u8
     for (path) |raw| {
         const camel_boundary = !last_was_space and std.ascii.isUpper(raw) and std.ascii.isLower(prev);
         const ch = std.ascii.toLower(raw);
-        if (isDelimiter(ch) or camel_boundary) {
+        if (isDelimiter(ch)) {
             if (!last_was_space) {
                 try out.append(allocator, ' ');
                 last_was_space = true;
             }
         } else {
+            if (camel_boundary) try out.append(allocator, ' ');
             try out.append(allocator, ch);
             last_was_space = false;
         }

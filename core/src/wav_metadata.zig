@@ -51,7 +51,8 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
                     // Text fields stop before binary time-reference/version/UMID.
                     for ([_][2]usize{ .{ 0, 256 }, .{ 256, 288 }, .{ 288, 320 }, .{ 320, 330 }, .{ 330, 338 }, .{ 602, bytes.len } }, 0..) |bounds, index| {
                         if (bounds[0] >= bytes.len) continue;
-                        const value = bytes[bounds[0]..@min(bounds[1], bytes.len)];
+                        const slice = bytes[bounds[0]..@min(bounds[1], bytes.len)];
+                        const value = slice[0 .. std.mem.indexOfScalar(u8, slice, 0) orelse slice.len];
                         try clean(allocator, all, value);
                         if (index == 0) try clean(allocator, description, value);
                     }

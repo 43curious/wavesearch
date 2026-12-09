@@ -398,6 +398,8 @@ test "compressed metadata skips large artwork and indexes Unicode duplicate and 
     try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "東京", null, &rows, rows.len));
     try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "café lluvia", null, &rows, rows.len));
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "cat:AIRBlow", null, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "cat:airblow", null, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "CAT:AIRBLOW", null, &rows, rows.len));
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "東京 cat:AIRBlow", null, &rows, rows.len));
     try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "東京 cat:unknown", null, &rows, rows.len));
     try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "cat:AIRBlow >1s", null, &rows, rows.len));
@@ -417,6 +419,13 @@ test "compressed metadata skips large artwork and indexes Unicode duplicate and 
     try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(unknown.id), unknown.content_hash, &.{ 1, 0 });
     try std.testing.expectEqual(@as(usize, 1), try search.searchWithEmbedding(allocator, "cat:AIRBlow 東京", &.{ 1, 0 }, null, &rows, 1));
     try std.testing.expectEqual(known.id, rows[0].file_id);
+    try std.testing.expectEqual(@as(usize, 1), try search.searchWithEmbedding(allocator, "cat:airblow 東京", &.{ 1, 0 }, null, &rows, 1));
+    try std.testing.expectEqual(known.id, rows[0].file_id);
+    // Category-only semantic retrieval must exercise the idx_files_ucs query path cleanly.
+    const cat_only = (try db.embeddings.streamActiveVectorTopKWithMode(allocator, &.{ 1, 0 }, .{ .category = @import("ucs.zig").lookup("AIRBlow") }, 4, .quantized)).?;
+    defer allocator.free(cat_only.matches);
+    try std.testing.expectEqual(@as(usize, 1), cat_only.matches.len);
+    try std.testing.expectEqual(known.id, cat_only.matches[0].file_id);
     const malformed = (try db.inspectFile("broken.mp3")).?;
     try std.testing.expectEqual(@as(u32, 1), (try db.fileMetadata(@intCast(malformed.id))).?.flags);
     try std.testing.expectEqual(@sizeOf(main_c.WSCategory), @sizeOf(abi_c.WSCategory));
@@ -721,4 +730,39 @@ test "curated descriptions boost literal metadata matches while exact filenames 
     try std.testing.expectEqualStrings("metal impact.wav", std.mem.sliceTo(&rows[0].name, 0));
     try std.testing.expectEqualStrings("described.wav", std.mem.sliceTo(&rows[1].name, 0));
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
+}
+
+test "camelCase filenames preserve split tokens and bext fields stop at NUL" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try writeWav(fixture.tmp.dir, "FootStep.wav", 500, 1);
+    try writeWav(fixture.tmp.dir, "MetalDoorHit.wav", 500, 2);
+
+    // Build a WAV whose bext Description has trailing stale bytes after NUL.
+    const base = try fixture.tmp.dir.readFileAlloc(io, "FootStep.wav", allocator, .limited(256 * 1024));
+    defer allocator.free(base);
+    var wav: std.ArrayList(u8) = .empty;
+    defer wav.deinit(allocator);
+    try wav.appendSlice(allocator, base);
+    var bext: [340]u8 = @splat(0);
+    @memcpy(bext[0..12], "rainy street");
+    bext[12] = 0;
+    @memcpy(bext[13..24], "stale debris"[0..11]);
+    try appendMetadataChunk(&wav, "bext", &bext);
+    std.mem.writeInt(u32, wav.items[4..8], @intCast(wav.items.len - 8), .little);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "bext_nul.wav", .data = wav.items });
+
+    try openFixture(&fixture);
+    const root = try fixture.path("");
+    defer allocator.free(root);
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .fast = true });
+
+    var rows: [4]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "step", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("FootStep.wav", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "door hit", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("MetalDoorHit.wav", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "rainy street", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("bext_nul.wav", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "stale", 1, &rows, rows.len));
 }

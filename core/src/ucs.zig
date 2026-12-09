@@ -21,6 +21,12 @@ pub fn lookup(id: []const u8) ?u32 {
     return null;
 }
 
+/// Case-insensitive CatID lookup for explicit user `cat:` filters.
+pub fn lookupIgnoreCase(id: []const u8) ?u32 {
+    for (entries, 0..) |entry, i| if (std.ascii.eqlIgnoreCase(entry.id, id)) return @intCast(i);
+    return null;
+}
+
 pub fn fromFilename(name: []const u8) ?u32 {
     const end = std.mem.indexOfScalar(u8, name, '_') orelse return null;
     // UCS permits a user category after '-' before the first underscore.
@@ -34,4 +40,7 @@ test "known UCS IDs and user categories never classify unknown names" {
     try std.testing.expect(fromFilename("AIR_unknown.wav") == null);
     try std.testing.expect(fromFilename("AIRBlow.wav") == null);
     try std.testing.expect(lookup("airblow") == null);
+    try std.testing.expectEqual(lookup("AIRBlow"), lookupIgnoreCase("airblow"));
+    try std.testing.expectEqual(lookup("AIRBlow"), lookupIgnoreCase("AIRBLOW"));
+    try std.testing.expect(lookupIgnoreCase("unknown") == null);
 }

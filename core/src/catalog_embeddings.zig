@@ -520,6 +520,8 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
             // Read only identities, never canonical Float32 payloads, in this probe.
             const population = try db.prepareOn(reader, if (filter.folder_id != null)
                 "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_folder_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.folder_id=?2 AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND (?6 IS NULL OR f.ucs_id=?6) LIMIT ?5)"
+            else if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
+                "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_ucs CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.ucs_id=?6 AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND ?2<0 LIMIT ?5)"
             else
                 "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND ?2<0 AND (?6 IS NULL OR f.ucs_id=?6) LIMIT ?5)");
             defer _ = c.sqlite3_finalize(population);
@@ -631,6 +633,8 @@ fn vectorScanSql(comptime table: []const u8, comptime payload: []const u8, filte
     const predicate = " WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND (?6 IS NULL OR f.ucs_id=?6)";
     if (filter.folder_id != null)
         return projection ++ "files f INDEXED BY idx_files_folder_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND f.folder_id=?2";
+    if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
+        return projection ++ "files f INDEXED BY idx_files_ucs CROSS JOIN " ++ table ++ " e ON e.file_id=f.id WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND f.ucs_id=?6 AND ?2<0";
     if (filter.min_duration_ms > 0 or filter.max_duration_ms != 0)
         return projection ++ "files f INDEXED BY idx_files_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND ?2<0";
     return projection ++ table ++ " e NOT INDEXED CROSS JOIN files f ON f.id=e.file_id" ++ predicate ++ " AND ?2<0";

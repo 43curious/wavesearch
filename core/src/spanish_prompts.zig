@@ -151,9 +151,13 @@ pub fn prompt(query: []const u8, out: []u8) []const u8 {
     var len: usize = 0;
     var i: usize = 0;
     while (i < count) {
-        var buffer: [2 * MAX_WORD_BYTES + 1]u8 = undefined;
+        var buffer: [3 * MAX_WORD_BYTES + 2]u8 = undefined;
         if (hasSpanishLetter(words[i])) spanish = true;
         const english, const used = blk: {
+            if (i + 2 < count) {
+                const triple = std.fmt.bufPrint(&buffer, "{s} {s} {s}", .{ keys[i], keys[i + 1], keys[i + 2] }) catch unreachable;
+                if (lookup(triple)) |value| break :blk .{ value, @as(usize, 3) };
+            }
             if (i + 1 < count) {
                 const pair = std.fmt.bufPrint(&buffer, "{s} {s}", .{ keys[i], keys[i + 1] }) catch unreachable;
                 if (lookup(pair)) |value| break :blk .{ value, @as(usize, 2) };
@@ -255,6 +259,7 @@ test "Spanish sound queries become English prompts and English queries stay unch
     var buffer: [256]u8 = undefined;
     const cases = [_][2][]const u8{
         .{ "perro ladrando", "dog barking" },
+        .{ "motor de coche", "car engine" },
         .{ "Lluvia sobre el tejado", "rain tejado" },
         .{ "olas del mar", "waves sea" },
         .{ "fuegos artificiales lejanos", "fireworks distant" },
