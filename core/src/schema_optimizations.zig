@@ -13,7 +13,7 @@ pub const create =
     "ALTER TABLE embedding_models ADD COLUMN embedded_count INTEGER NOT NULL DEFAULT 0;" ++
     "ALTER TABLE embedding_models ADD COLUMN failed_count INTEGER NOT NULL DEFAULT 0;" ++
     "ALTER TABLE embedding_models ADD COLUMN quantized_count INTEGER NOT NULL DEFAULT 0;" ++
-    "CREATE INDEX idx_waveform_detailed_lru ON waveform_tiers(detailed_access_ns,file_id) WHERE detailed_blob IS NOT NULL;" ++
+    duplicate_waveform_lru ++
     "ALTER TABLE fingerprint_algorithms ADD COLUMN document_count INTEGER NOT NULL DEFAULT 0;" ++
     "ALTER TABLE fingerprint_algorithms ADD COLUMN failed_count INTEGER NOT NULL DEFAULT 0;" ++
     "CREATE TABLE fingerprint_df(algorithm_id INTEGER NOT NULL REFERENCES fingerprint_algorithms(id) ON DELETE CASCADE,token_hash INTEGER NOT NULL,document_count INTEGER NOT NULL,PRIMARY KEY(algorithm_id,token_hash)) WITHOUT ROWID;" ++
@@ -44,6 +44,9 @@ pub const create =
     "CREATE TRIGGER stats_posting_ad AFTER DELETE ON fingerprint_postings BEGIN UPDATE fingerprint_df SET document_count=document_count-1 WHERE algorithm_id=old.algorithm_id AND token_hash=old.token_hash; DELETE FROM fingerprint_df WHERE algorithm_id=old.algorithm_id AND token_hash=old.token_hash AND document_count=0; END;" ++
     "CREATE TRIGGER stats_posting_au AFTER UPDATE OF algorithm_id,token_hash ON fingerprint_postings BEGIN UPDATE fingerprint_df SET document_count=document_count-1 WHERE algorithm_id=old.algorithm_id AND token_hash=old.token_hash; DELETE FROM fingerprint_df WHERE algorithm_id=old.algorithm_id AND token_hash=old.token_hash AND document_count=0; INSERT INTO fingerprint_df VALUES(new.algorithm_id,new.token_hash,1) ON CONFLICT(algorithm_id,token_hash) DO UPDATE SET document_count=document_count+1; END;";
 
+/// Duplicates `idx_waveform_tiers_detail_lru`; schema 20 drops it again.
+pub const duplicate_waveform_lru = "CREATE INDEX idx_waveform_detailed_lru ON waveform_tiers(detailed_access_ns,file_id) WHERE detailed_blob IS NOT NULL;";
+
 pub const quantizedCounters =
     "CREATE TRIGGER stats_sq8_ai AFTER INSERT ON semantic_sq8 BEGIN UPDATE embedding_models SET quantized_count=quantized_count+1 WHERE id=new.model_id; END;" ++
     "CREATE TRIGGER stats_sq8_ad AFTER DELETE ON semantic_sq8 BEGIN UPDATE embedding_models SET quantized_count=quantized_count-1 WHERE id=old.model_id; END;";
@@ -67,7 +70,7 @@ pub const dropForTests =
     "DROP TRIGGER stats_waveform_ai; DROP TRIGGER stats_waveform_ad; DROP TRIGGER stats_waveform_au;" ++
     "DROP TRIGGER stats_waveform_fail_ai; DROP TRIGGER stats_waveform_fail_ad; DROP TRIGGER stats_waveform_fail_au;" ++
     "DROP TRIGGER stats_embedding_ai; DROP TRIGGER stats_embedding_ad; DROP TRIGGER stats_embedding_fail_ai; DROP TRIGGER stats_embedding_fail_ad; DROP TRIGGER stats_sq8_ai; DROP TRIGGER stats_sq8_ad;" ++
-    "DROP INDEX idx_waveform_detailed_lru;" ++
+    "DROP INDEX IF EXISTS idx_waveform_detailed_lru;" ++
     "DROP TRIGGER stats_fingerprint_ai; DROP TRIGGER stats_fingerprint_ad; DROP TRIGGER stats_fingerprint_fail_ai; DROP TRIGGER stats_fingerprint_fail_ad;" ++
     "DROP TRIGGER stats_posting_ai; DROP TRIGGER stats_posting_ad; DROP TRIGGER stats_posting_au;" ++
     "DROP TABLE file_search_keys; DROP TABLE files_vocab; DROP TABLE catalog_stats; DROP TABLE fingerprint_df;" ++

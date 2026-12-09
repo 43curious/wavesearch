@@ -70,6 +70,9 @@ explicitly assigned. Entries describe changes, not planned features.
   redundant `catalog_stats` updates), skips per-row retained path updates when
   the library root has not moved, stages only target subtrees on partial
   rescans, and checks unchanged files with `stat` before opening them (#33).
+  Schema 20 drops `idx_waveform_detailed_lru`, an exact duplicate of
+  `idx_waveform_tiers_detail_lru` that doubled index maintenance on every
+  detailed waveform write.
 - The indexing status popover is shorter: one line per queue with a progress
   bar and ready/total count, skipped counts and time estimates only when they
   apply, file count and remaining time only during a scan, and no repeated
