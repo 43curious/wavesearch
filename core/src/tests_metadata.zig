@@ -941,3 +941,58 @@ test "M4A moov/udta/meta/ilst skips mdat and WAV indexes axml and embedded id3 c
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "hydraulic hiss", 1, &rows, rows.len));
     try std.testing.expectEqualStrings("extra.wav", std.mem.sliceTo(&rows[0].name, 0));
 }
+
+test "RF64 WAV extracts duration, technical metadata, and trailing metadata without reading PCM" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    // Build an RF64 WAV with 64-bit ds64 sizes, a 16-bit 48 kHz stereo fmt chunk,
+    // 1 second (192,000 bytes) of data, and trailing LIST INFO metadata.
+    const data_len: u64 = 48_000 * 2 * 2; // 1000 ms
+    var list_payload: std.ArrayList(u8) = .empty;
+    defer list_payload.deinit(allocator);
+    try list_payload.appendSlice(allocator, "INFO");
+    try appendMetadataChunk(&list_payload, "INAM", "rf64 ambience\x00");
+    const list_chunk_total: u64 = 8 + list_payload.items.len + (list_payload.items.len & 1);
+    // 4 ("WAVE") + (8 + 28 ds64) + (8 + 16 fmt) + (8 + data_len) + list_chunk_total
+    const riff_size64: u64 = 4 + 36 + 24 + 8 + data_len + list_chunk_total;
+
+    var rf64: std.ArrayList(u8) = .empty;
+    defer rf64.deinit(allocator);
+    try rf64.appendSlice(allocator, "RF64\xff\xff\xff\xffWAVE");
+    var ds64: [28]u8 = @splat(0);
+    std.mem.writeInt(u64, ds64[0..8], riff_size64, .little);
+    std.mem.writeInt(u64, ds64[8..16], data_len, .little);
+    std.mem.writeInt(u64, ds64[16..24], 48_000, .little);
+    try appendMetadataChunk(&rf64, "ds64", &ds64);
+    var fmt: [16]u8 = @splat(0);
+    std.mem.writeInt(u16, fmt[0..2], 1, .little); // PCM
+    std.mem.writeInt(u16, fmt[2..4], 2, .little); // stereo
+    std.mem.writeInt(u32, fmt[4..8], 48_000, .little);
+    std.mem.writeInt(u32, fmt[8..12], 48_000 * 4, .little);
+    std.mem.writeInt(u16, fmt[12..14], 4, .little);
+    std.mem.writeInt(u16, fmt[14..16], 16, .little);
+    try appendMetadataChunk(&rf64, "fmt ", &fmt);
+    try rf64.appendSlice(allocator, "data\xff\xff\xff\xff");
+    const pcm = try allocator.alloc(u8, @intCast(data_len));
+    defer allocator.free(pcm);
+    @memset(pcm, 0);
+    try rf64.appendSlice(allocator, pcm);
+    try appendMetadataChunk(&rf64, "LIST", list_payload.items);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "field.wav", .data = rf64.items });
+
+    try openFixture(&fixture);
+    const root = try fixture.path("");
+    defer allocator.free(root);
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .fast = true });
+
+    const row = (try db.inspectFile("field.wav")).?;
+    const meta = (try db.fileMetadata(@intCast(row.id))).?;
+    try std.testing.expectEqual(@as(u32, 2), meta.channels);
+    try std.testing.expectEqual(@as(u32, 48_000), meta.sample_rate);
+    try std.testing.expectEqual(@as(u32, 16), meta.bit_depth);
+
+    var rows: [4]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "rf64 ambience ch:stereo sr:48k", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(i32, 1000), rows[0].duration_ms);
+}

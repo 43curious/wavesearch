@@ -21,13 +21,32 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
     if (reader.size < 12) return false;
     var riff: [12]u8 = undefined;
     if (try reader.readAll(&riff, 0) != riff.len) return error.TruncatedMetadata;
-    const endian: std.builtin.Endian = if (std.mem.eql(u8, riff[0..4], "RIFF")) .little else if (std.mem.eql(u8, riff[0..4], "RIFX")) .big else return false;
+    const is_rf64 = std.mem.eql(u8, riff[0..4], "RF64");
+    const endian: std.builtin.Endian = if (is_rf64 or std.mem.eql(u8, riff[0..4], "RIFF")) .little else if (std.mem.eql(u8, riff[0..4], "RIFX")) .big else return false;
     if (!std.mem.eql(u8, riff[8..12], "WAVE")) return false;
-    const riff_end: u64 = @as(u64, std.mem.readInt(u32, riff[4..8], endian)) + 8;
-    if (riff_end < 12) return error.MalformedMetadata;
+    const riff_size32 = std.mem.readInt(u32, riff[4..8], endian);
+    var riff_end: u64 = @as(u64, riff_size32) + 8;
+    var rf64_data_size: ?u64 = null;
+    var position: u64 = 12;
+    if (is_rf64) {
+        if (reader.size < 12 + 8 + 28) return error.TruncatedMetadata;
+        var ds64_hdr: [8]u8 = undefined;
+        if (try reader.readAll(&ds64_hdr, 12) != 8) return error.TruncatedMetadata;
+        if (!std.mem.eql(u8, ds64_hdr[0..4], "ds64")) return error.MalformedMetadata;
+        const ds64_size: u64 = std.mem.readInt(u32, ds64_hdr[4..8], .little);
+        if (ds64_size < 28) return error.MalformedMetadata;
+        var ds64_body: [28]u8 = undefined;
+        if (try reader.readAll(&ds64_body, 20) != 28) return error.TruncatedMetadata;
+        const riff_size64 = std.mem.readInt(u64, ds64_body[0..8], .little);
+        rf64_data_size = std.mem.readInt(u64, ds64_body[8..16], .little);
+        if (riff_size32 == std.math.maxInt(u32)) {
+            riff_end = std.math.add(u64, riff_size64, 8) catch return error.MalformedMetadata;
+        }
+        position = std.math.add(u64, 20, ds64_size + (ds64_size & 1)) catch return error.MalformedMetadata;
+    }
+    if (riff_end < position) return error.MalformedMetadata;
     if (riff_end > reader.size) return error.TruncatedMetadata;
     var remaining = budget;
-    var position: u64 = 12;
     var chunks: usize = 0;
     var limited = false;
     while (position < riff_end and chunks < MAX_CHUNKS) : (chunks += 1) {
@@ -36,11 +55,16 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
         if (riff_end - position < 8) return error.TruncatedMetadata;
         var header: [8]u8 = undefined;
         if (try reader.readAll(&header, position) != header.len) return error.TruncatedMetadata;
-        const size: u64 = std.mem.readInt(u32, header[4..8], endian);
-        const payload = position + 8;
-        const next = std.math.add(u64, payload, size + (size & 1)) catch return error.MalformedMetadata;
-        if (next > riff_end) return error.TruncatedMetadata;
         const id = header[0..4];
+        const raw_size: u32 = std.mem.readInt(u32, header[4..8], endian);
+        const size: u64 = if (is_rf64 and raw_size == std.math.maxInt(u32) and std.mem.eql(u8, id, "data"))
+            (rf64_data_size orelse return error.MalformedMetadata)
+        else
+            raw_size;
+        const payload = position + 8;
+        const padded = std.math.add(u64, size, size & 1) catch return error.MalformedMetadata;
+        const next = std.math.add(u64, payload, padded) catch return error.MalformedMetadata;
+        if (next > riff_end) return error.TruncatedMetadata;
         const is_id3 = std.mem.eql(u8, id, "id3 ") or std.mem.eql(u8, id, "ID3 ");
         if (std.mem.eql(u8, id, "bext") or std.mem.eql(u8, id, "iXML") or std.mem.eql(u8, id, "_PMX") or std.mem.eql(u8, id, "axml") or std.mem.eql(u8, id, "LIST") or is_id3) {
             const wanted: usize = @intCast(@min(size, remaining));

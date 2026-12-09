@@ -11,9 +11,9 @@ explicitly assigned. Entries describe changes, not planned features.
 - FLAC files now extract duration and technical headers (`sample_rate`,
   `channels`, `bit_depth`) from `STREAMINFO` without decoding audio, AIFF/AIFC
   files extract `NAME`/`AUTH`/`ANNO`/`ID3 ` metadata, M4A files extract
-  `moov/udta/meta/ilst` tags without reading `mdat`, and WAV files index
-  `LIST adtl` (`labl`/`note`/`ltxt`) cue/region labels, `axml`, and embedded
-  `id3 ` chunks (#34).
+  `moov/udta/meta/ilst` tags without reading `mdat`, and WAV/RF64 files extract
+  headers above 1 GiB plus `LIST adtl` (`labl`/`note`/`ltxt`) cue/region
+  labels, `axml`, and embedded `id3 ` chunks (#34).
 - Lexical, duration/category, and hybrid searches support `-term` exclusions
   (for example, `rain -loop`) and technical/format filters (`ch:mono`,
   `ch:stereo`, `sr:48k`, `bits:24`, `fmt:wav`/`fmt:flac`), and lexical
