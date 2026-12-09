@@ -25,7 +25,12 @@ explicitly assigned. Entries describe changes, not planned features.
   `ch:stereo`, `sr:48k`, `bits:24`, `fmt:wav`/`fmt:flac`), and lexical
   FTS5/name/typo/duration queries run on a dedicated read-only WAL connection
   with 64-row batched `IN` hydration and trigram fallback gated to low-hit
-  queries (#35).
+  queries (#35). Searches also accept `"exact phrase"`, `name:` and `path:`
+  constraints across lexical, filter-only and hybrid results, and a fully
+  confident semantic match (cosine ≥ 0.45) now competes with folder-path and
+  substring matches on fused score instead of always ranking below them.
+  SQLite connections other than the shared main connection open `NOMUTEX`,
+  since each already has one owner or its own mutex.
 - Semantic search understands Spanish queries: a query with Spanish words is
   embedded as an English prompt built from a sound vocabulary, since the CLAP
   text model is English-only. On a held-out 50-category ESC-50 set, Spanish

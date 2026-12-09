@@ -202,6 +202,20 @@ to refresh compressed descriptions and category facets. See
 
 Multiple duration filters intersect regardless of order. Equality allows
 ±250 milliseconds, and duration filters exclude files with unknown duration.
+MP3, Ogg, FLAC and M4A durations come from their headers.
+
+### Search operators
+
+| Search | Meaning |
+| --- | --- |
+| `"metal door"` | Words appear together, in this order |
+| `rain -loop` | Excludes results containing a word starting with `loop` |
+| `name:creak` | Filename contains the word (quote for several words) |
+| `door path:foley` | A folder or filename in the full path contains the word |
+| `ch:mono`, `sr:48k`, `bits:24`, `fmt:flac` | Channels, sample rate, bit depth or format |
+
+Operators combine with text, `cat:` and duration filters, and apply to both
+lexical and semantic results.
 
 WAV metadata search includes `bext`, `iXML`, XMP and `LIST/INFO` before or after
 audio data. UTF-8 descriptions remain searchable without XML tag noise.

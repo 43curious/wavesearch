@@ -1542,6 +1542,102 @@ test "single-insert publication, subtree-scoped staging, and root-unchanged rete
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
 }
 
+test "quoted phrases, name: and path: constraints filter lexical and hybrid results" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+    const Spec = struct { path: []const u8, text: []const u8 };
+    const specs = [_]Spec{
+        .{ .path = "Foley/Doors/metal_door_slam.wav", .text = "foley doors metal door slam wav" },
+        .{ .path = "Foley/Doors/door_creak.wav", .text = "foley doors door creak wav" },
+        .{ .path = "Ambience/Rain/door_rain.wav", .text = "ambience rain door rain wav" },
+        .{ .path = "Ambience/Rain/rain_roof.wav", .text = "ambience rain rain roof wav" },
+        .{ .path = "Ambience/Rain/rain_window.wav", .text = "ambience rain rain window wav" },
+        .{ .path = "Misc/opaque_take_07.wav", .text = "misc opaque take 07 wav" },
+    };
+    var files: [specs.len]db.ScannedFile = undefined;
+    var path_bufs: [specs.len][96]u8 = undefined;
+    for (specs, 0..) |spec, i| files[i] = .{
+        .path = std.fmt.bufPrint(&path_bufs[i], "/lib/{s}", .{spec.path}) catch unreachable,
+        .relative_path = spec.path,
+        .name = std.fs.path.basename(spec.path),
+        .search_text = spec.text,
+        .duration_ms = 1000,
+        .content_hash = @intCast(i + 1),
+        .file_size = 100,
+        .mtime_ns = 100,
+    };
+    try db.applyFolderIndex(1, &files);
+
+    var rows: [8]main_c.WSResult = undefined;
+    const Case = struct { query: []const u8, names: []const []const u8 };
+    for ([_]Case{
+        .{ .query = "\"metal door\"", .names = &.{"metal_door_slam.wav"} },
+        .{ .query = "\"door metal\"", .names = &.{} },
+        .{ .query = "door path:foley", .names = &.{ "door_creak.wav", "metal_door_slam.wav" } },
+        .{ .query = "name:creak", .names = &.{"door_creak.wav"} },
+        .{ .query = "name:\"door slam\"", .names = &.{"metal_door_slam.wav"} },
+        .{ .query = "door -creak path:doors", .names = &.{"metal_door_slam.wav"} },
+        .{ .query = ">0.5s path:rain name:roof", .names = &.{"rain_roof.wav"} },
+    }) |case| {
+        const count = try search.search(allocator, case.query, 1, &rows, rows.len);
+        try std.testing.expectEqual(case.names.len, count);
+        for (case.names) |name| {
+            const found = for (rows[0..count]) |row| {
+                if (std.mem.eql(u8, std.mem.sliceTo(&row.name, 0), name)) break true;
+            } else false;
+            try std.testing.expect(found);
+        }
+    }
+
+    // Hybrid results honor the same constraints.
+    _ = try db.embeddings.setSemanticModel("test/requirements", 2);
+    const creak = (try db.inspectFile("Foley/Doors/door_creak.wav")).?;
+    try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(creak.id), creak.content_hash, &.{ 1, 0 });
+    try std.testing.expectEqual(@as(usize, 1), try search.searchWithEmbedding(allocator, "door name:slam", &.{ 1, 0 }, 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("metal_door_slam.wav", std.mem.sliceTo(&rows[0].name, 0));
+}
+
+test "confident semantic matches compete with folder-path lexical matches" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+    const Spec = struct { path: []const u8, text: []const u8 };
+    // Every Ambience file matches "ambience" only through its folder (tier 2).
+    const specs = [_]Spec{
+        .{ .path = "Ambience/rain_roof.wav", .text = "ambience rain roof wav" },
+        .{ .path = "Ambience/rain_window.wav", .text = "ambience rain window wav" },
+        .{ .path = "Ambience/wind_trees.wav", .text = "ambience wind trees wav" },
+        .{ .path = "Misc/opaque_take_07.wav", .text = "misc opaque take 07 wav" },
+    };
+    var files: [specs.len]db.ScannedFile = undefined;
+    var path_bufs: [specs.len][96]u8 = undefined;
+    for (specs, 0..) |spec, i| files[i] = .{
+        .path = std.fmt.bufPrint(&path_bufs[i], "/lib/{s}", .{spec.path}) catch unreachable,
+        .relative_path = spec.path,
+        .name = std.fs.path.basename(spec.path),
+        .search_text = spec.text,
+        .duration_ms = 1000,
+        .content_hash = @intCast(i + 1),
+        .file_size = 100,
+        .mtime_ns = 100,
+    };
+    try db.applyFolderIndex(1, &files);
+    _ = try db.embeddings.setSemanticModel("test/blend", 2);
+    const opaque_file = (try db.inspectFile("Misc/opaque_take_07.wav")).?;
+    var rows: [8]main_c.WSResult = undefined;
+
+    // Cosine 1.0: ranks right after the top lexical hit, ahead of weaker ones.
+    try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(opaque_file.id), opaque_file.content_hash, &.{ 1, 0 });
+    try std.testing.expectEqual(@as(usize, 4), try search.searchWithEmbedding(allocator, "ambience", &.{ 1, 0 }, 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("opaque_take_07.wav", std.mem.sliceTo(&rows[1].name, 0));
+
+    // Cosine 0.3 is partial confidence: it stays below every lexical match.
+    try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(opaque_file.id), opaque_file.content_hash, &.{ 0.3, 0.9539392 });
+    try std.testing.expectEqual(@as(usize, 4), try search.searchWithEmbedding(allocator, "ambience", &.{ 1, 0 }, 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("opaque_take_07.wav", std.mem.sliceTo(&rows[3].name, 0));
+}
+
 test "lexical reader runs without write mutex, hydrates >64 hits in batches, and supports -term exclusions" {
     var fixture = try Fixture.init();
     defer fixture.deinit();

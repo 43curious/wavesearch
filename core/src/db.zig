@@ -207,6 +207,9 @@ pub fn open(_: std.mem.Allocator, path: []const u8) !void {
     defer std.heap.c_allocator.free(path_z);
 
     var handle: ?*c.sqlite3 = null;
+    // Only this shared connection keeps SQLite's own mutex as a backstop: it
+    // is reached through `lock()` from many modules. Every other connection is
+    // owned by one call or serialized by its own Zig mutex and opens NOMUTEX.
     const flags = c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_FULLMUTEX;
     if (c.sqlite3_open_v2(path_z.ptr, &handle, flags, null) != c.SQLITE_OK) {
         if (handle) |h| _ = c.sqlite3_close_v2(h);
@@ -794,7 +797,7 @@ const IndexConnection = struct {
         };
         defer std.heap.c_allocator.free(identity.path);
         var opened: ?*c.sqlite3 = null;
-        if (c.sqlite3_open_v2(identity.path.ptr, &opened, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_FULLMUTEX, null) != c.SQLITE_OK) {
+        if (c.sqlite3_open_v2(identity.path.ptr, &opened, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
             if (opened) |h| _ = c.sqlite3_close_v2(h);
             return error.DbOpenFailed;
         }
@@ -840,7 +843,7 @@ pub const IndexStage = struct {
         const live = try IndexConnection.init();
         defer live.deinit();
         var opened: ?*c.sqlite3 = null;
-        if (c.sqlite3_open_v2("", &opened, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_FULLMUTEX, null) != c.SQLITE_OK) {
+        if (c.sqlite3_open_v2("", &opened, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
             if (opened) |h| {
                 _ = c.sqlite3_close_v2(h);
             }
@@ -2049,7 +2052,7 @@ const VerificationConnection = struct {
         };
         defer std.heap.c_allocator.free(identity.path);
         var opened: ?*c.sqlite3 = null;
-        if (c.sqlite3_open_v2(identity.path.ptr, &opened, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_FULLMUTEX, null) != c.SQLITE_OK) {
+        if (c.sqlite3_open_v2(identity.path.ptr, &opened, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
             if (opened) |handle| _ = c.sqlite3_close_v2(handle);
             return error.DbOpenFailed;
         }

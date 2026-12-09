@@ -456,7 +456,7 @@ fn semanticReaderLocked(path: [:0]const u8, serial: u64) !*c.sqlite3 {
     }
 
     var opened: ?*c.sqlite3 = null;
-    if (c.sqlite3_open_v2(path.ptr, &opened, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_FULLMUTEX, null) != c.SQLITE_OK) {
+    if (c.sqlite3_open_v2(path.ptr, &opened, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
         if (opened) |handle| _ = c.sqlite3_close_v2(handle);
         return error.DbOpenFailed;
     }

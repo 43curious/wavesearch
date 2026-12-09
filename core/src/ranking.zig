@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const REVISION = "ws-ranking-calibration-v2";
+pub const REVISION = "ws-ranking-calibration-v3";
 pub const SCALE: u64 = 1_000_000_000;
 
 /// Conservative identity confidence. Vote support gates a high raw coverage

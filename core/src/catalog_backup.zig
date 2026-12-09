@@ -207,7 +207,7 @@ pub fn backupTo(path: []const u8) !void {
     defer std.heap.c_allocator.free(temporary);
     _ = c.remove(temporary.ptr);
     var destination: ?*c.sqlite3 = null;
-    if (c.sqlite3_open_v2(temporary.ptr, &destination, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_FULLMUTEX, null) != c.SQLITE_OK) {
+    if (c.sqlite3_open_v2(temporary.ptr, &destination, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
         if (destination) |handle| _ = c.sqlite3_close_v2(handle);
         return error.BackupOpenFailed;
     }
@@ -306,7 +306,7 @@ pub fn compactTo(path: []const u8) !void {
             _ = c.sqlite3_close_v2(handle);
         }
     }
-    if (c.sqlite3_open_v2(path_z, &copy, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_FULLMUTEX, null) != c.SQLITE_OK) return error.OpenFailed;
+    if (c.sqlite3_open_v2(path_z, &copy, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) return error.OpenFailed;
     const handle = copy.?;
     try db.registerVectorFunctions(handle);
     if (c.sqlite3_exec(handle, "PRAGMA journal_mode=DELETE; PRAGMA page_size=16384; PRAGMA cache_size=-16384; VACUUM; PRAGMA foreign_keys=ON; INSERT INTO files_fts(files_fts,rank) VALUES('integrity-check',1); INSERT INTO files_trigram(files_trigram,rank) VALUES('integrity-check',1);", null, null, null) != c.SQLITE_OK) return error.CompactFailed;
@@ -337,7 +337,7 @@ pub fn restoreFrom(path: []const u8) !void {
     const path_z = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.c_allocator.free(path_z);
     var source: ?*c.sqlite3 = null;
-    if (c.sqlite3_open_v2(path_z.ptr, &source, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_FULLMUTEX, null) != c.SQLITE_OK) {
+    if (c.sqlite3_open_v2(path_z.ptr, &source, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
         if (source) |handle| _ = c.sqlite3_close_v2(handle);
         return error.BackupOpenFailed;
     }
@@ -368,7 +368,7 @@ pub fn restoreFrom(path: []const u8) !void {
     defer std.heap.c_allocator.free(staged_path);
     _ = c.remove(staged_path.ptr);
     var staged: ?*c.sqlite3 = null;
-    if (c.sqlite3_open_v2(staged_path.ptr, &staged, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_FULLMUTEX, null) != c.SQLITE_OK) {
+    if (c.sqlite3_open_v2(staged_path.ptr, &staged, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
         if (staged) |handle| _ = c.sqlite3_close_v2(handle);
         return error.RestoreStagingFailed;
     }

@@ -126,6 +126,9 @@ against the implementation before relying on them.
 ## Validation
 
 Use existing checks appropriate to the change; fix failures before finishing.
+If the installed `zig` differs from `.zig-version`, `scripts/setup-ci-zig.sh`
+fetches the checksum-verified pin when `RUNNER_TEMP`, `GITHUB_PATH` and
+`GITHUB_ENV` point into a scratch directory; pass its `zig` as `ZIG=`.
 
 - Core changes: `make check-core`. Changes to platform code also need native
   execution on the affected OS; `make check-linux` compiles the Linux library

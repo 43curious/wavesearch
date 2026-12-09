@@ -376,6 +376,53 @@ pub const ParsedQuery = struct {
     sample_rate: ?u32 = null,
     bit_depth: ?u32 = null,
     format_ext: ?[]const u8 = null,
+    /// `"phrase"`, `name:` and `path:` constraints, as normalized text ranges
+    /// in `required_text`. Their words also join `text` for retrieval.
+    required_text: QueryBuf = .{},
+    requirements: [MAX_REQUIREMENTS]Requirement = undefined,
+    requirement_count: usize = 0,
+
+    pub const Field = enum { text, name, path };
+    pub const Requirement = struct { field: Field, start: u16, len: u16 };
+
+    fn require(self: *ParsedQuery, field: Field, raw: []const u8) void {
+        const norm = normalizeText(raw);
+        if (norm.len == 0 or self.requirement_count == MAX_REQUIREMENTS) return;
+        if (self.required_text.len + norm.len > self.required_text.buf.len) return;
+        const start = self.required_text.len;
+        appendSlice(&self.required_text, norm.slice());
+        self.requirements[self.requirement_count] = .{ .field = field, .start = @intCast(start), .len = @intCast(norm.len) };
+        self.requirement_count += 1;
+    }
+
+    fn requirementText(self: *const ParsedQuery, requirement: Requirement) []const u8 {
+        return self.required_text.buf[requirement.start..][0..requirement.len];
+    }
+
+    /// Whether lexical/semantic candidates need a per-row text check.
+    fn checksRows(self: *const ParsedQuery) bool {
+        return self.excluded.len > 0 or self.requirement_count > 0;
+    }
+
+    /// A row fails if it contains an excluded term or misses a requirement.
+    fn rejects(self: *const ParsedQuery, row: *const db.Candidate) bool {
+        if (!self.checksRows()) return false;
+        if (matchesExcluded(self.excluded.slice(), row)) return true;
+        if (self.requirement_count == 0) return false;
+        const name = normalizeText(zSlice(&row.name));
+        const text = normalizeText(zSlice(&row.search_text));
+        const path = normalizeText(zSlice(&row.path));
+        for (self.requirements[0..self.requirement_count]) |requirement| {
+            const wanted = self.requirementText(requirement);
+            const found = switch (requirement.field) {
+                .text => containsPhrase(name.slice(), wanted) or containsPhrase(text.slice(), wanted),
+                .name => containsPhrase(name.slice(), wanted),
+                .path => containsPhrase(path.slice(), wanted),
+            };
+            if (!found) return true;
+        }
+        return false;
+    }
 
     pub fn toFilter(self: ParsedQuery, folder_id: ?i32) vector.Filter {
         return .{
@@ -395,11 +442,43 @@ pub const ParsedQuery = struct {
     }
 };
 
+const MAX_REQUIREMENTS = 8;
+
+/// Splits on whitespace, except inside double quotes, so `"metal door"` and
+/// `name:"metal door"` stay single parts.
+const QueryParts = struct {
+    query: []const u8,
+    index: usize = 0,
+
+    fn next(self: *QueryParts) ?[]const u8 {
+        while (self.index < self.query.len and std.ascii.isWhitespace(self.query[self.index])) self.index += 1;
+        if (self.index == self.query.len) return null;
+        const start = self.index;
+        var quoted = false;
+        while (self.index < self.query.len and (quoted or !std.ascii.isWhitespace(self.query[self.index]))) : (self.index += 1) {
+            if (self.query[self.index] == '"') quoted = !quoted;
+        }
+        return self.query[start..self.index];
+    }
+};
+
+fn unquote(value: []const u8) []const u8 {
+    return std.mem.trim(u8, value, "\"");
+}
+
 pub fn parseSearchQuery(query: []const u8) ParsedQuery {
     var parsed = ParsedQuery{ .text = QueryBuf{} };
-    var it = std.mem.tokenizeAny(u8, query, " \t\n\r");
+    var it = QueryParts{ .query = query };
     while (it.next()) |part| {
-        if (part.len >= 4 and std.ascii.eqlIgnoreCase(part[0..4], "cat:")) {
+        if (part[0] == '"' or (part.len > 5 and std.ascii.eqlIgnoreCase(part[0..5], "name:")) or (part.len > 5 and std.ascii.eqlIgnoreCase(part[0..5], "path:"))) {
+            const field: ParsedQuery.Field = if (part[0] == '"') .text else if (std.ascii.toLower(part[0]) == 'n') .name else .path;
+            const value = unquote(if (field == .text) part else part[5..]);
+            parsed.require(field, value);
+            if (value.len > 0) {
+                if (parsed.text.len > 0) appendByte(&parsed.text, ' ');
+                appendSlice(&parsed.text, value);
+            }
+        } else if (part.len >= 4 and std.ascii.eqlIgnoreCase(part[0..4], "cat:")) {
             if (ucs.lookupIgnoreCase(part[4..])) |category| {
                 if (parsed.category != null and parsed.category.? != category) parsed.impossible = true;
                 parsed.category = category;
@@ -599,14 +678,13 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
     if (parsed.impossible) return allocator.alloc(db.Candidate, 0);
     const raw_text = parsed.text.slice();
     const filter = parsed.toFilter(folder_id);
-    const excluded = parsed.excluded.slice();
     if (raw_text.len == 0) {
         if (!parsed.hasFilter()) return allocator.alloc(db.Candidate, 0);
-        const rows = try db.durationCandidates(allocator, filter, if (excluded.len > 0) @min(MAX_CANDIDATES, @max(limit * 4, @as(usize, 32))) else limit);
-        if (excluded.len == 0) return rows;
+        const rows = try db.durationCandidates(allocator, filter, if (parsed.checksRows()) @min(MAX_CANDIDATES, @max(limit * 4, @as(usize, 32))) else limit);
+        if (!parsed.checksRows()) return rows;
         var kept: usize = 0;
         for (rows) |row| {
-            if (matchesExcluded(excluded, &row)) continue;
+            if (parsed.rejects(&row)) continue;
             rows[kept] = row;
             kept += 1;
             if (kept == limit) break;
@@ -627,16 +705,16 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
     const candidate_limit = @min(MAX_CANDIDATES, @max(limit * 4, @as(usize, 32)));
     const exact = try db.exactNameCandidates(allocator, normalized.slice(), filter, candidate_limit);
     defer allocator.free(exact);
-    for (exact) |*row| if (!matchesExcluded(excluded, row)) try addRanked(allocator, &candidates, &ranked, &seen, row, 0);
+    for (exact) |*row| if (!parsed.rejects(row)) try addRanked(allocator, &candidates, &ranked, &seen, row, 0);
     if (!(exact.len > 0 and limit == 1 and ranked.items.len > 0)) {
         const primary = try db.unicodeCandidates(allocator, fts.slice(), filter, candidate_limit);
         defer allocator.free(primary);
-        for (primary) |*row| if (!matchesExcluded(excluded, row)) try addRanked(allocator, &candidates, &ranked, &seen, row, classify(normalized.slice(), row, true) orelse 3);
+        for (primary) |*row| if (!parsed.rejects(row)) try addRanked(allocator, &candidates, &ranked, &seen, row, classify(normalized.slice(), row, true) orelse 3);
         const expanded = buildQuery(raw_text);
         if (primary.len < candidate_limit and !(exact.len > 0 and std.fs.path.extension(raw_text).len > 0) and !std.mem.eql(u8, expanded.slice(), fts.slice())) {
             const synonyms = try db.unicodeCandidates(allocator, expanded.slice(), filter, candidate_limit);
             defer allocator.free(synonyms);
-            for (synonyms) |*row| if (!matchesExcluded(excluded, row)) try addRanked(allocator, &candidates, &ranked, &seen, row, classify(normalized.slice(), row, true) orelse 3);
+            for (synonyms) |*row| if (!parsed.rejects(row)) try addRanked(allocator, &candidates, &ranked, &seen, row, classify(normalized.slice(), row, true) orelse 3);
         }
     }
 
@@ -650,7 +728,7 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
             defer allocator.free(fuzzy);
             for (fuzzy) |*row| {
                 try query_cancel.check();
-                if (matchesExcluded(excluded, row)) continue;
+                if (parsed.rejects(row)) continue;
                 const class = classify(normalized.slice(), row, false) orelse continue;
                 try addRanked(allocator, &candidates, &ranked, &seen, row, class);
             }
@@ -673,7 +751,7 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
                 const rows = try db.unicodeCandidates(allocator, typo_query.slice(), filter, candidate_limit);
                 defer allocator.free(rows);
                 for (rows) |*row| {
-                    if (matchesExcluded(excluded, row)) continue;
+                    if (parsed.rejects(row)) continue;
                     if (classify(normalized.slice(), row, false)) |class| try addRanked(allocator, &candidates, &ranked, &seen, row, class);
                 }
                 if (ranked.items.len >= candidate_limit) break;
@@ -759,16 +837,19 @@ pub fn searchWithEmbedding(
     defer semantic_rank.deinit();
     for (retrieval.matches, 0..) |match, rank| try semantic_rank.put(match.file_id, .{ .rank = rank, .score = match.score, .source_hash = match.source_content_hash });
     for (semantic_rows) |row| {
-        if (matchesExcluded(parsed.excluded.slice(), &row)) continue;
+        if (parsed.rejects(&row)) continue;
         const semantic_item = semantic_rank.get(row.file_id) orelse continue;
         if (row.content_hash != semantic_item.source_hash) continue;
         const confidence = ranking.semanticConfidence(semantic_item.score);
         if (confidence == 0) continue;
         // Both channels now contribute on the same reciprocal-rank scale.
         const contribution = reciprocalRank(semantic_item.rank) * confidence / ranking.SCALE;
+        // A fully confident semantic match competes with substring/path
+        // matches (tier 2) on fused score instead of ranking below all of them.
+        const semantic_tier: u8 = if (confidence == ranking.SCALE) 2 else 3;
         if (by_id.get(row.file_id)) |index| {
             fused.items[index].score += contribution;
-            fused.items[index].tier = @min(fused.items[index].tier, 3);
+            fused.items[index].tier = @min(fused.items[index].tier, semantic_tier);
             fused.items[index].semantic_rank = semantic_item.rank;
             continue;
         }
@@ -778,7 +859,7 @@ pub fn searchWithEmbedding(
         try fused.append(allocator, .{
             .candidate_index = candidates.items.len - 1,
             .exact = isExactMatch(normalized.slice(), &row),
-            .tier = @min(3, classify(normalized.slice(), &row, true) orelse 3),
+            .tier = @min(semantic_tier, classify(normalized.slice(), &row, true) orelse 3),
             .score = contribution,
             .semantic_rank = semantic_item.rank,
         });
@@ -872,6 +953,17 @@ fn matchesExcluded(excluded: []const u8, row: *const db.Candidate) bool {
     var terms = std.mem.tokenizeScalar(u8, excluded, ' ');
     while (terms.next()) |term| {
         if (hasTokenPrefix(term, name.slice()) or hasTokenPrefix(term, text.slice())) return true;
+    }
+    return false;
+}
+
+/// Whether `phrase` occurs in `haystack` starting at a word boundary; like
+/// other terms, its last word may be a prefix.
+fn containsPhrase(haystack: []const u8, phrase: []const u8) bool {
+    var start: usize = 0;
+    while (std.mem.indexOfPos(u8, haystack, start, phrase)) |i| {
+        if (i == 0 or haystack[i - 1] == ' ') return true;
+        start = i + 1;
     }
     return false;
 }
