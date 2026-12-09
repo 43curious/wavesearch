@@ -848,3 +848,96 @@ test "FLAC STREAMINFO duration/technical metadata, AIFF text chunks, and WAV LIS
     try std.testing.expectEqual(@as(usize, 1), try search.searchWithEmbedding(allocator, "whoosh ch:stereo sr:48k bits:24 fmt:flac", &.{ 1, 0 }, 1, &rows, 4));
     try std.testing.expectEqual(flac_row.id, rows[0].file_id);
 }
+
+fn appendMp4Box(out: *std.ArrayList(u8), id: *const [4]u8, payload: []const u8) !void {
+    var size_buf: [4]u8 = undefined;
+    std.mem.writeInt(u32, &size_buf, @intCast(8 + payload.len), .big);
+    try out.appendSlice(allocator, &size_buf);
+    try out.appendSlice(allocator, id);
+    try out.appendSlice(allocator, payload);
+}
+
+test "M4A moov/udta/meta/ilst skips mdat and WAV indexes axml and embedded id3 chunks" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    // Build an M4A with a 128 KiB mdat followed by moov/udta/meta/ilst.
+    var data_payload: std.ArrayList(u8) = .empty;
+    defer data_payload.deinit(allocator);
+    try data_payload.appendSlice(allocator, "\x00\x00\x00\x01\x00\x00\x00\x00cyberpunk laser");
+    var nam_box: std.ArrayList(u8) = .empty;
+    defer nam_box.deinit(allocator);
+    try appendMp4Box(&nam_box, "data", data_payload.items);
+    var ilst_payload: std.ArrayList(u8) = .empty;
+    defer ilst_payload.deinit(allocator);
+    try appendMp4Box(&ilst_payload, "\xa9nam", nam_box.items);
+    var meta_payload: std.ArrayList(u8) = .empty;
+    defer meta_payload.deinit(allocator);
+    try meta_payload.appendSlice(allocator, "\x00\x00\x00\x00");
+    try appendMp4Box(&meta_payload, "ilst", ilst_payload.items);
+    var udta_payload: std.ArrayList(u8) = .empty;
+    defer udta_payload.deinit(allocator);
+    try appendMp4Box(&udta_payload, "meta", meta_payload.items);
+    var moov_payload: std.ArrayList(u8) = .empty;
+    defer moov_payload.deinit(allocator);
+    try appendMp4Box(&moov_payload, "udta", udta_payload.items);
+
+    var m4a: std.ArrayList(u8) = .empty;
+    defer m4a.deinit(allocator);
+    try appendMp4Box(&m4a, "ftyp", "M4A \x00\x00\x00\x00M4A ");
+    const mdat_zeros = try allocator.alloc(u8, 128 * 1024);
+    defer allocator.free(mdat_zeros);
+    @memset(mdat_zeros, 0x55);
+    try appendMp4Box(&m4a, "mdat", mdat_zeros);
+    try appendMp4Box(&m4a, "moov", moov_payload.items);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "opaque.m4a", .data = m4a.items });
+
+    // Verify mdat is skipped (reader reads far less than 128 KiB).
+    var m4a_file = try fixture.tmp.dir.openFile(io, "opaque.m4a", .{});
+    defer m4a_file.close(io);
+    var reads: u64 = 0;
+    @import("audio_file.zig").bytes_read = &reads;
+    defer @import("audio_file.zig").bytes_read = null;
+    var all: std.ArrayList(u8) = .empty;
+    defer all.deinit(allocator);
+    var desc: std.ArrayList(u8) = .empty;
+    defer desc.deinit(allocator);
+    const reader = @import("audio_file.zig").Reader{ .handle = &m4a_file, .io = io, .size = m4a.items.len };
+    try std.testing.expect(!try @import("compressed_metadata.zig").read(allocator, &all, &desc, reader, .sniff, 256 * 1024));
+    try std.testing.expect(reads < 1024);
+    try std.testing.expect(std.mem.indexOf(u8, desc.items, "cyberpunk laser") != null);
+
+    // WAV with axml + embedded id3 chunks.
+    try writeWav(fixture.tmp.dir, "extra.wav", 500, 4);
+    const base_wav = try fixture.tmp.dir.readFileAlloc(io, "extra.wav", allocator, .limited(256 * 1024));
+    defer allocator.free(base_wav);
+    var id3_tag: std.ArrayList(u8) = .empty;
+    defer id3_tag.deinit(allocator);
+    var id3_frames: std.ArrayList(u8) = .empty;
+    defer id3_frames.deinit(allocator);
+    try appendID3Frame(&id3_frames, "TIT2", "\x03hydraulic hiss");
+    try id3_tag.appendSlice(allocator, "ID3\x04\x00\x00");
+    try id3_tag.appendSlice(allocator, &.{ 0, 0, @intCast((id3_frames.items.len >> 7) & 0x7f), @intCast(id3_frames.items.len & 0x7f) });
+    try id3_tag.appendSlice(allocator, id3_frames.items);
+
+    var wav: std.ArrayList(u8) = .empty;
+    defer wav.deinit(allocator);
+    try wav.appendSlice(allocator, base_wav);
+    try appendMetadataChunk(&wav, "axml", "<ebuCoreMain><description>cavern echo</description></ebuCoreMain>");
+    try appendMetadataChunk(&wav, "id3 ", id3_tag.items);
+    std.mem.writeInt(u32, wav.items[4..8], @intCast(wav.items.len - 8), .little);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "extra.wav", .data = wav.items });
+
+    try openFixture(&fixture);
+    const root = try fixture.path("");
+    defer allocator.free(root);
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .fast = true });
+
+    var rows: [4]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "cyberpunk laser fmt:m4a", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("opaque.m4a", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "cavern echo", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("extra.wav", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "hydraulic hiss", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("extra.wav", std.mem.sliceTo(&rows[0].name, 0));
+}

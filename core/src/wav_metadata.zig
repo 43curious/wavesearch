@@ -1,6 +1,7 @@
 const std = @import("std");
 const Reader = @import("audio_file.zig").Reader;
 const query = @import("query.zig");
+const compressed_metadata = @import("compressed_metadata.zig");
 
 pub const MAX_CHUNKS = 65_536;
 pub const FAST_BUDGET = 256 * 1024;
@@ -40,7 +41,8 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
         const next = std.math.add(u64, payload, size + (size & 1)) catch return error.MalformedMetadata;
         if (next > riff_end) return error.TruncatedMetadata;
         const id = header[0..4];
-        if (std.mem.eql(u8, id, "bext") or std.mem.eql(u8, id, "iXML") or std.mem.eql(u8, id, "_PMX") or std.mem.eql(u8, id, "LIST")) {
+        const is_id3 = std.mem.eql(u8, id, "id3 ") or std.mem.eql(u8, id, "ID3 ");
+        if (std.mem.eql(u8, id, "bext") or std.mem.eql(u8, id, "iXML") or std.mem.eql(u8, id, "_PMX") or std.mem.eql(u8, id, "axml") or std.mem.eql(u8, id, "LIST") or is_id3) {
             const wanted: usize = @intCast(@min(size, remaining));
             limited = limited or wanted < size;
             if (wanted > 0) {
@@ -58,6 +60,8 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
                     }
                 } else if (std.mem.eql(u8, id, "LIST")) {
                     limited = (try list(allocator, all, description, bytes, endian)) or limited;
+                } else if (is_id3) {
+                    limited = (compressed_metadata.readId3Bytes(allocator, all, description, bytes, remaining) catch true) or limited;
                 } else limited = (try encodedXml(allocator, all, description, bytes, cancel orelse reader.cancel)) or limited;
                 remaining -= wanted;
             }

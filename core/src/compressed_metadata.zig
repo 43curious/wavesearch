@@ -54,6 +54,8 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
         try state.flac();
     } else if (n >= 4 and std.mem.eql(u8, header[0..4], "OggS")) {
         try state.ogg();
+    } else if (n >= 8 and std.mem.eql(u8, header[4..8], "ftyp")) {
+        try state.mp4();
     } else if (n >= 10 and std.mem.eql(u8, header[0..4], "FORM")) {
         var tail: [2]u8 = undefined;
         if (try reader.readAll(&tail, 10) == 2) {
@@ -67,6 +69,20 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
     } else if (format == .mp3) {
         try state.id3v1();
     }
+    return state.limited;
+}
+
+/// Parses an already-buffered ID3v2 tag (e.g. embedded in a WAV `id3 ` chunk).
+pub fn readId3Bytes(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), data: []const u8, budget: usize) !bool {
+    if (data.len < 10 or !std.mem.eql(u8, data[0..3], "ID3")) return false;
+    var state = State{
+        .allocator = allocator,
+        .all = all,
+        .description = description,
+        .reader = .{ .handle = undefined, .io = undefined, .size = data.len, .prefix = data },
+        .remaining = @min(budget, data.len),
+    };
+    try state.id3(data[0..10].*);
     return state.limited;
 }
 
@@ -211,6 +227,115 @@ const State = struct {
             }
             // Picture and unknown binary frames are skipped by declared length.
             pos += len;
+        }
+        self.limited = self.limited or count == MAX_FIELDS;
+    }
+
+    fn mp4Box(self: *State, pos: u64, end: u64) !?struct { id: [4]u8, payload: u64, next: u64 } {
+        if (pos + 8 > end) return null;
+        var hdr: [8]u8 = undefined;
+        if (try self.reader.readAll(&hdr, pos) != 8) return error.TruncatedMetadata;
+        const size32: u64 = std.mem.readInt(u32, hdr[0..4], .big);
+        var payload = pos + 8;
+        var box_size = size32;
+        if (size32 == 1) {
+            if (pos + 16 > end) return error.TruncatedMetadata;
+            var ext: [8]u8 = undefined;
+            if (try self.reader.readAll(&ext, pos + 8) != 8) return error.TruncatedMetadata;
+            box_size = std.mem.readInt(u64, &ext, .big);
+            payload = pos + 16;
+            if (box_size < 16) return error.MalformedMetadata;
+        } else if (size32 == 0) {
+            box_size = end - pos;
+        } else if (size32 < 8) {
+            return error.MalformedMetadata;
+        }
+        const next = std.math.add(u64, pos, box_size) catch return error.MalformedMetadata;
+        if (next > end or payload > next) return error.TruncatedMetadata;
+        return .{ .id = hdr[4..8].*, .payload = payload, .next = next };
+    }
+
+    fn mp4(self: *State) !void {
+        var pos: u64 = 0;
+        var boxes: usize = 0;
+        while (pos < self.reader.size and boxes < MAX_FIELDS) : (boxes += 1) {
+            try query.check();
+            const box = (try self.mp4Box(pos, self.reader.size)) orelse break;
+            if (std.mem.eql(u8, &box.id, "moov")) {
+                try self.mp4Container(box.payload, box.next, 0);
+            }
+            pos = box.next;
+        }
+        self.limited = self.limited or boxes == MAX_FIELDS;
+    }
+
+    fn mp4Container(self: *State, start: u64, end: u64, depth: u8) !void {
+        if (depth >= 4) return;
+        var pos = start;
+        var boxes: usize = 0;
+        while (pos < end and boxes < MAX_FIELDS) : (boxes += 1) {
+            try query.check();
+            const box = (try self.mp4Box(pos, end)) orelse break;
+            if (std.mem.eql(u8, &box.id, "udta")) {
+                try self.mp4Container(box.payload, box.next, depth + 1);
+            } else if (std.mem.eql(u8, &box.id, "meta")) {
+                // ISO BMFF `meta` is a FullBox with a 4-byte version/flags header.
+                if (box.payload + 4 <= box.next) {
+                    try self.mp4Container(box.payload + 4, box.next, depth + 1);
+                }
+            } else if (std.mem.eql(u8, &box.id, "ilst")) {
+                try self.mp4Ilst(box.payload, box.next);
+            }
+            pos = box.next;
+        }
+        self.limited = self.limited or boxes == MAX_FIELDS;
+    }
+
+    fn mp4Ilst(self: *State, start: u64, end: u64) !void {
+        var pos = start;
+        var count: usize = 0;
+        while (pos < end and count < MAX_FIELDS) : (count += 1) {
+            try query.check();
+            const atom = (try self.mp4Box(pos, end)) orelse break;
+            const key: ?[]const u8 = if (std.mem.eql(u8, &atom.id, "\xa9nam"))
+                "TITLE"
+            else if (std.mem.eql(u8, &atom.id, "\xa9ART") or std.mem.eql(u8, &atom.id, "aART"))
+                "ARTIST"
+            else if (std.mem.eql(u8, &atom.id, "\xa9alb"))
+                "ALBUM"
+            else if (std.mem.eql(u8, &atom.id, "\xa9cmt"))
+                "COMMENT"
+            else if (std.mem.eql(u8, &atom.id, "\xa9gen"))
+                "GENRE"
+            else if (std.mem.eql(u8, &atom.id, "desc") or std.mem.eql(u8, &atom.id, "ldes"))
+                "DESCRIPTION"
+            else if (std.mem.eql(u8, &atom.id, "keyw"))
+                "KEYWORDS"
+            else
+                null;
+            if (key) |field| {
+                var sub = atom.payload;
+                while (sub < atom.next) {
+                    const data_box = (try self.mp4Box(sub, atom.next)) orelse break;
+                    if (std.mem.eql(u8, &data_box.id, "data") and data_box.payload + 8 <= data_box.next) {
+                        var meta: [8]u8 = undefined;
+                        if (try self.reader.readAll(&meta, data_box.payload) != 8) return error.TruncatedMetadata;
+                        const data_type = std.mem.readInt(u32, meta[0..4], .big);
+                        // Type 1 is UTF-8 text in QuickTime/iTunes ilst atoms.
+                        if (data_type == 1) {
+                            const text_len: usize = @intCast(@min(data_box.next - (data_box.payload + 8), MAX_FIELD));
+                            if (text_len > 0) {
+                                if (try self.bytes(data_box.payload + 8, text_len, MAX_FIELD)) |raw| {
+                                    defer self.allocator.free(raw);
+                                    try self.value(field, raw);
+                                }
+                            }
+                        }
+                    }
+                    sub = data_box.next;
+                }
+            }
+            pos = atom.next;
         }
         self.limited = self.limited or count == MAX_FIELDS;
     }
