@@ -830,4 +830,21 @@ test "FLAC STREAMINFO duration/technical metadata, AIFF text chunks, and WAV LIS
     try std.testing.expectEqualStrings("opaque.aiff", std.mem.sliceTo(&rows[0].name, 0));
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "thunderclap", 1, &rows, rows.len));
     try std.testing.expectEqualStrings("cues.wav", std.mem.sliceTo(&rows[0].name, 0));
+
+    // Technical & format SFX filters join file_audio_metadata across lexical,
+    // filter-only, and hybrid semantic searches.
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "ch:stereo sr:48k bits:24 fmt:flac", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("stereo_whoosh.flac", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "whoosh ch:2 sr:48000", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "ch:mono fmt:wav", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("cues.wav", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "ch:mono ch:stereo", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "fmt:invalid", 1, &rows, rows.len));
+
+    _ = try db.embeddings.setSemanticModel("test/tech-filter", 2);
+    const wav_row = (try db.inspectFile("cues.wav")).?;
+    try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(flac_row.id), flac_row.content_hash, &.{ 1, 0 });
+    try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(wav_row.id), wav_row.content_hash, &.{ 1, 0 });
+    try std.testing.expectEqual(@as(usize, 1), try search.searchWithEmbedding(allocator, "whoosh ch:stereo sr:48k bits:24 fmt:flac", &.{ 1, 0 }, 1, &rows, 4));
+    try std.testing.expectEqual(flac_row.id, rows[0].file_id);
 }

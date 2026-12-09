@@ -13,9 +13,11 @@ explicitly assigned. Entries describe changes, not planned features.
   files extract `NAME`/`AUTH`/`ANNO`/`ID3 ` metadata, and WAV files index
   `LIST adtl` (`labl`/`note`/`ltxt`) cue and region labels (#34).
 - Lexical, duration/category, and hybrid searches support `-term` exclusions
-  (for example, `rain -loop`), and lexical FTS5/name/typo/duration queries run
-  on a dedicated read-only WAL connection with 64-row batched `IN` hydration
-  and trigram fallback gated to low-hit queries (#35).
+  (for example, `rain -loop`) and technical/format filters (`ch:mono`,
+  `ch:stereo`, `sr:48k`, `bits:24`, `fmt:wav`/`fmt:flac`), and lexical
+  FTS5/name/typo/duration queries run on a dedicated read-only WAL connection
+  with 64-row batched `IN` hydration and trigram fallback gated to low-hit
+  queries (#35).
 - Semantic search understands Spanish queries: a query with Spanish words is
   embedded as an English prompt built from a sound vocabulary, since the CLAP
   text model is English-only. On a held-out 50-category ESC-50 set, Spanish

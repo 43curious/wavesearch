@@ -505,7 +505,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
     try db.bindInt64(state, 1, info.model_id);
     if (c.sqlite3_step(state) != c.SQLITE_ROW) return error.StaleSemanticSnapshot;
     const read_generation = c.sqlite3_column_int64(state, 0);
-    const filtered = filter.folder_id != null or filter.min_duration_ms > 0 or filter.max_duration_ms != 0 or filter.category != null;
+    const filtered = filter.hasAny();
     var use_quantized = mode == .quantized and k <= SQ8_MAX_SEED / 4;
     if (mode == .auto and k <= SQ8_MAX_SEED / 4) {
         const counts = try db.prepareOn(reader, "SELECT embedded_count,quantized_count FROM embedding_models WHERE id=?");
@@ -518,12 +518,9 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
         if (use_quantized and filtered) {
             // Stop at the crossover instead of counting a whole matching corpus.
             // Read only identities, never canonical Float32 payloads, in this probe.
-            const population = try db.prepareOn(reader, if (filter.folder_id != null)
-                "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_folder_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.folder_id=?2 AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND (?6 IS NULL OR f.ucs_id=?6) LIMIT ?5)"
-            else if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
-                "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_ucs CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.ucs_id=?6 AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND ?2<0 LIMIT ?5)"
-            else
-                "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND ?2<0 AND (?6 IS NULL OR f.ucs_id=?6) LIMIT ?5)");
+            var pop_buf: [768]u8 = undefined;
+            const pop_sql = try vectorPopulationSql(&pop_buf, filter);
+            const population = try db.prepareOn(reader, pop_sql);
             defer _ = c.sqlite3_finalize(population);
             try bindVectorFilter(population, info.model_id, filter);
             try db.bindInt(population, 5, SQ8_MIN_ROWS);
@@ -548,10 +545,11 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
     var maximum_error: f32 = 0;
     var discarded_score = -std.math.inf(f32);
     const rounding_margin = vector.dotRoundingMargin(info.dimension);
+    var scan_buf: [768]u8 = undefined;
     const sql = if (use_quantized)
-        vectorScanSql("semantic_sq8", "code", filter)
+        try vectorScanSql(&scan_buf, "semantic_sq8", "code", filter)
     else
-        vectorScanSql("file_embeddings", "vector", filter);
+        try vectorScanSql(&scan_buf, "file_embeddings", "vector", filter);
     const stmt = try db.prepareOn(reader, sql);
     defer _ = c.sqlite3_finalize(stmt);
     try bindVectorFilter(stmt, info.model_id, filter);
@@ -626,18 +624,45 @@ fn bindVectorFilter(stmt: *c.sqlite3_stmt, model_id: i64, filter: vector.Filter)
     try db.bindInt(stmt, 3, filter.min_duration_ms);
     try db.bindInt(stmt, 4, if (filter.max_duration_ms == 0) std.math.maxInt(i32) else filter.max_duration_ms);
     try db.bindOptionalInt(stmt, 6, if (filter.category) |value| @intCast(value) else null);
+    if (filter.hasAudioMeta()) {
+        try db.bindOptionalInt(stmt, 7, if (filter.channels) |v| @intCast(v) else null);
+        try db.bindOptionalInt(stmt, 8, if (filter.sample_rate) |v| @intCast(v) else null);
+        try db.bindOptionalInt(stmt, 9, if (filter.bit_depth) |v| @intCast(v) else null);
+    }
+    if (filter.format_ext) |ext| try db.bindText(stmt, 10, ext);
 }
 
-fn vectorScanSql(comptime table: []const u8, comptime payload: []const u8, filter: vector.Filter) [:0]const u8 {
+fn vectorExtraClauses(filter: vector.Filter) [2][]const u8 {
+    return .{
+        if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=f.id AND (?7 IS NULL OR m.channels=?7) AND (?8 IS NULL OR m.sample_rate=?8) AND (?9 IS NULL OR m.bit_depth=?9))" else "",
+        if (filter.format_ext != null) " AND lower(substr(f.name,-length(?10)))=?10" else "",
+    };
+}
+
+fn vectorPopulationSql(buf: []u8, filter: vector.Filter) ![:0]const u8 {
+    const extra = vectorExtraClauses(filter);
+    const base = if (filter.folder_id != null)
+        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_folder_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.folder_id=?2 AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND (?6 IS NULL OR f.ucs_id=?6)"
+    else if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
+        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_ucs CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.ucs_id=?6 AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND ?2<0"
+    else
+        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND ?2<0 AND (?6 IS NULL OR f.ucs_id=?6)";
+    return std.mem.printSentinel(buf, "{s}{s}{s} LIMIT ?5)", .{ base, extra[0], extra[1] }, 0);
+}
+
+fn vectorScanSql(buf: []u8, comptime table: []const u8, comptime payload: []const u8, filter: vector.Filter) ![:0]const u8 {
+    const extra = vectorExtraClauses(filter);
     const projection = "SELECT f.id,e." ++ payload ++ ",f.content_hash FROM ";
     const predicate = " WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND (?6 IS NULL OR f.ucs_id=?6)";
-    if (filter.folder_id != null)
-        return projection ++ "files f INDEXED BY idx_files_folder_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND f.folder_id=?2";
-    if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
-        return projection ++ "files f INDEXED BY idx_files_ucs CROSS JOIN " ++ table ++ " e ON e.file_id=f.id WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND f.ucs_id=?6 AND ?2<0";
-    if (filter.min_duration_ms > 0 or filter.max_duration_ms != 0)
-        return projection ++ "files f INDEXED BY idx_files_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND ?2<0";
-    return projection ++ table ++ " e NOT INDEXED CROSS JOIN files f ON f.id=e.file_id" ++ predicate ++ " AND ?2<0";
+    const base = if (filter.folder_id != null)
+        projection ++ "files f INDEXED BY idx_files_folder_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND f.folder_id=?2"
+    else if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
+        projection ++ "files f INDEXED BY idx_files_ucs CROSS JOIN " ++ table ++ " e ON e.file_id=f.id WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND f.ucs_id=?6 AND ?2<0"
+    else if (filter.min_duration_ms > 0 or filter.max_duration_ms != 0)
+        projection ++ "files f INDEXED BY idx_files_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND ?2<0"
+    else
+        projection ++ table ++ " e NOT INDEXED CROSS JOIN files f ON f.id=e.file_id" ++ predicate ++ " AND ?2<0";
+    return std.mem.printSentinel(buf, "{s}{s}{s}", .{ base, extra[0], extra[1] }, 0);
 }
 
 fn offerVectorMatch(top: []vector.Match, count: *usize, item: vector.Match, discarded_score: *f32) void {

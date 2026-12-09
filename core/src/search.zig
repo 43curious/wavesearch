@@ -365,6 +365,27 @@ pub const ParsedQuery = struct {
     max_ms: i32 = 0,
     impossible: bool = false,
     category: ?u32 = null,
+    channels: ?u32 = null,
+    sample_rate: ?u32 = null,
+    bit_depth: ?u32 = null,
+    format_ext: ?[]const u8 = null,
+
+    pub fn toFilter(self: ParsedQuery, folder_id: ?i32) vector.Filter {
+        return .{
+            .folder_id = folder_id,
+            .min_duration_ms = self.min_ms,
+            .max_duration_ms = self.max_ms,
+            .category = self.category,
+            .channels = self.channels,
+            .sample_rate = self.sample_rate,
+            .bit_depth = self.bit_depth,
+            .format_ext = self.format_ext,
+        };
+    }
+
+    pub fn hasFilter(self: ParsedQuery) bool {
+        return self.category != null or self.min_ms != 0 or self.max_ms != 0 or self.channels != null or self.sample_rate != null or self.bit_depth != null or self.format_ext != null;
+    }
 };
 
 pub fn parseSearchQuery(query: []const u8) ParsedQuery {
@@ -375,6 +396,26 @@ pub fn parseSearchQuery(query: []const u8) ParsedQuery {
             if (ucs.lookupIgnoreCase(part[4..])) |category| {
                 if (parsed.category != null and parsed.category.? != category) parsed.impossible = true;
                 parsed.category = category;
+            } else parsed.impossible = true;
+        } else if (part.len >= 3 and std.ascii.eqlIgnoreCase(part[0..3], "ch:")) {
+            if (parseChannelFilter(part[3..])) |ch| {
+                if (parsed.channels != null and parsed.channels.? != ch) parsed.impossible = true;
+                parsed.channels = ch;
+            } else parsed.impossible = true;
+        } else if (part.len >= 3 and std.ascii.eqlIgnoreCase(part[0..3], "sr:")) {
+            if (parseSampleRateFilter(part[3..])) |sr| {
+                if (parsed.sample_rate != null and parsed.sample_rate.? != sr) parsed.impossible = true;
+                parsed.sample_rate = sr;
+            } else parsed.impossible = true;
+        } else if (part.len >= 5 and std.ascii.eqlIgnoreCase(part[0..5], "bits:")) {
+            if (parseBitDepthFilter(part[5..])) |bits| {
+                if (parsed.bit_depth != null and parsed.bit_depth.? != bits) parsed.impossible = true;
+                parsed.bit_depth = bits;
+            } else parsed.impossible = true;
+        } else if (part.len >= 4 and std.ascii.eqlIgnoreCase(part[0..4], "fmt:")) {
+            if (parseFormatFilter(part[4..])) |ext| {
+                if (parsed.format_ext != null and !std.mem.eql(u8, parsed.format_ext.?, ext)) parsed.impossible = true;
+                parsed.format_ext = ext;
             } else parsed.impossible = true;
         } else if (parseDurationFilter(part)) |filter| {
             // Zero denotes unknown duration in the catalog and an unbounded
@@ -415,6 +456,52 @@ pub fn parseSearchQuery(query: []const u8) ParsedQuery {
     }
     if (parsed.max_ms != 0 and parsed.min_ms > parsed.max_ms) parsed.impossible = true;
     return parsed;
+}
+
+fn parseChannelFilter(raw: []const u8) ?u32 {
+    if (raw.len == 0) return null;
+    if (std.ascii.eqlIgnoreCase(raw, "mono")) return 1;
+    if (std.ascii.eqlIgnoreCase(raw, "stereo")) return 2;
+    if (std.mem.eql(u8, raw, "5.1")) return 6;
+    if (std.mem.eql(u8, raw, "7.1")) return 8;
+    const n = std.fmt.parseInt(u32, raw, 10) catch return null;
+    return if (n > 0 and n <= 256) n else null;
+}
+
+fn parseSampleRateFilter(raw: []const u8) ?u32 {
+    if (raw.len == 0) return null;
+    var trimmed = raw;
+    var scale: f64 = 1.0;
+    if (trimmed.len >= 3 and std.ascii.eqlIgnoreCase(trimmed[trimmed.len - 3 ..], "khz")) {
+        trimmed = trimmed[0 .. trimmed.len - 3];
+        scale = 1000.0;
+    } else if (trimmed.len >= 2 and std.ascii.eqlIgnoreCase(trimmed[trimmed.len - 2 ..], "hz")) {
+        trimmed = trimmed[0 .. trimmed.len - 2];
+    } else if (trimmed.len >= 1 and (trimmed[trimmed.len - 1] == 'k' or trimmed[trimmed.len - 1] == 'K')) {
+        trimmed = trimmed[0 .. trimmed.len - 1];
+        scale = 1000.0;
+    }
+    if (trimmed.len == 0) return null;
+    const value = std.fmt.parseFloat(f64, trimmed) catch return null;
+    if (!std.math.isFinite(value) or value <= 0) return null;
+    const hz = @round(value * scale);
+    if (hz < 1 or hz > 384_000) return null;
+    return @intFromFloat(hz);
+}
+
+fn parseBitDepthFilter(raw: []const u8) ?u32 {
+    if (raw.len == 0) return null;
+    const n = std.fmt.parseInt(u32, raw, 10) catch return null;
+    return if (n > 0 and n <= 64) n else null;
+}
+
+fn parseFormatFilter(raw: []const u8) ?[]const u8 {
+    if (raw.len == 0) return null;
+    const stripped = if (raw[0] == '.') raw[1..] else raw;
+    for (AUDIO_EXTENSIONS) |ext| {
+        if (std.ascii.eqlIgnoreCase(stripped, ext[1..])) return ext;
+    }
+    return null;
 }
 
 const DurationOp = enum { lt, gt, eq };
@@ -504,10 +591,10 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
     const parsed = parseSearchQuery(query);
     if (parsed.impossible) return allocator.alloc(db.Candidate, 0);
     const raw_text = parsed.text.slice();
-    const filter = vector.Filter{ .folder_id = folder_id, .min_duration_ms = parsed.min_ms, .max_duration_ms = parsed.max_ms, .category = parsed.category };
+    const filter = parsed.toFilter(folder_id);
     const excluded = parsed.excluded.slice();
     if (raw_text.len == 0) {
-        if (parsed.category == null and parsed.min_ms == 0 and parsed.max_ms == 0) return allocator.alloc(db.Candidate, 0);
+        if (!parsed.hasFilter()) return allocator.alloc(db.Candidate, 0);
         const rows = try db.durationCandidates(allocator, filter, if (excluded.len > 0) @min(MAX_CANDIDATES, @max(limit * 4, @as(usize, 32))) else limit);
         if (excluded.len == 0) return rows;
         var kept: usize = 0;
@@ -629,12 +716,7 @@ pub fn searchWithEmbedding(
     const lexical_revision = try db.catalogRevision();
     const lexical = try lexicalRows(allocator, query, folder_id, candidate_limit);
     defer allocator.free(lexical);
-    const maybe_retrieval = try semantic.topK(allocator, query_embedding, .{
-        .folder_id = folder_id,
-        .min_duration_ms = parsed.min_ms,
-        .max_duration_ms = parsed.max_ms,
-        .category = parsed.category,
-    }, candidate_limit);
+    const maybe_retrieval = try semantic.topK(allocator, query_embedding, parsed.toFilter(folder_id), candidate_limit);
     const retrieval = maybe_retrieval orelse return copyResults(lexical, out, max);
     defer allocator.free(retrieval.matches);
 

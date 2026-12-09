@@ -11,6 +11,18 @@ pub const Filter = struct {
     category: ?u32 = null,
     min_duration_ms: i32 = 0,
     max_duration_ms: i32 = 0,
+    channels: ?u32 = null,
+    sample_rate: ?u32 = null,
+    bit_depth: ?u32 = null,
+    format_ext: ?[]const u8 = null,
+
+    pub fn hasAudioMeta(self: Filter) bool {
+        return self.channels != null or self.sample_rate != null or self.bit_depth != null;
+    }
+
+    pub fn hasAny(self: Filter) bool {
+        return self.folder_id != null or self.category != null or self.min_duration_ms != 0 or self.max_duration_ms != 0 or self.hasAudioMeta() or self.format_ext != null;
+    }
 };
 
 pub const Match = struct {
