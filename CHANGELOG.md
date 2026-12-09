@@ -15,7 +15,11 @@ explicitly assigned. Entries describe changes, not planned features.
   headers above 1 GiB plus `LIST adtl` (`labl`/`note`/`ltxt`) cue/region
   labels, `axml`, and embedded `id3 ` chunks, and embedded `CATID` metadata in
   XML/Vorbis/ID3 classifies UCS categories when filenames lack a UCS prefix
-  (#34).
+  (#34). Ogg Vorbis/Opus, MP3 (Xing/VBRI or constant bitrate) and M4A
+  (`mdhd`/`stsd`) files now also report duration, channels and sample rate
+  from bounded header reads, so duration filters include them. Technical XML
+  values such as UUIDs and timecodes no longer enter search text; extraction
+  version 8 refreshes existing rows once on their next scan.
 - Lexical, duration/category, and hybrid searches support `-term` exclusions
   (for example, `rain -loop`) and technical/format filters (`ch:mono`,
   `ch:stereo`, `sr:48k`, `bits:24`, `fmt:wav`/`fmt:flac`), and lexical

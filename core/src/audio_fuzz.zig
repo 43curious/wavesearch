@@ -136,6 +136,13 @@ fn exercise(io: std.Io, path: []const u8, bytes: []const u8, backing: []u8) !voi
     var bounded_reader = reader;
     bounded_reader.read_limit = &reads;
     _ = compressed_metadata.read(allocator, &text, &description, bounded_reader, .mp3, max_input) catch false;
+    // Duration headers must stay bounded and never report a negative length.
+    for ([_]compressed_metadata.Format{ .mp3, .sniff }) |format| {
+        reads = 4096;
+        if (compressed_metadata.headerInfo(bounded_reader, format) catch null) |info| {
+            if (info.duration_ms < 0) return error.NegativeDuration;
+        }
+    }
     for ([_][]const u8{ text.items, description.items }) |value| {
         if (value.len > max_input * 2) return error.MetadataOutputLimit;
         if (!std.unicode.utf8ValidateSlice(value)) return error.InvalidMetadataUTF8;

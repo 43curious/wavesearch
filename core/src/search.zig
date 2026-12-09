@@ -208,13 +208,14 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         description.clearRetainingCapacity();
         var metadata = wav_metadata.Technical{};
         var embedded_ucs: ?u32 = null;
+        const compressed_format: compressed_metadata.Format = if (std.ascii.eqlIgnoreCase(std.fs.path.extension(relative_path), ".mp3")) .mp3 else .sniff;
         if (wav) {
             metadata.limited = wav_metadata.readWithCategory(allocator, text, description, &embedded_ucs, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
                 error.TruncatedMetadata, error.MalformedMetadata => true,
                 else => return err,
             };
         } else {
-            metadata.limited = compressed_metadata.readWithCategory(allocator, text, description, &embedded_ucs, reader, if (std.ascii.eqlIgnoreCase(std.fs.path.extension(relative_path), ".mp3")) .mp3 else .sniff, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET) catch |err| switch (err) {
+            metadata.limited = compressed_metadata.readWithCategory(allocator, text, description, &embedded_ucs, reader, compressed_format, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET) catch |err| switch (err) {
                 error.TruncatedMetadata, error.MalformedMetadata => true,
                 else => return err,
             };
@@ -239,7 +240,10 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
                 if (err == error.Cancelled) return err;
                 if (err == error.MetadataReadLimit) metadata.limited = true;
             }
-        } else if (compressed_metadata.headerInfo(reader) catch null) |info| {
+        } else if (compressed_metadata.headerInfo(reader, compressed_format) catch |err| switch (err) {
+            error.Cancelled => return err,
+            else => null,
+        }) |info| {
             duration_ms = info.duration_ms;
             metadata.channels = info.channels;
             metadata.sample_rate = info.sample_rate;

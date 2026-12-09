@@ -28,6 +28,10 @@ pub const backup = @import("catalog_backup.zig");
 pub extern fn ws_sqlite_transient() c.sqlite3_destructor_type;
 
 pub const SCHEMA_VERSION: i32 = 20;
+/// Rows extracted by an older reader are re-read on the next scan even when
+/// the source is unchanged. Version 8 adds compressed durations and drops
+/// machine values from XML search text.
+const METADATA_EXTRACTION_VERSION = "8";
 pub const Testing = if (builtin.is_test) struct {
     pub threadlocal var before_fingerprint_repack_publish: ?*const fn () void = null;
 } else struct {};
@@ -867,7 +871,7 @@ pub const IndexStage = struct {
             if (folder_has_rows) {
                 // "dir/" through "dir0" ('/' + 1) bounds exactly the paths below dir
                 // using idx_files_folder_relative without copying unrelated subtrees.
-                const old = try prepareOn(live.handle, "SELECT f.relative_path,f.file_size,f.mtime_ns,f.content_hash,f.id,f.identity_kind,f.hash_algorithm,m.sha256,(a.file_id IS NOT NULL AND a.extraction_version=7),f.path FROM files f LEFT JOIN file_move_identities m ON m.file_id=f.id LEFT JOIN file_audio_metadata a ON a.file_id=f.id WHERE f.folder_id=?1 AND f.relative_path>=?2||'/' AND f.relative_path<?2||'0' ORDER BY f.relative_path");
+                const old = try prepareOn(live.handle, "SELECT f.relative_path,f.file_size,f.mtime_ns,f.content_hash,f.id,f.identity_kind,f.hash_algorithm,m.sha256,(a.file_id IS NOT NULL AND a.extraction_version=" ++ METADATA_EXTRACTION_VERSION ++ "),f.path FROM files f LEFT JOIN file_move_identities m ON m.file_id=f.id LEFT JOIN file_audio_metadata a ON a.file_id=f.id WHERE f.folder_id=?1 AND f.relative_path>=?2||'/' AND f.relative_path<?2||'0' ORDER BY f.relative_path");
                 defer _ = c.sqlite3_finalize(old);
                 try bindInt(old, 1, folder_id);
                 for (subtrees) |subtree| {
@@ -877,7 +881,7 @@ pub const IndexStage = struct {
                 }
             }
         } else {
-            const old = try prepareOn(live.handle, "SELECT f.relative_path,f.file_size,f.mtime_ns,f.content_hash,f.id,f.identity_kind,f.hash_algorithm,m.sha256,(a.file_id IS NOT NULL AND a.extraction_version=7),f.path FROM files f LEFT JOIN file_move_identities m ON m.file_id=f.id LEFT JOIN file_audio_metadata a ON a.file_id=f.id WHERE f.folder_id=? ORDER BY f.relative_path");
+            const old = try prepareOn(live.handle, "SELECT f.relative_path,f.file_size,f.mtime_ns,f.content_hash,f.id,f.identity_kind,f.hash_algorithm,m.sha256,(a.file_id IS NOT NULL AND a.extraction_version=" ++ METADATA_EXTRACTION_VERSION ++ "),f.path FROM files f LEFT JOIN file_move_identities m ON m.file_id=f.id LEFT JOIN file_audio_metadata a ON a.file_id=f.id WHERE f.folder_id=? ORDER BY f.relative_path");
             defer _ = c.sqlite3_finalize(old);
             try bindInt(old, 1, folder_id);
             try copyStagedRows(old, copy, &old_count, &observed_prefix, &uniform_prefix, cancel);
@@ -1317,7 +1321,7 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
     defer _ = c.sqlite3_finalize(update_category);
     const update_description = try prepareOn(h, "UPDATE files SET description=? WHERE id=? AND description!=?");
     defer _ = c.sqlite3_finalize(update_description);
-    const update_metadata = try prepareOn(h, "INSERT INTO file_audio_metadata(file_id,channels,sample_rate,bit_depth,encoding,limited,extraction_version) VALUES(?,?,?,?,?,?,7) ON CONFLICT(file_id) DO UPDATE SET channels=excluded.channels,sample_rate=excluded.sample_rate,bit_depth=excluded.bit_depth,encoding=excluded.encoding,limited=excluded.limited,extraction_version=7");
+    const update_metadata = try prepareOn(h, "INSERT INTO file_audio_metadata(file_id,channels,sample_rate,bit_depth,encoding,limited,extraction_version) VALUES(?,?,?,?,?,?," ++ METADATA_EXTRACTION_VERSION ++ ") ON CONFLICT(file_id) DO UPDATE SET channels=excluded.channels,sample_rate=excluded.sample_rate,bit_depth=excluded.bit_depth,encoding=excluded.encoding,limited=excluded.limited,extraction_version=" ++ METADATA_EXTRACTION_VERSION);
     defer _ = c.sqlite3_finalize(update_metadata);
     const update_identity = try prepareOn(h, "UPDATE files SET identity_kind=?1,hash_algorithm=?2 WHERE id=?3 AND (identity_kind!=?1 OR hash_algorithm!=?2)");
     defer _ = c.sqlite3_finalize(update_identity);

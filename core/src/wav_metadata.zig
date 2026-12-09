@@ -226,8 +226,9 @@ fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.
         try query.check();
         if (bytes[pos] != '<') {
             const end = if (std.mem.indexOfScalarPos(u8, bytes, pos, '<')) |i| i else bytes.len;
-            try characterData(allocator, all, bytes[pos..end], true);
-            if (depth > 0 and stack[depth - 1]) try characterData(allocator, description, bytes[pos..end], true);
+            const in_description = depth > 0 and stack[depth - 1];
+            if (in_description or !machineValue(bytes[pos..end])) try characterData(allocator, all, bytes[pos..end], true);
+            if (in_description) try characterData(allocator, description, bytes[pos..end], true);
             if (depth > 0 and cat_stack[depth - 1]) captureCatId(ucs_id, bytes[pos..end]);
             pos = end;
             continue;
@@ -238,8 +239,9 @@ fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.
         }
         if (std.mem.startsWith(u8, bytes[pos..], "<![CDATA[")) {
             const end = std.mem.indexOfPos(u8, bytes, pos + 9, "]]>") orelse return true;
-            try characterData(allocator, all, bytes[pos + 9 .. end], false);
-            if (depth > 0 and stack[depth - 1]) try characterData(allocator, description, bytes[pos + 9 .. end], false);
+            const in_description = depth > 0 and stack[depth - 1];
+            if (in_description or !machineValue(bytes[pos + 9 .. end])) try characterData(allocator, all, bytes[pos + 9 .. end], false);
+            if (in_description) try characterData(allocator, description, bytes[pos + 9 .. end], false);
             if (depth > 0 and cat_stack[depth - 1]) captureCatId(ucs_id, bytes[pos + 9 .. end]);
             pos = end + 3;
             continue;
@@ -277,6 +279,21 @@ fn xml(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.
         pos = end + 1;
     }
     return limited or depth != 0;
+}
+
+/// UUIDs, timecodes, dates, sample counts and hex IDs in technical XML
+/// fields (8+ characters of digits, hex letters and separators) add only
+/// noise to the trigram index. Short values such as scene/take numbers stay.
+fn machineValue(raw: []const u8) bool {
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len < 8) return false;
+    var digit = false;
+    for (value) |ch| {
+        if (std.ascii.isDigit(ch)) {
+            digit = true;
+        } else if (!std.ascii.isHex(ch) and std.mem.indexOfScalar(u8, ":;.,-_/+ ", ch) == null) return false;
+    }
+    return digit;
 }
 
 fn attributes(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, bytes: []const u8) !bool {

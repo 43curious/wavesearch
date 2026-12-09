@@ -1042,3 +1042,153 @@ test "embedded UCS CatID in iXML and FLAC Vorbis classifies opaque filenames" {
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "cat:airblow", 1, &rows, rows.len));
     try std.testing.expectEqualStrings("track02.flac", std.mem.sliceTo(&rows[0].name, 0));
 }
+
+fn oggPage(out: *std.ArrayList(u8), flags: u8, granule: u64, sequence: u32, packet: []const u8) !void {
+    std.debug.assert(packet.len < 255);
+    var header: [28]u8 = @splat(0);
+    @memcpy(header[0..4], "OggS");
+    header[5] = flags;
+    std.mem.writeInt(u64, header[6..14], granule, .little);
+    std.mem.writeInt(u32, header[14..18], 7, .little);
+    std.mem.writeInt(u32, header[18..22], sequence, .little);
+    header[26] = 1;
+    header[27] = @intCast(packet.len);
+    try out.appendSlice(allocator, &header);
+    try out.appendSlice(allocator, packet);
+}
+
+fn mp3Frames(out: *std.ArrayList(u8), header: [4]u8, length: usize, count: usize, first_payload: []const u8) !void {
+    for (0..count) |i| {
+        const start = out.items.len;
+        try out.appendSlice(allocator, &header);
+        if (i == 0) try out.appendSlice(allocator, first_payload);
+        try out.appendNTimes(allocator, 0, length - (out.items.len - start));
+    }
+}
+
+test "compressed containers report duration and technical headers without decoding" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    // Ogg Vorbis: 44.1 kHz stereo; the final page's granule is 88200 samples (2 s).
+    var vorbis: std.ArrayList(u8) = .empty;
+    defer vorbis.deinit(allocator);
+    var ident: [30]u8 = @splat(0);
+    @memcpy(ident[0..7], "\x01vorbis");
+    ident[11] = 2;
+    std.mem.writeInt(u32, ident[12..16], 44_100, .little);
+    try oggPage(&vorbis, 2, 0, 0, &ident);
+    try oggPage(&vorbis, 0, 44_100, 1, "audio");
+    try oggPage(&vorbis, 4, 88_200, 2, "audio");
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "vorbis_rain.ogg", .data = vorbis.items });
+
+    // Opus: mono, 312 samples of pre-skip, 48 kHz granules for 1.5 s.
+    var opus: std.ArrayList(u8) = .empty;
+    defer opus.deinit(allocator);
+    var head: [19]u8 = @splat(0);
+    @memcpy(head[0..8], "OpusHead");
+    head[8] = 1;
+    head[9] = 1;
+    std.mem.writeInt(u16, head[10..12], 312, .little);
+    std.mem.writeInt(u32, head[12..16], 16_000, .little);
+    try oggPage(&opus, 2, 0, 0, &head);
+    try oggPage(&opus, 4, 72_000 + 312, 1, "audio");
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "opus_wind.ogg", .data = opus.items });
+
+    // MPEG-1 Layer III, 128 kbps, 44.1 kHz, mono: CBR frames of 417 bytes.
+    // 100 frames = 41700 bytes = 2606 ms at 128 kbps.
+    var cbr: std.ArrayList(u8) = .empty;
+    defer cbr.deinit(allocator);
+    try mp3Frames(&cbr, .{ 0xff, 0xfb, 0x90, 0xc0 }, 417, 100, "");
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "cbr_door.mp3", .data = cbr.items });
+
+    // VBR with a Xing header after an ID3v2 tag: 500 frames x 1152 / 48 kHz = 12 s.
+    var vbr: std.ArrayList(u8) = .empty;
+    defer vbr.deinit(allocator);
+    try vbr.appendSlice(allocator, "ID3\x03\x00\x00\x00\x00\x00\x10");
+    try vbr.appendNTimes(allocator, 0, 16);
+    var xing: [32 + 12]u8 = @splat(0);
+    @memcpy(xing[32..36], "Xing");
+    std.mem.writeInt(u32, xing[36..40], 1, .big);
+    std.mem.writeInt(u32, xing[40..44], 500, .big);
+    // 48 kHz stereo 128 kbps: 384-byte frames.
+    try mp3Frames(&vbr, .{ 0xff, 0xfb, 0x94, 0x00 }, 384, 3, &xing);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "vbr_engine.mp3", .data = vbr.items });
+
+    // M4A: an audio trak with mdhd (96 kHz timescale, 3.5 s) and an ALAC entry.
+    var mdhd: [24]u8 = @splat(0);
+    std.mem.writeInt(u32, mdhd[12..16], 96_000, .big);
+    std.mem.writeInt(u32, mdhd[16..20], 336_000, .big);
+    var hdlr: [24]u8 = @splat(0);
+    @memcpy(hdlr[8..12], "soun");
+    var entry: [36]u8 = @splat(0);
+    std.mem.writeInt(u32, entry[0..4], 36, .big);
+    @memcpy(entry[4..8], "alac");
+    std.mem.writeInt(u16, entry[24..26], 6, .big);
+    std.mem.writeInt(u16, entry[26..28], 24, .big);
+    var stsd_payload: [8 + 36]u8 = @splat(0);
+    std.mem.writeInt(u32, stsd_payload[4..8], 1, .big);
+    @memcpy(stsd_payload[8..], &entry);
+    var stsd: std.ArrayList(u8) = .empty;
+    defer stsd.deinit(allocator);
+    try appendMp4Box(&stsd, "stsd", &stsd_payload);
+    var stbl: std.ArrayList(u8) = .empty;
+    defer stbl.deinit(allocator);
+    try appendMp4Box(&stbl, "stbl", stsd.items);
+    var minf: std.ArrayList(u8) = .empty;
+    defer minf.deinit(allocator);
+    try appendMp4Box(&minf, "minf", stbl.items);
+    var mdia_payload: std.ArrayList(u8) = .empty;
+    defer mdia_payload.deinit(allocator);
+    try appendMp4Box(&mdia_payload, "mdhd", &mdhd);
+    try appendMp4Box(&mdia_payload, "hdlr", &hdlr);
+    try mdia_payload.appendSlice(allocator, minf.items);
+    var mdia: std.ArrayList(u8) = .empty;
+    defer mdia.deinit(allocator);
+    try appendMp4Box(&mdia, "mdia", mdia_payload.items);
+    var trak: std.ArrayList(u8) = .empty;
+    defer trak.deinit(allocator);
+    try appendMp4Box(&trak, "trak", mdia.items);
+    var m4a: std.ArrayList(u8) = .empty;
+    defer m4a.deinit(allocator);
+    try appendMp4Box(&m4a, "ftyp", "M4A \x00\x00\x00\x00");
+    try appendMp4Box(&m4a, "moov", trak.items);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "alac_surround.m4a", .data = m4a.items });
+
+    // Frame-sync bytes in a non-MP3 path without ID3 are not trusted.
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "mislabeled_sync.flac", .data = cbr.items });
+
+    // Technical iXML values stay out of search text; descriptive ones remain.
+    try metadataWav(fixture.tmp.dir, "ixml.wav", "<BWFXML><FILE_UID>3F2504E0-4F89-11D3-9A0C-0305E82C3301</FILE_UID><TIMECODE>01:02:03:04</TIMECODE><SCENE>12A</SCENE><NOTE>creaky hinge 20240105</NOTE></BWFXML>", 16000);
+
+    try openFixture(&fixture);
+    const root = try fixture.path("");
+    defer allocator.free(root);
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .fast = true });
+
+    const Expected = struct { name: []const u8, duration_ms: i32, channels: u32, sample_rate: u32, bit_depth: u32 };
+    for ([_]Expected{
+        .{ .name = "vorbis_rain.ogg", .duration_ms = 2000, .channels = 2, .sample_rate = 44_100, .bit_depth = 0 },
+        .{ .name = "opus_wind.ogg", .duration_ms = 1500, .channels = 1, .sample_rate = 16_000, .bit_depth = 0 },
+        .{ .name = "cbr_door.mp3", .duration_ms = 2606, .channels = 1, .sample_rate = 44_100, .bit_depth = 0 },
+        .{ .name = "vbr_engine.mp3", .duration_ms = 12_000, .channels = 2, .sample_rate = 48_000, .bit_depth = 0 },
+        .{ .name = "alac_surround.m4a", .duration_ms = 3500, .channels = 6, .sample_rate = 96_000, .bit_depth = 24 },
+    }) |expected| {
+        const row = (try db.inspectFile(expected.name)).?;
+        const sql = try std.fmt.allocPrintSentinel(allocator, "SELECT duration_ms FROM files WHERE id={d}", .{row.id}, 0);
+        defer allocator.free(sql);
+        try std.testing.expectEqual(@as(i64, expected.duration_ms), try rawScalar(fixture.db_path, sql));
+        const metadata = (try db.fileMetadata(@intCast(row.id))).?;
+        try std.testing.expectEqual(expected.channels, metadata.channels);
+        try std.testing.expectEqual(expected.sample_rate, metadata.sample_rate);
+        try std.testing.expectEqual(expected.bit_depth, metadata.bit_depth);
+    }
+    try std.testing.expectEqual(@as(i64, 0), try rawScalar(fixture.db_path, "SELECT duration_ms FROM files WHERE name='mislabeled_sync.flac'"));
+
+    var rows: [8]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "fmt:mp3 >10s", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("vbr_engine.mp3", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "creaky 12A", 1, &rows, rows.len));
+    for ([_][]const u8{ "3F2504E0", "01:02:03:04", "0305E82C3301" }) |noise|
+        try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, noise, 1, &rows, rows.len));
+}

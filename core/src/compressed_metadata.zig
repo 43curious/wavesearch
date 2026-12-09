@@ -16,12 +16,37 @@ pub const HeaderInfo = struct {
     encoding: ?u32 = null,
 };
 
-/// Reads FLAC STREAMINFO header (42 bytes at offset 0) without decoding audio.
-pub fn headerInfo(reader: Reader) !?HeaderInfo {
-    if (reader.size < 42) return null;
+/// Reads duration and technical headers with a few bounded reads and no
+/// decoding: FLAC `STREAMINFO`, Ogg Vorbis/Opus identification headers plus
+/// the final page's granule position, MP4 `mdhd`/`stsd`, and MP3 Xing/VBRI
+/// headers or constant-bitrate frame arithmetic. MP3 frame sync is only
+/// trusted for `.mp3` paths or after an ID3v2 tag. Unrecognized or malformed
+/// headers yield null rather than a guessed duration.
+pub fn headerInfo(reader: Reader, format: Format) !?HeaderInfo {
+    var magic: [10]u8 = @splat(0);
+    const n = try reader.readAll(&magic, 0);
+    if (n >= 4 and std.mem.eql(u8, magic[0..4], "fLaC")) return flacInfo(reader);
+    if (n >= 4 and std.mem.eql(u8, magic[0..4], "OggS")) return oggInfo(reader);
+    if (n >= 8 and std.mem.eql(u8, magic[4..8], "ftyp")) return mp4Info(reader);
+    const id3 = n == 10 and std.mem.eql(u8, magic[0..3], "ID3");
+    if (format == .mp3 or id3) {
+        const start: u64 = if (id3) blk: {
+            const size = synchsafe(magic[6..10]) catch return null;
+            break :blk @as(u64, size) + if (magic[5] & 0x10 != 0) @as(u64, 20) else 10;
+        } else 0;
+        return mp3Info(reader, start);
+    }
+    return null;
+}
+
+fn durationMs(units: u64, rate: u64) i32 {
+    if (rate == 0) return 0;
+    return @intCast(@min((@as(u128, units) * 1000) / rate, std.math.maxInt(i32)));
+}
+
+fn flacInfo(reader: Reader) !?HeaderInfo {
     var buf: [42]u8 = undefined;
     if (try reader.readAll(&buf, 0) != buf.len) return null;
-    if (!std.mem.eql(u8, buf[0..4], "fLaC")) return null;
     if ((buf[4] & 0x7f) != 0) return null;
     const block_size = std.mem.readInt(u24, buf[5..8], .big);
     if (block_size < 34) return null;
@@ -31,17 +56,239 @@ pub fn headerInfo(reader: Reader) !?HeaderInfo {
     const bit_depth: u32 = @intCast(((packed_info >> 36) & 0x1f) + 1);
     const total_samples: u64 = packed_info & 0x0f_ffff_ffff;
     if (sample_rate == 0) return null;
-    const duration_ms: i32 = if (total_samples > 0)
-        @intCast(@min((@as(u128, total_samples) * 1000) / sample_rate, std.math.maxInt(i32)))
-    else
-        0;
     return .{
-        .duration_ms = duration_ms,
+        .duration_ms = durationMs(total_samples, sample_rate),
         .channels = if (channels > 0 and channels <= 256) channels else null,
         .sample_rate = if (sample_rate <= 384_000) sample_rate else null,
         .bit_depth = if (bit_depth > 0 and bit_depth <= 64) bit_depth else null,
         .encoding = 1,
     };
+}
+
+/// The final Ogg page lies within one maximum page (27 + 255 + 255 * 255
+/// bytes) of the end; scan back in small windows so worker stacks stay small.
+const OGG_TAIL_BYTES: u64 = 27 + 255 + 255 * 255;
+
+fn oggInfo(reader: Reader) !?HeaderInfo {
+    var page: [27 + 1]u8 = undefined;
+    if (try reader.readAll(&page, 0) != page.len) return null;
+    if (page[4] != 0 or page[5] & 2 == 0 or page[26] == 0) return null;
+    const serial = std.mem.readInt(u32, page[14..18], .little);
+    // The identification packet is the first packet on the first page.
+    var head: [19]u8 = undefined;
+    if (try reader.readAll(&head, 27 + @as(u64, page[26])) != head.len) return null;
+    var rate: u32 = undefined;
+    var granule_rate: u32 = undefined;
+    var pre_skip: u64 = 0;
+    var channels: u32 = undefined;
+    if (std.mem.startsWith(u8, &head, "\x01vorbis")) {
+        channels = head[11];
+        rate = std.mem.readInt(u32, head[12..16], .little);
+        granule_rate = rate;
+    } else if (std.mem.startsWith(u8, &head, "OpusHead")) {
+        channels = head[9];
+        pre_skip = std.mem.readInt(u16, head[10..12], .little);
+        // Opus granules always count 48 kHz samples; the input rate is informational.
+        granule_rate = 48_000;
+        const input_rate = std.mem.readInt(u32, head[12..16], .little);
+        rate = if (input_rate != 0) input_rate else 48_000;
+    } else return null;
+    if (channels == 0 or rate == 0 or rate > 768_000) return null;
+    var info: HeaderInfo = .{ .channels = channels, .sample_rate = rate };
+    var window: [4096]u8 = undefined;
+    const floor = reader.size -| OGG_TAIL_BYTES;
+    var window_end = reader.size;
+    while (window_end > floor) {
+        try query.check();
+        const window_start = @max(floor, window_end -| window.len);
+        const len: usize = @intCast(window_end - window_start);
+        if (try reader.readAll(window[0..len], window_start) != len) return null;
+        var i = len;
+        while (i > 0) {
+            i -= 1;
+            if (len - i < 18 or !std.mem.eql(u8, window[i..][0..4], "OggS")) continue;
+            if (window[i + 4] != 0 or std.mem.readInt(u32, window[i + 14 ..][0..4], .little) != serial) continue;
+            const granule = std.mem.readInt(u64, window[i + 6 ..][0..8], .little);
+            // -1 marks a page on which no packet completes.
+            if (granule == std.math.maxInt(u64)) continue;
+            info.duration_ms = durationMs(granule -| pre_skip, granule_rate);
+            return info;
+        }
+        if (window_start == floor) break;
+        // Overlap so a header split across windows is seen whole.
+        window_end = window_start + 17;
+    }
+    return info;
+}
+
+const Box = struct { id: [4]u8, payload: u64, next: u64 };
+
+fn mp4Box(reader: Reader, pos: u64, end: u64) !?Box {
+    if (pos + 8 > end) return null;
+    var hdr: [8]u8 = undefined;
+    if (try reader.readAll(&hdr, pos) != 8) return error.TruncatedMetadata;
+    const size32: u64 = std.mem.readInt(u32, hdr[0..4], .big);
+    var payload = pos + 8;
+    var box_size = size32;
+    if (size32 == 1) {
+        if (pos + 16 > end) return error.TruncatedMetadata;
+        var ext: [8]u8 = undefined;
+        if (try reader.readAll(&ext, pos + 8) != 8) return error.TruncatedMetadata;
+        box_size = std.mem.readInt(u64, &ext, .big);
+        payload = pos + 16;
+        if (box_size < 16) return error.MalformedMetadata;
+    } else if (size32 == 0) {
+        box_size = end - pos;
+    } else if (size32 < 8) {
+        return error.MalformedMetadata;
+    }
+    const next = std.math.add(u64, pos, box_size) catch return error.MalformedMetadata;
+    if (next > end or payload > next) return error.TruncatedMetadata;
+    return .{ .id = hdr[4..8].*, .payload = payload, .next = next };
+}
+
+/// Finds the first child box named `id` within `[start, end)`.
+fn mp4Child(reader: Reader, start: u64, end: u64, id: *const [4]u8) !?Box {
+    var pos = start;
+    for (0..MAX_FIELDS) |_| {
+        try query.check();
+        const box = (try mp4Box(reader, pos, end)) orelse return null;
+        if (std.mem.eql(u8, &box.id, id)) return box;
+        pos = box.next;
+    }
+    return null;
+}
+
+fn mp4Info(reader: Reader) !?HeaderInfo {
+    const moov = (mp4Child(reader, 0, reader.size, "moov") catch return null) orelse return null;
+    var pos = moov.payload;
+    for (0..MAX_FIELDS) |_| {
+        const trak = (mp4Child(reader, pos, moov.next, "trak") catch return null) orelse return null;
+        pos = trak.next;
+        if (mp4SoundTrack(reader, trak) catch null) |info| return info;
+    }
+    return null;
+}
+
+/// Reads one `trak`'s media header and first sample entry if it is audio.
+fn mp4SoundTrack(reader: Reader, trak: Box) !?HeaderInfo {
+    const mdia = (try mp4Child(reader, trak.payload, trak.next, "mdia")) orelse return null;
+    const hdlr = (try mp4Child(reader, mdia.payload, mdia.next, "hdlr")) orelse return null;
+    var handler: [12]u8 = undefined;
+    if (try reader.readAll(&handler, hdlr.payload) != handler.len or !std.mem.eql(u8, handler[8..12], "soun")) return null;
+    const mdhd = (try mp4Child(reader, mdia.payload, mdia.next, "mdhd")) orelse return null;
+    var header: [32]u8 = undefined;
+    const header_len = try reader.readAll(&header, mdhd.payload);
+    const timescale: u32, const duration: u64 = switch (header[0]) {
+        0 => if (header_len >= 20) .{ std.mem.readInt(u32, header[12..16], .big), std.mem.readInt(u32, header[16..20], .big) } else return null,
+        1 => if (header_len >= 32) .{ std.mem.readInt(u32, header[20..24], .big), std.mem.readInt(u64, header[24..32], .big) } else return null,
+        else => return null,
+    };
+    if (timescale == 0) return null;
+    var info: HeaderInfo = .{ .duration_ms = if (duration == std.math.maxInt(u64) or duration == std.math.maxInt(u32)) 0 else durationMs(duration, timescale), .sample_rate = timescale };
+    const minf = (try mp4Child(reader, mdia.payload, mdia.next, "minf")) orelse return info;
+    const stbl = (try mp4Child(reader, minf.payload, minf.next, "stbl")) orelse return info;
+    const stsd = (try mp4Child(reader, stbl.payload, stbl.next, "stsd")) orelse return info;
+    // stsd is a FullBox with an entry count; an AudioSampleEntry follows.
+    var entry: [36]u8 = undefined;
+    if (try reader.readAll(&entry, stsd.payload + 8) != entry.len) return info;
+    const channels = std.mem.readInt(u16, entry[24..26], .big);
+    const sample_size = std.mem.readInt(u16, entry[26..28], .big);
+    const rate = std.mem.readInt(u32, entry[32..36], .big) >> 16;
+    if (channels > 0 and channels <= 256) info.channels = channels;
+    // Rates above 65535 Hz do not fit the 16.16 field; mdhd's timescale remains.
+    if (rate > 0) info.sample_rate = rate;
+    // Lossy codecs declare a nominal 16-bit size that is not a real bit depth.
+    const lossless = std.mem.eql(u8, entry[4..8], "alac") or std.mem.eql(u8, entry[4..8], "fLaC") or std.mem.eql(u8, entry[4..8], "lpcm") or std.mem.eql(u8, entry[4..8], "sowt") or std.mem.eql(u8, entry[4..8], "twos");
+    if (lossless and sample_size > 0 and sample_size <= 64) info.bit_depth = sample_size;
+    return info;
+}
+
+const Mp3Frame = struct {
+    mpeg1: bool,
+    layer: u2,
+    sample_rate: u32,
+    bitrate: u32,
+    channels: u32,
+    samples: u32,
+    length: u32,
+
+    fn parse(h: *const [4]u8) ?Mp3Frame {
+        if (h[0] != 0xff or h[1] & 0xe0 != 0xe0) return null;
+        const version: u2 = @intCast((h[1] >> 3) & 3);
+        const layer: u2 = @intCast((h[1] >> 1) & 3);
+        const bitrate_index = h[2] >> 4;
+        const rate_index = (h[2] >> 2) & 3;
+        if (version == 1 or layer == 0 or bitrate_index == 0 or bitrate_index == 15 or rate_index == 3) return null;
+        const mpeg1 = version == 3;
+        const kbps: u32 = if (mpeg1) switch (layer) {
+            3 => ([_]u16{ 0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448 })[bitrate_index],
+            2 => ([_]u16{ 0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384 })[bitrate_index],
+            else => ([_]u16{ 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 })[bitrate_index],
+        } else if (layer == 3)
+            ([_]u16{ 0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256 })[bitrate_index]
+        else
+            ([_]u16{ 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 })[bitrate_index];
+        const base: u32 = ([_]u32{ 44_100, 48_000, 32_000 })[rate_index];
+        const sample_rate = switch (version) {
+            3 => base,
+            2 => base / 2,
+            else => base / 4,
+        };
+        const samples: u32 = if (layer == 3) 384 else if (layer == 2 or mpeg1) 1152 else 576;
+        const padding: u32 = (h[2] >> 1) & 1;
+        const bitrate = kbps * 1000;
+        const length = if (layer == 3) (12 * bitrate / sample_rate + padding) * 4 else samples / 8 * bitrate / sample_rate + padding;
+        return .{ .mpeg1 = mpeg1, .layer = layer, .sample_rate = sample_rate, .bitrate = bitrate, .channels = if (h[3] >> 6 == 3) 1 else 2, .samples = samples, .length = length };
+    }
+
+    fn compatible(self: Mp3Frame, other: Mp3Frame) bool {
+        return self.mpeg1 == other.mpeg1 and self.layer == other.layer and self.sample_rate == other.sample_rate;
+    }
+};
+
+fn mp3Info(reader: Reader, start: u64) !?HeaderInfo {
+    if (start >= reader.size) return null;
+    var buf: [4096]u8 = undefined;
+    const len = try reader.readAll(&buf, start);
+    var i: usize = 0;
+    while (i + 4 <= len) : (i += 1) {
+        const frame = Mp3Frame.parse(buf[i..][0..4]) orelse continue;
+        const frame_pos = start + i;
+        // A second consistent frame header rules out a false sync in tag bytes.
+        if (frame_pos + frame.length + 4 <= reader.size) {
+            var next: [4]u8 = undefined;
+            if (try reader.readAll(&next, frame_pos + frame.length) != 4) return null;
+            const following = Mp3Frame.parse(&next) orelse continue;
+            if (!frame.compatible(following)) continue;
+        }
+        var info: HeaderInfo = .{ .channels = frame.channels, .sample_rate = frame.sample_rate };
+        var vbr: [48]u8 = @splat(0);
+        _ = try reader.readAll(&vbr, frame_pos);
+        const side: usize = if (frame.mpeg1) (if (frame.channels == 1) 17 else 32) else (if (frame.channels == 1) 9 else 17);
+        const xing = vbr[4 + side ..];
+        if (frame.layer == 1 and (std.mem.startsWith(u8, xing, "Xing") or std.mem.startsWith(u8, xing, "Info"))) {
+            if (std.mem.readInt(u32, xing[4..8], .big) & 1 != 0) {
+                info.duration_ms = durationMs(@as(u64, std.mem.readInt(u32, xing[8..12], .big)) * frame.samples, frame.sample_rate);
+                return info;
+            }
+        } else if (std.mem.eql(u8, vbr[36..40], "VBRI")) {
+            var frames: [4]u8 = undefined;
+            if (try reader.readAll(&frames, frame_pos + 36 + 14) == 4) {
+                info.duration_ms = durationMs(@as(u64, std.mem.readInt(u32, &frames, .big)) * frame.samples, frame.sample_rate);
+                return info;
+            }
+        }
+        // Without a VBR header, assume a constant bitrate up to any ID3v1 tag.
+        var end = reader.size;
+        if (end >= frame_pos + 128) {
+            var tag: [3]u8 = undefined;
+            if (try reader.readAll(&tag, end - 128) == 3 and std.mem.eql(u8, &tag, "TAG")) end -= 128;
+        }
+        info.duration_ms = durationMs((end - frame_pos) * 8, frame.bitrate);
+        return info;
+    }
+    return null;
 }
 
 /// Metadata only: no decoder, artwork, source writes or unbounded tag allocation.
@@ -246,36 +493,12 @@ const State = struct {
         self.limited = self.limited or count == MAX_FIELDS;
     }
 
-    fn mp4Box(self: *State, pos: u64, end: u64) !?struct { id: [4]u8, payload: u64, next: u64 } {
-        if (pos + 8 > end) return null;
-        var hdr: [8]u8 = undefined;
-        if (try self.reader.readAll(&hdr, pos) != 8) return error.TruncatedMetadata;
-        const size32: u64 = std.mem.readInt(u32, hdr[0..4], .big);
-        var payload = pos + 8;
-        var box_size = size32;
-        if (size32 == 1) {
-            if (pos + 16 > end) return error.TruncatedMetadata;
-            var ext: [8]u8 = undefined;
-            if (try self.reader.readAll(&ext, pos + 8) != 8) return error.TruncatedMetadata;
-            box_size = std.mem.readInt(u64, &ext, .big);
-            payload = pos + 16;
-            if (box_size < 16) return error.MalformedMetadata;
-        } else if (size32 == 0) {
-            box_size = end - pos;
-        } else if (size32 < 8) {
-            return error.MalformedMetadata;
-        }
-        const next = std.math.add(u64, pos, box_size) catch return error.MalformedMetadata;
-        if (next > end or payload > next) return error.TruncatedMetadata;
-        return .{ .id = hdr[4..8].*, .payload = payload, .next = next };
-    }
-
     fn mp4(self: *State) !void {
         var pos: u64 = 0;
         var boxes: usize = 0;
         while (pos < self.reader.size and boxes < MAX_FIELDS) : (boxes += 1) {
             try query.check();
-            const box = (try self.mp4Box(pos, self.reader.size)) orelse break;
+            const box = (try mp4Box(self.reader, pos, self.reader.size)) orelse break;
             if (std.mem.eql(u8, &box.id, "moov")) {
                 try self.mp4Container(box.payload, box.next, 0);
             }
@@ -290,7 +513,7 @@ const State = struct {
         var boxes: usize = 0;
         while (pos < end and boxes < MAX_FIELDS) : (boxes += 1) {
             try query.check();
-            const box = (try self.mp4Box(pos, end)) orelse break;
+            const box = (try mp4Box(self.reader, pos, end)) orelse break;
             if (std.mem.eql(u8, &box.id, "udta")) {
                 try self.mp4Container(box.payload, box.next, depth + 1);
             } else if (std.mem.eql(u8, &box.id, "meta")) {
@@ -311,7 +534,7 @@ const State = struct {
         var count: usize = 0;
         while (pos < end and count < MAX_FIELDS) : (count += 1) {
             try query.check();
-            const atom = (try self.mp4Box(pos, end)) orelse break;
+            const atom = (try mp4Box(self.reader, pos, end)) orelse break;
             const key: ?[]const u8 = if (std.mem.eql(u8, &atom.id, "\xa9nam"))
                 "TITLE"
             else if (std.mem.eql(u8, &atom.id, "\xa9ART") or std.mem.eql(u8, &atom.id, "aART"))
@@ -331,7 +554,7 @@ const State = struct {
             if (key) |field| {
                 var sub = atom.payload;
                 while (sub < atom.next) {
-                    const data_box = (try self.mp4Box(sub, atom.next)) orelse break;
+                    const data_box = (try mp4Box(self.reader, sub, atom.next)) orelse break;
                     if (std.mem.eql(u8, &data_box.id, "data") and data_box.payload + 8 <= data_box.next) {
                         var meta: [8]u8 = undefined;
                         if (try self.reader.readAll(&meta, data_box.payload) != 8) return error.TruncatedMetadata;

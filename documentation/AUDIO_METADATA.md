@@ -24,7 +24,9 @@ time-reference/version/UMID data; coding history is searchable when present.
 `iXML`/XMP character data preserves valid UTF-8, including numeric entities and
 CDATA. Tag names, namespace declarations, unrecognized attributes, comments,
 declarations and external entity content are excluded. Unknown/private XML
-element values remain searchable. There is no
+element values remain searchable, except machine values in non-descriptive
+elements: 8+ characters made only of digits, hex letters and separators
+(UUIDs, timecodes, dates, sample counts) stay out of search text. There is no
 DTD expansion or external-resource access, and nesting is capped at 32 levels.
 This is a bounded text extractor, not a validating XML implementation. Invalid
 UTF-8 bytes separate words. BOM-identified UTF-16LE/BE XML is decoded before
@@ -68,6 +70,17 @@ sample rate, valid bit depth, PCM/float encoding and duration. It does not decod
 sample data to obtain these fields. Unsupported encodings, invalid headers and
 unknown values remain NULL; there are no invented sample rates or channel counts.
 Unsupported formats can still use the host's bounded AVFoundation fallback.
+
+Compressed files get duration and technical headers from a few bounded reads,
+also without decoding: FLAC `STREAMINFO`; Ogg Vorbis/Opus identification
+headers plus the granule of the final page (searched within the last 65,307
+bytes; Opus subtracts pre-skip at 48 kHz); MP4/M4A `mdhd` and the first
+`stsd` audio sample entry of the first `soun` track; and MP3 Xing/Info or VBRI
+frame counts, otherwise constant-bitrate arithmetic up to any ID3v1 footer. MP3
+frame sync is trusted only for `.mp3` paths or after an ID3v2 tag, and needs a
+second consistent frame header. Bit depth is recorded only for lossless codecs
+(FLAC, ALAC, PCM); lossy formats keep it NULL. Unrecognized headers leave
+duration 0 and fields NULL.
 
 The macOS metadata worker stats a source before/after lookup, compares catalog
 hash/size/mtime with that signature, and uses complete known technical fields
@@ -155,8 +168,9 @@ MP3 ID3v2.2/2.3/2.4 text frames and comments support ISO-8859-1, UTF-16 with BOM
 UTF-16BE and UTF-8. FLAC Vorbis-comment blocks and Ogg Vorbis/Opus comment packets
 use UTF-8. Duplicate fields contribute all values. These are bounded metadata
 extractors, not audio decoders or complete container validators (Ogg CRCs are
-not verified). M4A atoms, compressed/encrypted frames, and compressed v2.2 tags
-are not extracted. ID3v2.3/2.4 grouping identifiers are skipped
+not verified). M4A `moov/udta/meta/ilst` text atoms are read without touching
+`mdat`; compressed/encrypted ID3 frames and compressed v2.2 tags are not
+extracted. ID3v2.3/2.4 grouping identifiers are skipped
 before decoding text. For v2.4, optional synchsafe data-length indicators must
 match the actual encoded text payload after format prefixes and unsynchronisation
 are removed, before character transcoding. Frame/tag-level v2.4 unsynchronisation
@@ -236,6 +250,8 @@ Extraction version 6 refreshes older rows once to recover descriptive XML
 attributes and `LOGCOMMENT` values. This also retains IDs and existing analysis,
 without changing the schema or source audio. Extraction version 7 refreshes
 older rows once to recover whole-tag unsynchronised ID3v2.2/2.3 descriptions.
+Extraction version 8 refreshes older rows once to add compressed durations and
+technical headers and to drop XML machine values from search text.
 
 Fixtures cover 6 MiB artwork preceding text, duplicate/missing/malformed fields,
 Unicode/UTF-16, Ogg page continuation, cancellation, vendor keys, recognized and
