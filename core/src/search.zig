@@ -237,6 +237,12 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
                 if (err == error.Cancelled) return err;
                 if (err == error.MetadataReadLimit) metadata.limited = true;
             }
+        } else if (compressed_metadata.headerInfo(reader) catch null) |info| {
+            duration_ms = info.duration_ms;
+            metadata.channels = info.channels;
+            metadata.sample_rate = info.sample_rate;
+            metadata.bit_depth = info.bit_depth;
+            metadata.encoding = info.encoding;
         }
         var identity = try file_identity.compute(reader, if (options.deep) .deep else if (options.fast) .fast else .normal, file_size, mtime_ns, options.cancel);
         if (identity.sha256 == null and try stage.hasMoveCandidate(relative_path, file_size)) {

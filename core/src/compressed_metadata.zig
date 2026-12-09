@@ -7,6 +7,42 @@ const MAX_FIELDS = 4096;
 const MAX_FIELD = 64 * 1024;
 pub const Format = enum { sniff, mp3 };
 
+pub const HeaderInfo = struct {
+    duration_ms: i32 = 0,
+    channels: ?u32 = null,
+    sample_rate: ?u32 = null,
+    bit_depth: ?u32 = null,
+    encoding: ?u32 = null,
+};
+
+/// Reads FLAC STREAMINFO header (42 bytes at offset 0) without decoding audio.
+pub fn headerInfo(reader: Reader) !?HeaderInfo {
+    if (reader.size < 42) return null;
+    var buf: [42]u8 = undefined;
+    if (try reader.readAll(&buf, 0) != buf.len) return null;
+    if (!std.mem.eql(u8, buf[0..4], "fLaC")) return null;
+    if ((buf[4] & 0x7f) != 0) return null;
+    const block_size = std.mem.readInt(u24, buf[5..8], .big);
+    if (block_size < 34) return null;
+    const packed_info = std.mem.readInt(u64, buf[18..26], .big);
+    const sample_rate: u32 = @intCast((packed_info >> 44) & 0xfffff);
+    const channels: u32 = @intCast(((packed_info >> 41) & 0x7) + 1);
+    const bit_depth: u32 = @intCast(((packed_info >> 36) & 0x1f) + 1);
+    const total_samples: u64 = packed_info & 0x0f_ffff_ffff;
+    if (sample_rate == 0) return null;
+    const duration_ms: i32 = if (total_samples > 0)
+        @intCast(@min((@as(u128, total_samples) * 1000) / sample_rate, std.math.maxInt(i32)))
+    else
+        0;
+    return .{
+        .duration_ms = duration_ms,
+        .channels = if (channels > 0 and channels <= 256) channels else null,
+        .sample_rate = if (sample_rate <= 384_000) sample_rate else null,
+        .bit_depth = if (bit_depth > 0 and bit_depth <= 64) bit_depth else null,
+        .encoding = 1,
+    };
+}
+
 /// Metadata only: no decoder, artwork, source writes or unbounded tag allocation.
 pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), reader: Reader, format: Format, budget: usize) !bool {
     var state = State{ .allocator = allocator, .all = all, .description = description, .reader = reader, .remaining = budget };
@@ -18,6 +54,16 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
         try state.flac();
     } else if (n >= 4 and std.mem.eql(u8, header[0..4], "OggS")) {
         try state.ogg();
+    } else if (n >= 10 and std.mem.eql(u8, header[0..4], "FORM")) {
+        var tail: [2]u8 = undefined;
+        if (try reader.readAll(&tail, 10) == 2) {
+            var form_header: [12]u8 = undefined;
+            @memcpy(form_header[0..10], &header);
+            @memcpy(form_header[10..12], &tail);
+            if (std.mem.eql(u8, form_header[8..12], "AIFF") or std.mem.eql(u8, form_header[8..12], "AIFC")) {
+                try state.aiff(form_header);
+            }
+        }
     } else if (format == .mp3) {
         try state.id3v1();
     }
@@ -182,6 +228,52 @@ const State = struct {
             pos += size;
         }
         self.limited = true;
+    }
+
+    fn aiff(self: *State, form_header: [12]u8) !void {
+        const form_size: u64 = std.mem.readInt(u32, form_header[4..8], .big);
+        if (form_size < 4) return error.MalformedMetadata;
+        const form_end = @min(form_size + 8, self.reader.size);
+        var pos: u64 = 12;
+        var chunks: usize = 0;
+        while (pos + 8 <= form_end and chunks < MAX_FIELDS) : (chunks += 1) {
+            try query.check();
+            var ch: [8]u8 = undefined;
+            if (try self.reader.readAll(&ch, pos) != 8) return error.TruncatedMetadata;
+            const id = ch[0..4];
+            const size: u64 = std.mem.readInt(u32, ch[4..8], .big);
+            const payload = pos + 8;
+            const next = std.math.add(u64, payload, size + (size & 1)) catch return error.MalformedMetadata;
+            if (next > form_end) return error.TruncatedMetadata;
+            if (std.mem.eql(u8, id, "NAME") or std.mem.eql(u8, id, "AUTH") or std.mem.eql(u8, id, "ANNO")) {
+                if (size > 0) {
+                    if (try self.bytes(payload, @intCast(@min(size, MAX_FIELD)), MAX_FIELD)) |raw| {
+                        defer self.allocator.free(raw);
+                        const text = raw[0 .. std.mem.indexOfScalar(u8, raw, 0) orelse raw.len];
+                        const key = if (std.mem.eql(u8, id, "NAME")) "TITLE" else if (std.mem.eql(u8, id, "ANNO")) "COMMENT" else "ARTIST";
+                        try self.value(key, text);
+                    }
+                }
+            } else if (std.mem.eql(u8, id, "ID3 ") and size >= 10) {
+                var id3_hdr: [10]u8 = undefined;
+                if (try self.reader.readAll(&id3_hdr, payload) == 10 and std.mem.eql(u8, id3_hdr[0..3], "ID3")) {
+                    const tag_size: usize = @intCast(@min(size, self.remaining));
+                    if (tag_size < size) {
+                        self.limited = true;
+                    } else if (try self.bytes(payload, tag_size, self.remaining)) |raw| {
+                        defer self.allocator.free(raw);
+                        var nested = self.*;
+                        nested.reader.size = raw.len;
+                        nested.reader.prefix = raw;
+                        nested.remaining = raw.len;
+                        try nested.id3(id3_hdr);
+                        self.limited = self.limited or nested.limited;
+                    }
+                }
+            }
+            pos = next;
+        }
+        self.limited = self.limited or pos < form_end;
     }
 
     fn integer(self: *State, pos: *u64, end: u64) !u32 {

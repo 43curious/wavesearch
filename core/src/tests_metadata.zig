@@ -766,3 +766,68 @@ test "camelCase filenames preserve split tokens and bext fields stop at NUL" {
     try std.testing.expectEqualStrings("bext_nul.wav", std.mem.sliceTo(&rows[0].name, 0));
     try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "stale", 1, &rows, rows.len));
 }
+
+test "FLAC STREAMINFO duration/technical metadata, AIFF text chunks, and WAV LIST adtl labels" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    // 1. Minimal FLAC with valid 34-byte STREAMINFO (48 kHz, 2 ch, 24-bit, 96000 frames = 2000 ms).
+    var flac: [42]u8 = @splat(0);
+    @memcpy(flac[0..4], "fLaC");
+    flac[4] = 0x80; // last metadata block, type 0 (STREAMINFO)
+    std.mem.writeInt(u24, flac[5..8], 34, .big);
+    const packed_info: u64 = (@as(u64, 48_000) << 44) | (@as(u64, 1) << 41) | (@as(u64, 23) << 36) | 96_000;
+    std.mem.writeInt(u64, flac[18..26], packed_info, .big);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "stereo_whoosh.flac", .data = &flac });
+
+    // 2. Minimal AIFF with NAME and ANNO chunks.
+    var aiff: std.ArrayList(u8) = .empty;
+    defer aiff.deinit(allocator);
+    try aiff.appendSlice(allocator, "FORM\x00\x00\x00\x00AIFF");
+    try aiff.appendSlice(allocator, "NAME");
+    var be_size: [4]u8 = undefined;
+    std.mem.writeInt(u32, &be_size, 13, .big);
+    try aiff.appendSlice(allocator, &be_size);
+    try aiff.appendSlice(allocator, "glass shatter\x00");
+    try aiff.appendSlice(allocator, "ANNO");
+    std.mem.writeInt(u32, &be_size, 10, .big);
+    try aiff.appendSlice(allocator, &be_size);
+    try aiff.appendSlice(allocator, "crisp drop");
+    std.mem.writeInt(u32, aiff.items[4..8], @intCast(aiff.items.len - 8), .big);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "opaque.aiff", .data = aiff.items });
+
+    // 3. WAV with LIST adtl labl cue marker.
+    try writeWav(fixture.tmp.dir, "cues.wav", 500, 3);
+    const base_wav = try fixture.tmp.dir.readFileAlloc(io, "cues.wav", allocator, .limited(256 * 1024));
+    defer allocator.free(base_wav);
+    var adtl_payload: std.ArrayList(u8) = .empty;
+    defer adtl_payload.deinit(allocator);
+    try adtl_payload.appendSlice(allocator, "adtl");
+    try appendMetadataChunk(&adtl_payload, "labl", "\x01\x00\x00\x00thunderclap\x00");
+    var cue_wav: std.ArrayList(u8) = .empty;
+    defer cue_wav.deinit(allocator);
+    try cue_wav.appendSlice(allocator, base_wav);
+    try appendMetadataChunk(&cue_wav, "LIST", adtl_payload.items);
+    std.mem.writeInt(u32, cue_wav.items[4..8], @intCast(cue_wav.items.len - 8), .little);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "cues.wav", .data = cue_wav.items });
+
+    try openFixture(&fixture);
+    const root = try fixture.path("");
+    defer allocator.free(root);
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .fast = true });
+
+    const flac_row = (try db.inspectFile("stereo_whoosh.flac")).?;
+    const flac_meta = (try db.fileMetadata(@intCast(flac_row.id))).?;
+    try std.testing.expectEqual(@as(u32, 2), flac_meta.channels);
+    try std.testing.expectEqual(@as(u32, 48_000), flac_meta.sample_rate);
+    try std.testing.expectEqual(@as(u32, 24), flac_meta.bit_depth);
+    try std.testing.expectEqual(@as(u32, 1), flac_meta.encoding);
+
+    var rows: [4]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "whoosh >1s <3s", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(i32, 2000), rows[0].duration_ms);
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "glass shatter", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("opaque.aiff", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "thunderclap", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("cues.wav", std.mem.sliceTo(&rows[0].name, 0));
+}

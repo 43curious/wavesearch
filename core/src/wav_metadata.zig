@@ -69,15 +69,33 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
 
 fn list(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), bytes: []const u8, endian: std.builtin.Endian) !bool {
     if (bytes.len < 4) return true;
-    if (!std.mem.eql(u8, bytes[0..4], "INFO")) return false;
+    const is_info = std.mem.eql(u8, bytes[0..4], "INFO");
+    const is_adtl = std.mem.eql(u8, bytes[0..4], "adtl");
+    if (!is_info and !is_adtl) return false;
     var pos: usize = 4;
     while (pos + 8 <= bytes.len) {
         const id = bytes[pos..][0..4];
         const size: usize = std.mem.readInt(u32, bytes[pos + 4 ..][0..4], endian);
         pos += 8;
         const end = pos + @min(size, bytes.len - pos);
-        try clean(allocator, all, bytes[pos..end]);
-        if (std.mem.eql(u8, id, "INAM") or std.mem.eql(u8, id, "ICMT") or std.mem.eql(u8, id, "ISBJ") or std.mem.eql(u8, id, "IKEY")) try clean(allocator, description, bytes[pos..end]);
+        if (is_info) {
+            try clean(allocator, all, bytes[pos..end]);
+            if (std.mem.eql(u8, id, "INAM") or std.mem.eql(u8, id, "ICMT") or std.mem.eql(u8, id, "ISBJ") or std.mem.eql(u8, id, "IKEY")) try clean(allocator, description, bytes[pos..end]);
+        } else {
+            // LIST adtl cue/region labels: labl/note start after 4-byte cue ID; ltxt after 20-byte header.
+            const text_skip: ?usize = if (std.mem.eql(u8, id, "labl") or std.mem.eql(u8, id, "note"))
+                4
+            else if (std.mem.eql(u8, id, "ltxt"))
+                20
+            else
+                null;
+            if (text_skip) |skip| if (end > pos + skip) {
+                const raw = bytes[pos + skip .. end];
+                const text = raw[0 .. std.mem.indexOfScalar(u8, raw, 0) orelse raw.len];
+                try clean(allocator, all, text);
+                try clean(allocator, description, text);
+            };
+        }
         if (size > bytes.len - pos) return true;
         pos += size + (size & 1);
     }

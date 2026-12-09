@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- FLAC files now extract duration and technical headers (`sample_rate`,
+  `channels`, `bit_depth`) from `STREAMINFO` without decoding audio, AIFF/AIFC
+  files extract `NAME`/`AUTH`/`ANNO`/`ID3 ` metadata, and WAV files index
+  `LIST adtl` (`labl`/`note`/`ltxt`) cue and region labels (#34).
 - Lexical, duration/category, and hybrid searches support `-term` exclusions
   (for example, `rain -loop`), and lexical FTS5/name/typo/duration queries run
   on a dedicated read-only WAL connection with 64-row batched `IN` hydration
