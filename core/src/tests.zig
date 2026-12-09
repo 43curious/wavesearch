@@ -1475,3 +1475,69 @@ test "subtree rescans publish changes below their directories and retain the res
         try std.testing.expectError(error.InvalidSubtree, search.normalizeSubtrees(allocator, &.{invalid}));
     }
 }
+
+test "single-insert publication, subtree-scoped staging, and root-unchanged retention" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+
+    // Inserting a new file with UCS category, description, and full identity
+    // must fire files_ai once (generation +1), not follow-up UPDATE triggers.
+    const gen_before = try rawScalar(fixture.db_path, "SELECT generation FROM catalog_stats WHERE singleton=1");
+    try db.applyFolderIndex(1, &.{
+        .{
+            .path = "/lib/a/AIRBlow_wind.wav",
+            .relative_path = "a/AIRBlow_wind.wav",
+            .name = "AIRBlow_wind.wav",
+            .search_text = "a air blow wind wav wind",
+            .description = "soft wind blow",
+            .duration_ms = 1000,
+            .content_hash = 42,
+            .identity_kind = .full,
+            .hash_algorithm = .wyhash_size_le64_v1,
+            .file_size = 1024,
+            .mtime_ns = 100,
+        },
+        .{
+            .path = "/lib/b/hit.wav",
+            .relative_path = "b/hit.wav",
+            .name = "hit.wav",
+            .search_text = "b hit wav",
+            .duration_ms = 500,
+            .content_hash = 43,
+            .identity_kind = .full,
+            .hash_algorithm = .wyhash_size_le64_v1,
+            .file_size = 512,
+            .mtime_ns = 200,
+        },
+    });
+    const gen_after = try rawScalar(fixture.db_path, "SELECT generation FROM catalog_stats WHERE singleton=1");
+    try std.testing.expectEqual(gen_before + 2, gen_after);
+
+    // Subtree-scoped staging copies only matching subtrees, and an empty new
+    // subtree still records folder_has_rows=true so it won't trigger a full walk.
+    var sub_a = try db.IndexStage.initForSubtrees(1, &.{"a"}, null);
+    defer sub_a.deinit();
+    try std.testing.expectEqual(@as(usize, 1), sub_a.old_count);
+    try std.testing.expect(sub_a.folder_has_rows);
+
+    var sub_new = try db.IndexStage.initForSubtrees(1, &.{"new_dir"}, null);
+    defer sub_new.deinit();
+    try std.testing.expectEqual(@as(usize, 0), sub_new.old_count);
+    try std.testing.expect(sub_new.folder_has_rows);
+
+    // Unchanged retention at the same root skips per-row path updates.
+    try sub_a.retainUnchanged("a/AIRBlow_wind.wav");
+    try sub_a.publishAtRoot("/lib", null);
+    try std.testing.expectEqual(gen_after, try rawScalar(fixture.db_path, "SELECT generation FROM catalog_stats WHERE singleton=1"));
+
+    // Moving the library root still updates retained rows' full paths.
+    var moved = try db.IndexStage.init(1, null);
+    defer moved.deinit();
+    try moved.retainUnchanged("a/AIRBlow_wind.wav");
+    try moved.retainUnchanged("b/hit.wav");
+    try moved.publishAtRoot("/moved-lib", null);
+    try std.testing.expect((try db.lookupFile(0, "/moved-lib/a/AIRBlow_wind.wav")) != null);
+    try std.testing.expect((try db.lookupFile(0, "/moved-lib/b/hit.wav")) != null);
+    try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
+}

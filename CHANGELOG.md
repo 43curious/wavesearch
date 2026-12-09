@@ -27,6 +27,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Folder indexing inserts new files with their identity, UCS category and
+  description in a single `INSERT` (avoiding double FTS5/trigram writes and
+  redundant `catalog_stats` updates), skips per-row retained path updates when
+  the library root has not moved, stages only target subtrees on partial
+  rescans, and checks unchanged files with `stat` before opening them (#33).
 - The indexing status popover is shorter: one line per queue with a progress
   bar and ready/total count, skipped counts and time estimates only when they
   apply, file count and remaining time only during a scan, and no repeated

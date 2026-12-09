@@ -75,7 +75,7 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
     defer threaded.deinit();
     const io = threaded.io();
 
-    var stage = try db.IndexStage.init(folder_id, options.cancel);
+    var stage = try db.IndexStage.initForSubtrees(folder_id, options.subtrees, options.cancel);
     defer stage.deinit();
 
     var dir = try std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true });
@@ -85,10 +85,9 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
     var buffers: ScanBuffers = .{};
     defer buffers.deinit(allocator);
     // A new library has nothing to retain, so it is always walked whole.
-    if (options.subtrees.len == 0 or stage.old_count == 0) {
+    if (options.subtrees.len == 0 or !stage.folder_has_rows) {
         try walkDirectory(allocator, io, &stage, dir, path, "", options, &buffers);
     } else {
-        try stage.limitToSubtrees(options.subtrees);
         for (options.subtrees) |subtree| {
             // A removed subtree is walked as empty, so its files are missing.
             var sub = openSubtree(io, dir, subtree) catch |err| switch (err) {
@@ -178,14 +177,25 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         if (!std.mem.endsWith(u8, path, "/")) try full_path.append(allocator, '/');
         try full_path.appendSlice(allocator, relative_path);
 
+        const pre_stat = if (!options.deep) blk: {
+            const st = try entry.dir.statFile(io, entry.basename, .{});
+            const pre_size: i64 = @intCast(@min(st.size, @as(u64, std.math.maxInt(i64))));
+            const pre_mtime: i64 = @intCast(st.mtime.nanoseconds);
+            if (options.discovered) |counter| _ = counter.fetchAdd(1, .monotonic);
+            if (try stage.retainIfUnchanged(relative_path, pre_size, pre_mtime)) continue;
+            break :blk st;
+        } else null;
+
         var file = try std.Io.Dir.openFileAbsolute(io, full_path.items, .{});
         defer file.close(io);
         const stat = try file.stat(io);
-
         const file_size: i64 = @intCast(@min(stat.size, @as(u64, std.math.maxInt(i64))));
         const mtime_ns: i64 = @intCast(stat.mtime.nanoseconds);
-        if (options.discovered) |counter| _ = counter.fetchAdd(1, .monotonic);
-        if (!options.deep and try stage.retainIfUnchanged(relative_path, file_size, mtime_ns)) continue;
+        if (pre_stat == null) {
+            if (options.discovered) |counter| _ = counter.fetchAdd(1, .monotonic);
+        } else if (stat.inode != pre_stat.?.inode or stat.size != pre_stat.?.size or stat.mtime.nanoseconds != pre_stat.?.mtime.nanoseconds) {
+            return error.FileChangedDuringScan;
+        }
 
         text.clearRetainingCapacity();
         try appendNormalizedPathText(allocator, text, relative_path);

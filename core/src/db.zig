@@ -715,11 +715,19 @@ pub const IndexStage = struct {
     retain: *c.sqlite3_stmt,
     observed: *c.sqlite3_stmt,
     old_count: usize,
+    folder_has_rows: bool = false,
     read: ?*c.sqlite3_stmt = null,
+    move_candidate: ?*c.sqlite3_stmt = null,
     root: ?[]const u8 = null,
+    observed_prefix: ?[]u8 = null,
+    uniform_prefix: bool = true,
     move_indexes_ready: bool = false,
 
     pub fn init(folder_id: i32, cancel: ?*const std.atomic.Value(bool)) !IndexStage {
+        return initForSubtrees(folder_id, &.{}, cancel);
+    }
+
+    pub fn initForSubtrees(folder_id: i32, subtrees: []const []const u8, cancel: ?*const std.atomic.Value(bool)) !IndexStage {
         index_connection_mutex.lock();
         defer index_connection_mutex.unlock();
         const live = try IndexConnection.init();
@@ -736,27 +744,41 @@ pub const IndexStage = struct {
         // ponytail: disposable staging needs no crash recovery; the live index
         // still publishes atomically with its normal WAL transaction.
         if (c.sqlite3_exec(h, "PRAGMA journal_mode=OFF; PRAGMA cache_size=-2048; PRAGMA temp_store=FILE; CREATE TABLE old_files(relative_path TEXT PRIMARY KEY,file_size INTEGER,mtime_ns INTEGER,content_hash INTEGER,file_id INTEGER NOT NULL,identity_kind INTEGER,hash_algorithm INTEGER,seen INTEGER NOT NULL DEFAULT 0 CHECK(seen IN (0,1,2,4)),sha256 BLOB,metadata_current INTEGER) WITHOUT ROWID; CREATE TABLE scanned(relative_path TEXT PRIMARY KEY,path TEXT,name TEXT,search_text TEXT,duration_ms INTEGER,content_hash INTEGER,file_size INTEGER,mtime_ns INTEGER,identity_kind INTEGER,hash_algorithm INTEGER,sha256 BLOB,description TEXT,channels INTEGER,sample_rate INTEGER,bit_depth INTEGER,encoding INTEGER,limited INTEGER) WITHOUT ROWID; BEGIN;", null, null, null) != c.SQLITE_OK) return error.StageOpenFailed;
-        const copy = try prepareOn(h, "INSERT INTO old_files(relative_path,file_size,mtime_ns,content_hash,file_id,identity_kind,hash_algorithm,sha256,metadata_current) VALUES(?,?,?,?,?,?,?,?,?)");
+        const copy = try prepareOn(h, "INSERT OR IGNORE INTO old_files(relative_path,file_size,mtime_ns,content_hash,file_id,identity_kind,hash_algorithm,sha256,metadata_current) VALUES(?,?,?,?,?,?,?,?,?)");
         defer _ = c.sqlite3_finalize(copy);
         try execOn(live.handle, "BEGIN DEFERRED;");
         errdefer execOn(live.handle, "ROLLBACK;") catch {};
         const revision = try catalogRevisionOn(live.handle, live.serial);
-        const old = try prepareOn(live.handle, "SELECT f.relative_path,f.file_size,f.mtime_ns,f.content_hash,f.id,f.identity_kind,f.hash_algorithm,m.sha256,(a.file_id IS NOT NULL AND a.extraction_version=7) FROM files f LEFT JOIN file_move_identities m ON m.file_id=f.id LEFT JOIN file_audio_metadata a ON a.file_id=f.id WHERE f.folder_id=? ORDER BY f.relative_path");
-        defer _ = c.sqlite3_finalize(old);
-        try bindInt(old, 1, folder_id);
         var old_count: usize = 0;
-        while (true) {
-            if (cancel) |token| if (token.load(.acquire)) return error.Cancelled;
-            const rc = c.sqlite3_step(old);
-            if (rc == c.SQLITE_DONE) break;
-            if (rc != c.SQLITE_ROW) return error.StepFailed;
-            _ = c.sqlite3_reset(copy);
-            try bindText(copy, 1, columnSlice(old, 0));
-            for (1..7) |i| try bindInt64(copy, @intCast(i + 1), c.sqlite3_column_int64(old, @intCast(i)));
-            try bindOptionalDigest(copy, 8, columnDigest(old, 7));
-            try bindInt(copy, 9, c.sqlite3_column_int(old, 8));
-            if (c.sqlite3_step(copy) != c.SQLITE_DONE) return error.StageWriteFailed;
-            old_count += 1;
+        var folder_has_rows = false;
+        var observed_prefix: ?[]u8 = null;
+        errdefer if (observed_prefix) |p| std.heap.c_allocator.free(p);
+        var uniform_prefix = true;
+
+        if (subtrees.len > 0) {
+            const exists_stmt = try prepareOn(live.handle, "SELECT EXISTS(SELECT 1 FROM files WHERE folder_id=?)");
+            defer _ = c.sqlite3_finalize(exists_stmt);
+            try bindInt(exists_stmt, 1, folder_id);
+            if (c.sqlite3_step(exists_stmt) != c.SQLITE_ROW) return error.StepFailed;
+            folder_has_rows = c.sqlite3_column_int(exists_stmt, 0) != 0;
+            if (folder_has_rows) {
+                // "dir/" through "dir0" ('/' + 1) bounds exactly the paths below dir
+                // using idx_files_folder_relative without copying unrelated subtrees.
+                const old = try prepareOn(live.handle, "SELECT f.relative_path,f.file_size,f.mtime_ns,f.content_hash,f.id,f.identity_kind,f.hash_algorithm,m.sha256,(a.file_id IS NOT NULL AND a.extraction_version=7),f.path FROM files f LEFT JOIN file_move_identities m ON m.file_id=f.id LEFT JOIN file_audio_metadata a ON a.file_id=f.id WHERE f.folder_id=?1 AND f.relative_path>=?2||'/' AND f.relative_path<?2||'0' ORDER BY f.relative_path");
+                defer _ = c.sqlite3_finalize(old);
+                try bindInt(old, 1, folder_id);
+                for (subtrees) |subtree| {
+                    _ = c.sqlite3_reset(old);
+                    try bindText(old, 2, subtree);
+                    try copyStagedRows(old, copy, &old_count, &observed_prefix, &uniform_prefix, cancel);
+                }
+            }
+        } else {
+            const old = try prepareOn(live.handle, "SELECT f.relative_path,f.file_size,f.mtime_ns,f.content_hash,f.id,f.identity_kind,f.hash_algorithm,m.sha256,(a.file_id IS NOT NULL AND a.extraction_version=7),f.path FROM files f LEFT JOIN file_move_identities m ON m.file_id=f.id LEFT JOIN file_audio_metadata a ON a.file_id=f.id WHERE f.folder_id=? ORDER BY f.relative_path");
+            defer _ = c.sqlite3_finalize(old);
+            try bindInt(old, 1, folder_id);
+            try copyStagedRows(old, copy, &old_count, &observed_prefix, &uniform_prefix, cancel);
+            folder_has_rows = old_count > 0;
         }
         try execOn(live.handle, "COMMIT;");
         const lookup = try prepareOn(h, "SELECT file_size,mtime_ns,content_hash FROM old_files WHERE relative_path=?");
@@ -768,13 +790,47 @@ pub const IndexStage = struct {
         const retain = try prepareOn(h, "UPDATE old_files SET seen=CASE WHEN seen=0 THEN 1 ELSE 3 END WHERE relative_path=?1 AND (?2<0 OR (file_size>=0 AND file_size=?2 AND mtime_ns=?3 AND metadata_current=1 AND identity_kind!=0 AND hash_algorithm=1))");
         errdefer _ = c.sqlite3_finalize(retain);
         const observed = try prepareOn(h, "UPDATE old_files SET seen=CASE WHEN seen=0 THEN 2 ELSE 3 END WHERE relative_path=?");
-        return .{ .handle = h, .folder_id = folder_id, .revision = revision, .lookup = lookup, .insert = insert, .retain = retain, .observed = observed, .old_count = old_count };
+        return .{ .handle = h, .folder_id = folder_id, .revision = revision, .lookup = lookup, .insert = insert, .retain = retain, .observed = observed, .old_count = old_count, .folder_has_rows = folder_has_rows, .observed_prefix = observed_prefix, .uniform_prefix = uniform_prefix };
+    }
+
+    fn copyStagedRows(old: *c.sqlite3_stmt, copy: *c.sqlite3_stmt, old_count: *usize, observed_prefix: *?[]u8, uniform_prefix: *bool, cancel: ?*const std.atomic.Value(bool)) !void {
+        while (true) {
+            if (cancel) |token| if (token.load(.acquire)) return error.Cancelled;
+            const rc = c.sqlite3_step(old);
+            if (rc == c.SQLITE_DONE) break;
+            if (rc != c.SQLITE_ROW) return error.StepFailed;
+            const rel = columnSlice(old, 0);
+            const full_path = columnSlice(old, 9);
+            if (uniform_prefix.*) {
+                if (full_path.len >= rel.len and std.mem.endsWith(u8, full_path, rel)) {
+                    const row_prefix = full_path[0 .. full_path.len - rel.len];
+                    if (observed_prefix.*) |existing| {
+                        if (!std.mem.eql(u8, existing, row_prefix)) uniform_prefix.* = false;
+                    } else {
+                        observed_prefix.* = try std.heap.c_allocator.dupe(u8, row_prefix);
+                    }
+                } else {
+                    uniform_prefix.* = false;
+                }
+            }
+            _ = c.sqlite3_reset(copy);
+            try bindText(copy, 1, rel);
+            for (1..7) |i| try bindInt64(copy, @intCast(i + 1), c.sqlite3_column_int64(old, @intCast(i)));
+            try bindOptionalDigest(copy, 8, columnDigest(old, 7));
+            try bindInt(copy, 9, c.sqlite3_column_int(old, 8));
+            if (c.sqlite3_step(copy) != c.SQLITE_DONE) return error.StageWriteFailed;
+            old_count.* += 1;
+        }
     }
 
     pub fn deinit(self: *IndexStage) void {
         if (self.read) |stmt| {
             _ = c.sqlite3_finalize(stmt);
         }
+        if (self.move_candidate) |stmt| {
+            _ = c.sqlite3_finalize(stmt);
+        }
+        if (self.observed_prefix) |p| std.heap.c_allocator.free(p);
         _ = c.sqlite3_finalize(self.lookup);
         _ = c.sqlite3_finalize(self.insert);
         _ = c.sqlite3_finalize(self.retain);
@@ -919,8 +975,12 @@ pub const IndexStage = struct {
         if (self.old_count == 0) return false;
         if (try self.previous(relative_path) != null) return false;
         try self.ensureMoveIndexes();
-        const stmt = try prepareOn(self.handle, "SELECT EXISTS(SELECT 1 FROM old_files WHERE file_size=? AND sha256 IS NOT NULL)");
-        defer _ = c.sqlite3_finalize(stmt);
+        const stmt = self.move_candidate orelse blk: {
+            const prepared = try prepareOn(self.handle, "SELECT EXISTS(SELECT 1 FROM old_files WHERE file_size=? AND sha256 IS NOT NULL)");
+            self.move_candidate = prepared;
+            break :blk prepared;
+        };
+        _ = c.sqlite3_reset(stmt);
         try bindInt64(stmt, 1, size);
         if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StageReadFailed;
         return c.sqlite3_column_int(stmt, 0) != 0;
@@ -933,22 +993,31 @@ pub const IndexStage = struct {
     }
 
     fn publishRetained(self: *IndexStage, live: *c.sqlite3, cancel: ?*const std.atomic.Value(bool)) !void {
-        const retained = try prepareOn(self.handle, "SELECT file_id,relative_path FROM old_files WHERE seen=1 ORDER BY relative_path");
-        defer _ = c.sqlite3_finalize(retained);
-        const update = try prepareOn(live, "UPDATE files SET path=?1||?2 WHERE id=?3 AND path!=?1||?2");
-        defer _ = c.sqlite3_finalize(update);
         const prefix = if (self.root) |root|
             try std.fmt.allocPrint(std.heap.c_allocator, "{s}{s}", .{ root, if (std.mem.endsWith(u8, root, "/")) "" else "/" })
         else
             null;
         defer if (prefix) |p| std.heap.c_allocator.free(p);
-        if (prefix) |p| try bindText(update, 1, p);
+        if (prefix) |p| {
+            // Skip per-row path updates when every staged row already has this root prefix.
+            if (self.old_count == 0 or (self.uniform_prefix and self.observed_prefix != null and std.mem.eql(u8, self.observed_prefix.?, p))) return;
+        } else {
+            const has_retained = try prepareOn(self.handle, "SELECT EXISTS(SELECT 1 FROM old_files WHERE seen=1)");
+            defer _ = c.sqlite3_finalize(has_retained);
+            if (c.sqlite3_step(has_retained) != c.SQLITE_ROW) return error.StageReadFailed;
+            if (c.sqlite3_column_int(has_retained, 0) != 0) return error.MissingScanRoot;
+            return;
+        }
+        const retained = try prepareOn(self.handle, "SELECT file_id,relative_path FROM old_files WHERE seen=1 ORDER BY relative_path");
+        defer _ = c.sqlite3_finalize(retained);
+        const update = try prepareOn(live, "UPDATE files SET path=?1||?2 WHERE id=?3 AND path!=?1||?2");
+        defer _ = c.sqlite3_finalize(update);
+        try bindText(update, 1, prefix.?);
         while (true) {
             if (cancel) |token| if (token.load(.acquire)) return error.Cancelled;
             const rc = c.sqlite3_step(retained);
             if (rc == c.SQLITE_DONE) break;
             if (rc != c.SQLITE_ROW) return error.StageReadFailed;
-            if (prefix == null) return error.MissingScanRoot;
             _ = c.sqlite3_reset(update);
             try bindText(update, 2, columnSlice(retained, 1));
             try bindInt64(update, 3, c.sqlite3_column_int64(retained, 0));
@@ -1132,7 +1201,7 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
     }
     const lookup = try prepareOn(h, "SELECT id,file_size,mtime_ns,path,content_hash FROM files WHERE folder_id=? AND relative_path=?");
     defer _ = c.sqlite3_finalize(lookup);
-    const insert = try prepareOn(h, "INSERT INTO files(folder_id,path,relative_path,name,search_text,duration_ms,content_hash,file_size,mtime_ns) VALUES(?,?,?,?,?,?,?,?,?)");
+    const insert = try prepareOn(h, "INSERT INTO files(folder_id,path,relative_path,name,search_text,duration_ms,content_hash,file_size,mtime_ns,identity_kind,hash_algorithm,ucs_id,description) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
     defer _ = c.sqlite3_finalize(insert);
     const update_changed = try prepareOn(h, "UPDATE files SET path=?,name=?,search_text=?,duration_ms=?,content_hash=?,file_size=?,mtime_ns=?,waveform=NULL WHERE id=?");
     defer _ = c.sqlite3_finalize(update_changed);
@@ -1140,7 +1209,7 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
     defer _ = c.sqlite3_finalize(update_preserving_waveform);
     const update_path = try prepareOn(h, "UPDATE files SET path=? WHERE id=?");
     defer _ = c.sqlite3_finalize(update_path);
-    const update_category = try prepareOn(h, "UPDATE files SET ucs_id=? WHERE id=?");
+    const update_category = try prepareOn(h, "UPDATE files SET ucs_id=?1 WHERE id=?2 AND ucs_id IS NOT ?1");
     defer _ = c.sqlite3_finalize(update_category);
     const update_description = try prepareOn(h, "UPDATE files SET description=? WHERE id=? AND description!=?");
     defer _ = c.sqlite3_finalize(update_description);
@@ -1148,6 +1217,8 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
     defer _ = c.sqlite3_finalize(update_metadata);
     const update_identity = try prepareOn(h, "UPDATE files SET identity_kind=?1,hash_algorithm=?2 WHERE id=?3 AND (identity_kind!=?1 OR hash_algorithm!=?2)");
     defer _ = c.sqlite3_finalize(update_identity);
+    const save_move_digest = try prepareOn(h, "INSERT INTO file_move_identities(file_id,sha256) VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET sha256=excluded.sha256");
+    defer _ = c.sqlite3_finalize(save_move_digest);
     const invalidate_embeddings = try prepareOn(h, "DELETE FROM file_embeddings WHERE file_id=?");
     defer _ = c.sqlite3_finalize(invalidate_embeddings);
     const invalidate_failures = try prepareOn(h, "DELETE FROM embedding_failures WHERE file_id=?");
@@ -1174,6 +1245,8 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
         try bindText(lookup, 2, file.relative_path);
         const lookup_rc = c.sqlite3_step(lookup);
         var published_id: i64 = 0;
+        var is_new = false;
+        const category = ucs.fromFilename(file.name);
         if (lookup_rc == c.SQLITE_ROW) {
             const id = c.sqlite3_column_int64(lookup, 0);
             published_id = id;
@@ -1239,24 +1312,36 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
             try bindInt64(insert, 7, file.content_hash);
             try bindInt64(insert, 8, file.file_size);
             try bindInt64(insert, 9, file.mtime_ns);
+            try bindInt(insert, 10, @intCast(@backingInt(file.identity_kind)));
+            try bindInt(insert, 11, @intCast(@backingInt(file.hash_algorithm)));
+            if (category) |cat| try bindInt64(insert, 12, cat) else if (c.sqlite3_bind_null(insert, 12) != c.SQLITE_OK) return error.BindFailed;
+            try bindText(insert, 13, file.description);
             if (c.sqlite3_step(insert) != c.SQLITE_DONE) return error.InsertFailed;
             published_id = c.sqlite3_last_insert_rowid(h);
+            is_new = true;
         } else return error.StepFailed;
-        _ = c.sqlite3_reset(update_identity);
-        try bindInt(update_identity, 1, @intCast(@backingInt(file.identity_kind)));
-        try bindInt(update_identity, 2, @intCast(@backingInt(file.hash_algorithm)));
-        try bindInt64(update_identity, 3, published_id);
-        if (c.sqlite3_step(update_identity) != c.SQLITE_DONE) return error.UpdateFailed;
-        if (file.sha256) |digest| try saveMoveDigestOn(h, published_id, digest);
-        _ = c.sqlite3_reset(update_category);
-        if (ucs.fromFilename(file.name)) |category| try bindInt64(update_category, 1, category) else if (c.sqlite3_bind_null(update_category, 1) != c.SQLITE_OK) return error.BindFailed;
-        try bindInt64(update_category, 2, published_id);
-        if (c.sqlite3_step(update_category) != c.SQLITE_DONE) return error.UpdateFailed;
-        _ = c.sqlite3_reset(update_description);
-        try bindText(update_description, 1, file.description);
-        try bindInt64(update_description, 2, published_id);
-        try bindText(update_description, 3, file.description);
-        if (c.sqlite3_step(update_description) != c.SQLITE_DONE) return error.UpdateFailed;
+        if (!is_new) {
+            _ = c.sqlite3_reset(update_identity);
+            try bindInt(update_identity, 1, @intCast(@backingInt(file.identity_kind)));
+            try bindInt(update_identity, 2, @intCast(@backingInt(file.hash_algorithm)));
+            try bindInt64(update_identity, 3, published_id);
+            if (c.sqlite3_step(update_identity) != c.SQLITE_DONE) return error.UpdateFailed;
+            _ = c.sqlite3_reset(update_category);
+            if (category) |cat| try bindInt64(update_category, 1, cat) else if (c.sqlite3_bind_null(update_category, 1) != c.SQLITE_OK) return error.BindFailed;
+            try bindInt64(update_category, 2, published_id);
+            if (c.sqlite3_step(update_category) != c.SQLITE_DONE) return error.UpdateFailed;
+            _ = c.sqlite3_reset(update_description);
+            try bindText(update_description, 1, file.description);
+            try bindInt64(update_description, 2, published_id);
+            try bindText(update_description, 3, file.description);
+            if (c.sqlite3_step(update_description) != c.SQLITE_DONE) return error.UpdateFailed;
+        }
+        if (file.sha256) |digest| {
+            _ = c.sqlite3_reset(save_move_digest);
+            try bindInt64(save_move_digest, 1, published_id);
+            try bindOptionalDigest(save_move_digest, 2, digest);
+            if (c.sqlite3_step(save_move_digest) != c.SQLITE_DONE) return error.StepFailed;
+        }
         if (file.metadata != null) {
             _ = c.sqlite3_reset(update_metadata);
             try bindInt64(update_metadata, 1, published_id);
