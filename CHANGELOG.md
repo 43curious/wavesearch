@@ -39,6 +39,12 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- macOS `AudioMetadataStore` short-circuits cache hits without spawning tasks
+  or re-statting disk and skips redundant `@Published` writes, `ResultRow`
+  computes `libraryLocation` once using fast prefix matching, `WaveformView`
+  computes its envelope identity once per tick, and
+  `BackgroundRefinementCoordinator` probes IOKit power sources off `@MainActor`
+  (#37).
 - CLAP text embedding lookup normalizes ASCII case and whitespace, uses LRU
   eviction instead of FIFO, deduplicates concurrent identical cache misses via
   single-flight locking, and `ws_search_needs_refinement` checks active

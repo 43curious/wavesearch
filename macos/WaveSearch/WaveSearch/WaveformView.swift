@@ -107,12 +107,13 @@ struct WaveformView: View {
     /// mask over the played copy, so the playhead tick never rebuilds paths.
     private func waveformCanvas(data: WaveformData, size: CGSize) -> some View {
         let playedWidth = CGFloat(min(max(progress, 0), 1)) * size.width
+        let envelopeID = renderIdentity(of: data)
         // Read observable colors while building the view so changing a color
         // refreshes a paused waveform too.
         return ZStack {
-            WaveformEnvelope(data: data, identity: renderIdentity(of: data), color: AppTheme.waveform, played: false)
+            WaveformEnvelope(data: data, identity: envelopeID, color: AppTheme.waveform, played: false)
                 .equatable()
-            WaveformEnvelope(data: data, identity: renderIdentity(of: data), color: AppTheme.waveformPlayed, played: true)
+            WaveformEnvelope(data: data, identity: envelopeID, color: AppTheme.waveformPlayed, played: true)
                 .equatable()
                 .mask(alignment: .leading) {
                     Rectangle().frame(width: min(playedWidth, size.width))

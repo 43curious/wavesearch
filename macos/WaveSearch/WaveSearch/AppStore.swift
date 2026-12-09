@@ -398,11 +398,18 @@ final class AppStore: ObservableObject {
 
     func libraryLocation(for file: SoundFile) -> String {
         guard let folder = folders.first(where: { $0.id == file.folderId }) else { return String(localized: "Library") }
+        let root = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
+        if file.path.hasPrefix(root) {
+            let relative = file.path.dropFirst(root.count)
+            guard let slash = relative.lastIndex(of: "/") else { return folder.name }
+            let dir = relative[..<slash]
+            return dir.isEmpty ? folder.name : "\(folder.name)/\(dir)"
+        }
         let folderURL = URL(fileURLWithPath: folder.path, isDirectory: true).standardizedFileURL
         let parentURL = file.url.deletingLastPathComponent().standardizedFileURL
-        let root = folderURL.path.hasSuffix("/") ? folderURL.path : folderURL.path + "/"
-        guard parentURL.path != folderURL.path, parentURL.path.hasPrefix(root) else { return folder.name }
-        let relative = String(parentURL.path.dropFirst(root.count))
+        let normalizedRoot = folderURL.path.hasSuffix("/") ? folderURL.path : folderURL.path + "/"
+        guard parentURL.path != folderURL.path, parentURL.path.hasPrefix(normalizedRoot) else { return folder.name }
+        let relative = String(parentURL.path.dropFirst(normalizedRoot.count))
         return relative.isEmpty ? folder.name : "\(folder.name)/\(relative)"
     }
 

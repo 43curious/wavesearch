@@ -43,6 +43,8 @@ final class BackgroundRefinementCoordinator {
     private var semanticLoadedByCoordinator: Bool { semanticProviderOwner != nil }
     private var semanticCanBeConfigured = false
     private var lastModelProbe = Date.distantPast
+    private var cachedOnBattery = false
+    private var lastPowerProbe = Date.distantPast
     private var cachedSnapshot: RefinementSnapshot?
     private var lastSnapshotRead = Date.distantPast
     private var lastError: String?
@@ -82,7 +84,7 @@ final class BackgroundRefinementCoordinator {
         input.memoryConstrained = memoryConstrained
         input.thermalConstrained = Self.thermalConstrained
         input.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-        input.onBattery = Self.isOnBatteryPower
+        input.onBattery = cachedOnBattery
         input.idleSeconds = Self.systemIdleSeconds
         if RefinementPolicy.blocker(for: input) != nil {
             activeStep?.cancel()
@@ -191,6 +193,7 @@ final class BackgroundRefinementCoordinator {
         }
         while isRunning, !Task.isCancelled {
             await probeSemanticAvailabilityIfNeeded()
+            await refreshBatteryPowerIfNeeded()
             guard isRunning, !Task.isCancelled, let stateProvider, let folderProvider else { return }
             var input = stateProvider()
             let folderIDs = folderProvider()
@@ -198,7 +201,7 @@ final class BackgroundRefinementCoordinator {
             input.memoryConstrained = memoryConstrained
             input.thermalConstrained = Self.thermalConstrained
             input.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-            input.onBattery = Self.isOnBatteryPower
+            input.onBattery = cachedOnBattery
             input.idleSeconds = Self.systemIdleSeconds
 
             if input.mode == .fastOnly, semanticLoadedByCoordinator {
@@ -280,13 +283,14 @@ final class BackgroundRefinementCoordinator {
     private func watchPolicy(whileRunning step: Task<Void, Never>) async {
         while !Task.isCancelled, !step.isCancelled {
             try? await Task.sleep(for: .milliseconds(250))
+            await refreshBatteryPowerIfNeeded()
             guard isRunning, !Task.isCancelled, let stateProvider, let folderProvider else { return }
             var input = stateProvider()
             input.hasAvailableLibraries = !folderProvider().isEmpty
             input.memoryConstrained = memoryConstrained
             input.thermalConstrained = Self.thermalConstrained
             input.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-            input.onBattery = Self.isOnBatteryPower
+            input.onBattery = cachedOnBattery
             input.idleSeconds = Self.systemIdleSeconds
             if RefinementPolicy.blocker(for: input) != nil {
                 step.cancel()
@@ -664,7 +668,15 @@ final class BackgroundRefinementCoordinator {
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
     }
 
-    private static var isOnBatteryPower: Bool {
+    private func refreshBatteryPowerIfNeeded() async {
+        guard Date().timeIntervalSince(lastPowerProbe) >= 2 else { return }
+        lastPowerProbe = Date()
+        let onBattery = await Task.detached(priority: .utility) { Self.probeBatteryPower() }.value
+        guard !Task.isCancelled else { return }
+        cachedOnBattery = onBattery
+    }
+
+    nonisolated private static func probeBatteryPower() -> Bool {
         let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
         let sources = IOPSCopyPowerSourcesList(info).takeRetainedValue() as Array
         for source in sources {

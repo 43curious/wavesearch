@@ -648,16 +648,16 @@ private struct ResultRow: View {
         metadataStore.metadata(for: file)
     }
 
-    private var accessibilitySummary: String {
+    private func accessibilitySummary(location: String) -> String {
         var parts = [file.durationMs > 0 ? LocalizedText.audioDuration(Double(file.durationMs) / 1000) : String(localized: "Duration unknown"),
-                     store.libraryLocation(for: file)]
+                     location]
         if let channels = metadata?.channels { parts.append(LocalizedText.count(channels, .channels)) }
         if store.isFavourite(file) { parts.append(String(localized: "Favourite")) }
         if file.acousticGroupId != 0 { parts.append(String(localized: "Acoustic family")) }
         return parts.joined(separator: ", ")
     }
 
-    private var rowContent: some View {
+    private func rowContent(location: String) -> some View {
         HStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "waveform.path.ecg.rectangle")
@@ -702,7 +702,7 @@ private struct ResultRow: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 64, alignment: .trailing)
 
-            Text(store.libraryLocation(for: file))
+            Text(location)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -718,10 +718,11 @@ private struct ResultRow: View {
     }
 
     var body: some View {
-        rowContent
+        let location = store.libraryLocation(for: file)
+        rowContent(location: location)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(file.displayName)
-            .accessibilityValue(accessibilitySummary)
+            .accessibilityValue(accessibilitySummary(location: location))
             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             .accessibilityAction { store.selectFile(file) }
             .accessibilityActions {

@@ -515,7 +515,7 @@ enum PreviewRate: Double, CaseIterable, Identifiable {
     var title: String { "\(rawValue.formatted())×" }
 }
 
-struct AudioFileMetadata: Sendable {
+struct AudioFileMetadata: Sendable, Equatable {
     let bitDepth: Int?
     let bitRateKbps: Int?
     let sampleRate: Double?
@@ -599,6 +599,7 @@ final class AudioMetadataStore: ObservableObject {
         // ponytail: at most 32 visible-row inspections; fast-scrolled rows retry
         // on reappearance rather than building an unbounded background queue.
         let path = file.path
+        if signatures[path]?.contentHash == file.contentHash, values[path] != nil { return }
         let generation = BlockingWorkRegistry.hostFiles.generation
         guard pending[path]?.file != file || pending[path]?.generation != generation else { return }
         guard inFlight < 32 else { return }
@@ -624,7 +625,7 @@ final class AudioMetadataStore: ObservableObject {
             recent.removeAll { $0 == path }
             if let entry = result ?? nil {
                 signatures[path] = entry.0
-                values[path] = entry.1
+                if values[path] != entry.1 { values[path] = entry.1 }
                 recent.append(path)
                 if recent.count > capacity {
                     let expired = recent.removeFirst()
@@ -632,7 +633,7 @@ final class AudioMetadataStore: ObservableObject {
                     signatures.removeValue(forKey: expired)
                 }
             } else {
-                values.removeValue(forKey: path)
+                if values[path] != nil { values.removeValue(forKey: path) }
                 signatures.removeValue(forKey: path)
             }
         }
