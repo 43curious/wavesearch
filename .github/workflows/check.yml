@@ -2,7 +2,28 @@ name: Checks
 
 on:
   push:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'ROADMAP.md'
+      - 'BENCHMARKS.md'
+      - 'OPERATIONS.md'
+      - 'ACOUSTIC_SEARCH.md'
+      - 'WAVEFORM.md'
+      - 'EXPLICACION_SENCILLA.md'
+      - 'documentation/**'
   pull_request:
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'ROADMAP.md'
+      - 'BENCHMARKS.md'
+      - 'OPERATIONS.md'
+      - 'ACOUSTIC_SEARCH.md'
+      - 'WAVEFORM.md'
+      - 'EXPLICACION_SENCILLA.md'
+      - 'documentation/**'
   workflow_dispatch:
 
 permissions:
@@ -33,18 +54,30 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Cache verified Zig archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zig-cache
+          key: zig-archive-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.zig-version') }}
+
       - name: Install the pinned Zig release
+        env:
+          WS_ZIG_CACHE_DIR: ${{ runner.temp }}/zig-cache
         run: bash scripts/setup-ci-zig.sh
 
-      - name: Select Xcode 26.6
+      - name: Select Xcode 26
         if: runner.os == 'macOS'
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
         run: |
-          test -d "$DEVELOPER_DIR"
+          if [ -d /Applications/Xcode_26.6.app/Contents/Developer ]; then
+            DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          else
+            latest="$(ls -d /Applications/Xcode_26*.app/Contents/Developer 2>/dev/null | sort -V | tail -n 1 || true)"
+            test -n "$latest" && test -d "$latest"
+            DEVELOPER_DIR="$latest"
+          fi
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          xcodebuild -version
-          swiftc --version
+          DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -version
+          DEVELOPER_DIR="$DEVELOPER_DIR" swiftc --version
 
       - name: Run native portable tests, C ABI checks and library build
         run: make check-core

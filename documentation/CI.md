@@ -1,9 +1,10 @@
 # Continuous integration
 
-[Checks](../.github/workflows/check.yml) runs on pushes, pull requests and manual
-dispatch. It uses a read-only repository token, disables persisted checkout
-credentials, and cancels superseded runs for the same branch or pull request.
-The checkout action is pinned to a commit.
+[Checks](../.github/workflows/check.yml) runs on pushes to `main`, pull requests
+and manual dispatch, skipping pure documentation edits. It uses a read-only
+repository token, disables persisted checkout credentials, and cancels
+superseded runs for the same branch or pull request. Third-party actions are
+pinned to commit SHAs.
 
 ## Jobs
 
@@ -14,8 +15,10 @@ The checkout action is pinned to a commit.
 
 Linux tests execute on Linux; `make check-linux` separately cross-compiles the
 library, Zig tests, audio-fuzz executable, C ABI executable, semantic benchmark
-and coverage harness without running them. The macOS job selects Xcode 26.6 through
-`DEVELOPER_DIR`, fails if it is unavailable, and logs Xcode/Swift versions. The
+and coverage harness without running them. The macOS job prefers Xcode 26.6
+through `DEVELOPER_DIR` and falls back to the newest installed `Xcode_26*.app`,
+failing if none is available, and logs Xcode/Swift versions. The headless Swift
+runtime checks run in parallel via `scripts/run-headless-swift-checks.sh`. The
 app uses ad-hoc signing and needs no signing certificate or Apple credentials.
 
 Window chrome and Settings appearance checks are explicitly skipped in hosted
@@ -44,8 +47,10 @@ The runner provides Bash, make, curl, Python 3, shasum and tar with xz support;
 macOS additionally needs the selected Xcode, Swift, lipo and ranlib. Runner Xcode
 availability is documented in the [official image inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md).
 
-Jobs start fresh and share no caches, generated frameworks, DerivedData or
-catalogs. Vendored SQLite and ONNX headers come from checkout. Normal checks
+Jobs start fresh and share no build caches, generated frameworks, DerivedData
+or catalogs; only the checksum-verified Zig archive is cached per `.zig-version`
+and runner platform (and re-verified against its SHA-256 before extraction).
+Vendored SQLite and ONNX headers come from checkout. Normal checks
 never invoke live model/runtime downloads or real-audio fixture downloads;
 model-dependent acceptance tests remain opt-in. Fixture catalogs and test audio
 are disposable. No release artifacts are signed for distribution or published.

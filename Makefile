@@ -69,13 +69,7 @@ check-macos-runtime: core
 	$(MAKE) _check-macos-runtime
 
 _check-macos-runtime:
-	bash scripts/test-swift-build.sh
-	bash scripts/test-localization.sh
-	bash scripts/test-preview-inspection.sh
-	bash scripts/test-refinement-policy.sh
-	bash scripts/test-clap-installer.sh
-	bash scripts/test-library-watching.sh
-	bash scripts/test-app-lifecycle.sh
+	bash scripts/run-headless-swift-checks.sh
 	@echo "PASS: Swift compilation and macOS runtime checks"
 
 check-macos: check-macos-headless

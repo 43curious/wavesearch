@@ -39,6 +39,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- GitHub CI caches the SHA-256-verified Zig archive per `.zig-version` and
+  runner platform, limits `push` triggers to `main` while ignoring doc-only
+  changes, falls back to the newest installed `Xcode_26*.app` if 26.6 is
+  rotated, and runs the 7 independent headless Swift runtime checks in parallel
+  via `scripts/run-headless-swift-checks.sh`.
 - macOS `AudioMetadataStore` short-circuits cache hits without spawning tasks
   or re-statting disk and skips redundant `@Published` writes, `ResultRow`
   computes `libraryLocation` once using fast prefix matching, `WaveformView`

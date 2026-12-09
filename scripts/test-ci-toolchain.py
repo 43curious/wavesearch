@@ -110,6 +110,30 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
         self.assertEqual(self.env_file.read_text(), "")
         self.assertEqual(self.path_file.read_text(), "")
 
+    def test_cached_verified_archive_skips_network_and_rejects_corruption(self):
+        cache_dir = self.root / "zig-cache"
+        self.environment["WS_ZIG_CACHE_DIR"] = str(cache_dir)
+        first = self.setup()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        # Remove fake curl so a cache hit must not invoke the network.
+        (self.bin / "curl").unlink()
+        shutil.rmtree(self.runner / "wavesearch-zig")
+        self.env_file.write_text("")
+        self.path_file.write_text("")
+        second = self.setup()
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertTrue((self.runner / "wavesearch-zig/zig").is_file())
+        # Corrupt the cached archive: must fail without curl fallback and not publish.
+        for tarball in cache_dir.glob("*.tar.xz"):
+            tarball.write_bytes(b"corrupt")
+        shutil.rmtree(self.runner / "wavesearch-zig")
+        self.env_file.write_text("")
+        self.path_file.write_text("")
+        corrupt = self.setup()
+        self.assertNotEqual(corrupt.returncode, 0)
+        self.assertEqual(self.env_file.read_text(), "")
+        self.assertEqual(self.path_file.read_text(), "")
+
 
 if __name__ == "__main__":
     unittest.main()
