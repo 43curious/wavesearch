@@ -141,7 +141,7 @@ nonisolated enum RefinementPolicy {
     }
 }
 
-nonisolated struct RefinementSnapshot: Sendable {
+nonisolated struct RefinementSnapshot: Sendable, Equatable {
     var mode: RefinementMode
     var activeQueue: RefinementQueue?
     var blocker: RefinementBlocker?
@@ -226,7 +226,7 @@ nonisolated struct RefinementEstimator {
     }
 }
 
-nonisolated struct RefinementEstimate: Sendable {
+nonisolated struct RefinementEstimate: Sendable, Equatable {
     let secondsPerItem: Double
 
     func detail(pending: Int64) -> String {

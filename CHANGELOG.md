@@ -46,12 +46,13 @@ explicitly assigned. Entries describe changes, not planned features.
   changes, falls back to the newest installed `Xcode_26*.app` if 26.6 is
   rotated, and runs the 7 independent headless Swift runtime checks in parallel
   via `scripts/run-headless-swift-checks.sh`.
-- macOS `AudioMetadataStore` short-circuits cache hits without spawning tasks
-  or re-statting disk and skips redundant `@Published` writes, `ResultRow`
-  computes `libraryLocation` once using fast prefix matching, `WaveformView`
-  computes its envelope identity once per tick, and
-  `BackgroundRefinementCoordinator` probes IOKit power sources off `@MainActor`
-  (#37).
+- macOS `AudioMetadataStore` skips the second `stat` on matching signatures and
+  suppresses redundant `@Published` writes, `ResultRow` computes
+  `libraryLocation` once using fast prefix matching, `WaveformView` computes
+  its envelope identity once per tick, `BackgroundRefinementCoordinator` probes
+  IOKit power sources off `@MainActor`, and `AppStore` skips unchanged
+  `RefinementSnapshot` redraws and defers auto-loading `PlayerController` during
+  intermediate lexical-before-hybrid typing updates (#37).
 - CLAP text embedding lookup normalizes ASCII case and whitespace, uses LRU
   eviction instead of FIFO, deduplicates concurrent identical cache misses via
   single-flight locking, and `ws_search_needs_refinement` checks active

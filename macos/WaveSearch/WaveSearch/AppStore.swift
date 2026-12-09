@@ -343,6 +343,7 @@ final class AppStore: ObservableObject {
     }
 
     private func applyRefinementSnapshot(_ snapshot: RefinementSnapshot) {
+        guard progress.refinementSnapshot != snapshot else { return }
         progress.refinementSnapshot = snapshot
         progress.waveformUniversalCount = snapshot.waveformReady
         progress.waveformPendingCount = snapshot.waveformPending
@@ -354,16 +355,16 @@ final class AppStore: ObservableObject {
         progress.semanticFailedCount = snapshot.semanticFailed
         progress.semanticAvailable = snapshot.semanticAvailable
         if !isMetadataScanning {
-            progress.isIndexing = snapshot.isWorking
-            progress.indexingPhase = snapshot.phase
-            progress.indexingProgress = snapshot.detail
+            if progress.isIndexing != snapshot.isWorking { progress.isIndexing = snapshot.isWorking }
+            if progress.indexingPhase != snapshot.phase { progress.indexingPhase = snapshot.phase }
+            if progress.indexingProgress != snapshot.detail { progress.indexingProgress = snapshot.detail }
             if snapshot.isWorking {
                 if progress.indexingStartedAt == nil { progress.indexingStartedAt = Date() }
-            } else {
+            } else if progress.indexingStartedAt != nil {
                 progress.indexingStartedAt = nil
             }
         }
-        if let error = snapshot.lastError { lastBackendError = error }
+        if let error = snapshot.lastError, lastBackendError != error { lastBackendError = error }
     }
 
     private func observePlayerActivity() {
@@ -1156,8 +1157,8 @@ final class AppStore: ObservableObject {
             return
         }
         currentSearchID = request.id
-        isSearching = true
-        lastBackendError = nil
+        if !isSearching { isSearching = true }
+        if lastBackendError != nil { lastBackendError = nil }
         searchWorker.submit(request, cancel: { request.cancel() }) { [weak self] outcome in
             self?.publishSearch(outcome, requestID: request.id, final: true, append: append)
         }
@@ -1165,15 +1166,15 @@ final class AppStore: ObservableObject {
 
     private func publishSearch(_ outcome: SearchOutcome, requestID: UUID, final: Bool, append: Bool = false) {
         guard canUseLibrary, currentSearchID == requestID, !outcome.cancelled else { return }
-        if let name = outcome.exampleSourceName { exampleSourceName = name }
+        if let name = outcome.exampleSourceName, exampleSourceName != name { exampleSourceName = name }
         if let error = outcome.error {
-            lastBackendError = error // Keep the lexical stage if optional hybrid work fails.
-            if append { canBrowseMore = true }
+            if lastBackendError != error { lastBackendError = error } // Keep the lexical stage if optional hybrid work fails.
+            if append, !canBrowseMore { canBrowseMore = true }
         } else {
-            applyResults(append ? results + outcome.files : outcome.files)
-            canBrowseMore = outcome.hasMore
+            applyResults(append ? results + outcome.files : outcome.files, deferAutoSelect: !final)
+            if canBrowseMore != outcome.hasMore { canBrowseMore = outcome.hasMore }
         }
-        if final { isSearching = false }
+        if final, isSearching { isSearching = false }
     }
 
     func waitForSearch() async { await searchWorker.drain() }
@@ -1265,12 +1266,16 @@ final class AppStore: ObservableObject {
         NSWorkspace.shared.selectFile(selectedFile.path, inFileViewerRootedAtPath: "")
     }
 
-    private func applyResults(_ files: [SoundFile]) {
+    private func applyResults(_ files: [SoundFile], deferAutoSelect: Bool = false) {
         results = files
 
         if let selectedFile, files.contains(selectedFile) {
             return
         }
+
+        // Wait for the final hybrid stage before auto-loading result #1 into
+        // PlayerController so typing does not restart playback/waveforms twice.
+        if deferAutoSelect { return }
 
         if let first = files.first {
             selectFile(first)

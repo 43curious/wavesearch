@@ -599,7 +599,6 @@ final class AudioMetadataStore: ObservableObject {
         // ponytail: at most 32 visible-row inspections; fast-scrolled rows retry
         // on reappearance rather than building an unbounded background queue.
         let path = file.path
-        if signatures[path]?.contentHash == file.contentHash, values[path] != nil { return }
         let generation = BlockingWorkRegistry.hostFiles.generation
         guard pending[path]?.file != file || pending[path]?.generation != generation else { return }
         guard inFlight < 32 else { return }
@@ -613,8 +612,10 @@ final class AudioMetadataStore: ObservableObject {
             let result = await BlockingWorkRegistry.hostFiles.run(expectedGeneration: generation) {
                 () -> (WaveformSourceSignature, AudioFileMetadata)? in
                 guard let signature = try? WaveformSourceSignature.capture(file, analyzerVersion: 0) else { return nil }
-                let metadata = cachedSignature == signature ? cached : nil
-                let inspected = metadata ?? AudioFileMetadata.indexed(file, signature: signature)
+                if cachedSignature == signature, let cached {
+                    return (signature, cached)
+                }
+                let inspected = AudioFileMetadata.indexed(file, signature: signature)
                     ?? inspect(path)
                 guard signature == (try? WaveformSourceSignature.capture(file, analyzerVersion: 0)) else { return nil }
                 return (signature, inspected)
