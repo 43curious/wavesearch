@@ -111,6 +111,9 @@ pub var mutex: sync.Mutex = .{};
 // Index connections never hold the metadata mutex during a manifest copy or
 // publication. Close/reopen waits for those connections before replacing files.
 pub var index_connection_mutex: sync.Mutex = .{};
+var lexical_reader: ?*c.sqlite3 = null;
+var lexical_reader_serial: u64 = 0;
+var lexical_reader_mutex: sync.Mutex = .{};
 pub var connection_serial: u64 = 0;
 pub var pending_query_steps: [2]u64 = .{ 0, 0 };
 
@@ -207,8 +210,8 @@ pub fn open(_: std.mem.Allocator, path: []const u8) !void {
     db_handle = handle;
     c.sqlite3_progress_handler(handle, 1000, queryProgress, null);
     db_path_owned = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
-    connection_serial +%= 1;
-    if (connection_serial == 0) connection_serial = 1;
+    const next_serial = connection_serial +% 1;
+    @atomicStore(u64, &connection_serial, if (next_serial == 0) 1 else next_serial, .release);
     errdefer closeLocked();
     try registerVectorFunctions(handle.?);
 
@@ -231,7 +234,97 @@ pub fn close() void {
     closeLocked();
 }
 
+fn closeLexicalReader() void {
+    lexical_reader_mutex.lock();
+    defer lexical_reader_mutex.unlock();
+    if (lexical_reader) |reader| {
+        _ = c.sqlite3_close_v2(reader);
+        lexical_reader = null;
+        lexical_reader_serial = 0;
+    }
+}
+
+const LexicalReader = struct {
+    handle: *c.sqlite3,
+    uses_main_lock: bool,
+
+    fn acquire() !LexicalReader {
+        // Fast path: reuse an already-open read-only WAL connection without
+        // touching db.mutex, so lexical searches never wait behind background writes.
+        lexical_reader_mutex.lock();
+        if (lexical_reader) |reader| {
+            if (lexical_reader_serial == @atomicLoad(u64, &connection_serial, .acquire)) {
+                return .{ .handle = reader, .uses_main_lock = false };
+            }
+            _ = c.sqlite3_close_v2(reader);
+            lexical_reader = null;
+            lexical_reader_serial = 0;
+        }
+        lexical_reader_mutex.unlock();
+
+        const snapshot = blk: {
+            lock();
+            const h = db_handle orelse {
+                mutex.unlock();
+                return error.NotOpen;
+            };
+            const path = db_path_owned orelse {
+                mutex.unlock();
+                return error.NotOpen;
+            };
+            if (path.len == 0 or std.mem.eql(u8, path, ":memory:")) {
+                // Keep db.mutex held for in-memory catalogs that cannot be opened by path.
+                return .{ .handle = h, .uses_main_lock = true };
+            }
+            const copy = std.heap.c_allocator.dupeSentinel(u8, path, 0) catch |err| {
+                mutex.unlock();
+                return err;
+            };
+            const serial = connection_serial;
+            mutex.unlock();
+            break :blk .{ .path = copy, .serial = serial };
+        };
+        defer std.heap.c_allocator.free(snapshot.path);
+
+        lexical_reader_mutex.lock();
+        errdefer lexical_reader_mutex.unlock();
+        if (lexical_reader) |reader| {
+            if (lexical_reader_serial == snapshot.serial) return .{ .handle = reader, .uses_main_lock = false };
+            _ = c.sqlite3_close_v2(reader);
+            lexical_reader = null;
+            lexical_reader_serial = 0;
+        }
+        var opened: ?*c.sqlite3 = null;
+        if (c.sqlite3_open_v2(snapshot.path.ptr, &opened, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
+            if (opened) |h| _ = c.sqlite3_close_v2(h);
+            return error.DbOpenFailed;
+        }
+        const reader = opened orelse return error.DbOpenFailed;
+        errdefer {
+            _ = c.sqlite3_close_v2(reader);
+            lexical_reader = null;
+            lexical_reader_serial = 0;
+        }
+        try registerVectorFunctions(reader);
+        c.sqlite3_progress_handler(reader, 1000, queryProgress, null);
+        if (c.sqlite3_busy_timeout(reader, 5000) != c.SQLITE_OK) return error.PragmaFailed;
+        if (c.sqlite3_exec(reader, "PRAGMA query_only=ON; PRAGMA cache_size=-16384;", null, null, null) != c.SQLITE_OK) return error.PragmaFailed;
+        lexical_reader = reader;
+        lexical_reader_serial = snapshot.serial;
+        return .{ .handle = reader, .uses_main_lock = false };
+    }
+
+    fn release(self: LexicalReader) void {
+        if (self.uses_main_lock) {
+            mutex.unlock();
+        } else {
+            lexical_reader_mutex.unlock();
+        }
+    }
+};
+
 fn closeLocked() void {
+    closeLexicalReader();
     embeddings.closeSemanticReader();
     if (db_handle) |h| {
         _ = c.sqlite3_close_v2(h);
@@ -1381,15 +1474,15 @@ const LexicalHit = struct {
 
 fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query: []const u8, filter: vector.Filter, limit: usize) ![]Candidate {
     if (limit == 0) return allocator.alloc(Candidate, 0);
-    lock();
-    defer mutex.unlock();
+    const reader = try LexicalReader.acquire();
+    defer reader.release();
     const has_filter = filter.folder_id != null or filter.min_duration_ms != 0 or filter.max_duration_ms != 0 or filter.category != null;
     const predicate = if (has_filter) " AND rowid IN (SELECT id FROM files WHERE (?2 IS NULL OR folder_id=?2) AND duration_ms>=?3 AND (?4=0 OR duration_ms<=?4) AND (?5 IS NULL OR ucs_id=?5))" else "";
     var sql_buf: [1024]u8 = undefined;
     const trigram = comptime std.mem.eql(u8, table, "files_trigram");
     const order = if (trigram) " ORDER BY rank,rowid LIMIT ?6" else " ORDER BY rank";
     const sql = try std.mem.printSentinel(&sql_buf, "SELECT rowid,rank FROM {s} WHERE {s} MATCH ?1{s}{s}", .{ table, table, predicate, order }, 0);
-    const stmt = try prepareLocked(sql);
+    const stmt = try prepareOn(reader.handle, sql);
     defer _ = c.sqlite3_finalize(stmt);
     try bindText(stmt, 1, query);
     if (has_filter) {
@@ -1424,30 +1517,69 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
         // Consume the ENTIRE cutoff tie, retaining the smallest IDs. Native
         // FTS rank ordering avoids a temp sort without nondeterministic cutoffs.
     }
+    if (hits.items.len == 0) return allocator.alloc(Candidate, 0);
     std.mem.sort(LexicalHit, hits.items, {}, LexicalHit.less);
-    const hydrate = try prepareLocked("SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE id=?");
-    defer _ = c.sqlite3_finalize(hydrate);
+    return hydrateLexicalHits(allocator, reader.handle, hits.items);
+}
+
+fn hydrateLexicalHits(allocator: std.mem.Allocator, handle: *c.sqlite3, hits: []const LexicalHit) ![]Candidate {
+    const CHUNK = 64;
     var rows: std.ArrayList(Candidate) = .empty;
     errdefer rows.deinit(allocator);
-    try rows.ensureTotalCapacity(allocator, hits.items.len);
-    for (hits.items) |hit| {
+    try rows.ensureTotalCapacity(allocator, hits.len);
+
+    var chunk_rows: [CHUNK]Candidate = undefined;
+    var chunk_present: [CHUNK]bool = undefined;
+    var offset: usize = 0;
+    while (offset < hits.len) : (offset += CHUNK) {
         try query_cancel.check();
-        _ = c.sqlite3_reset(hydrate);
-        try bindInt(hydrate, 1, hit.file_id);
-        const rc = c.sqlite3_step(hydrate);
-        if (rc == c.SQLITE_DONE) continue;
-        if (rc != c.SQLITE_ROW) return error.StepFailed;
-        var row = try candidateAt(hydrate);
-        row.bm25 = hit.rank;
-        rows.appendAssumeCapacity(row);
+        const batch = hits[offset..@min(offset + CHUNK, hits.len)];
+        @memset(chunk_present[0..batch.len], false);
+        var query_buf: [512]u8 = undefined;
+        var pos: usize = 0;
+        const prefix = "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE id IN (";
+        @memcpy(query_buf[pos..][0..prefix.len], prefix);
+        pos += prefix.len;
+        for (0..batch.len) |i| {
+            if (i > 0) {
+                query_buf[pos] = ',';
+                pos += 1;
+            }
+            query_buf[pos] = '?';
+            pos += 1;
+        }
+        query_buf[pos] = ')';
+        pos += 1;
+        query_buf[pos] = 0;
+        const hydrate = try prepareOn(handle, query_buf[0..pos :0]);
+        defer _ = c.sqlite3_finalize(hydrate);
+        for (batch, 0..) |hit, i| try bindInt(hydrate, @intCast(i + 1), hit.file_id);
+        while (true) {
+            try query_cancel.check();
+            const rc = c.sqlite3_step(hydrate);
+            if (rc == c.SQLITE_DONE) break;
+            if (rc != c.SQLITE_ROW) return error.StepFailed;
+            const row = try candidateAt(hydrate);
+            for (batch, 0..) |hit, i| {
+                if (hit.file_id == row.file_id) {
+                    chunk_rows[i] = row;
+                    chunk_rows[i].bm25 = hit.rank;
+                    chunk_present[i] = true;
+                    break;
+                }
+            }
+        }
+        for (0..batch.len) |i| {
+            if (chunk_present[i]) rows.appendAssumeCapacity(chunk_rows[i]);
+        }
     }
     return rows.toOwnedSlice(allocator);
 }
 
 pub fn exactNameCandidates(allocator: std.mem.Allocator, key: []const u8, filter: vector.Filter, limit: usize) ![]Candidate {
-    lock();
-    defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT f.id,f.folder_id,f.path,f.name,f.duration_ms,f.content_hash,f.search_text,0.0 FROM files f NOT INDEXED WHERE f.id IN (SELECT file_id FROM file_search_keys WHERE name_key=? UNION SELECT file_id FROM file_search_keys WHERE stem_key=?) AND (? IS NULL OR f.folder_id=?) AND f.duration_ms>=? AND (?=0 OR f.duration_ms<=?) AND (?8 IS NULL OR f.ucs_id=?8) ORDER BY f.id LIMIT ?9");
+    const reader = try LexicalReader.acquire();
+    defer reader.release();
+    const stmt = try prepareOn(reader.handle, "SELECT f.id,f.folder_id,f.path,f.name,f.duration_ms,f.content_hash,f.search_text,0.0 FROM files f NOT INDEXED WHERE f.id IN (SELECT file_id FROM file_search_keys WHERE name_key=? UNION SELECT file_id FROM file_search_keys WHERE stem_key=?) AND (? IS NULL OR f.folder_id=?) AND f.duration_ms>=? AND (?=0 OR f.duration_ms<=?) AND (?8 IS NULL OR f.ucs_id=?8) ORDER BY f.id LIMIT ?9");
     defer _ = c.sqlite3_finalize(stmt);
     try bindText(stmt, 1, key);
     try bindText(stmt, 2, key);
@@ -1470,9 +1602,9 @@ pub fn shortTypoTerms(allocator: std.mem.Allocator, token: []const u8) ![][]u8 {
         terms.deinit(allocator);
     }
     if (token.len < 2 or token.len > 24 or !std.ascii.isAlphabetic(token[0]) or token[0] >= 127) return terms.toOwnedSlice(allocator);
-    lock();
-    defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT term FROM files_vocab WHERE term>=? AND term<? AND length(term) BETWEEN ? AND ? ORDER BY doc DESC,term LIMIT 64");
+    const reader = try LexicalReader.acquire();
+    defer reader.release();
+    const stmt = try prepareOn(reader.handle, "SELECT term FROM files_vocab WHERE term>=? AND term<? AND length(term) BETWEEN ? AND ? ORDER BY doc DESC,term LIMIT 64");
     defer _ = c.sqlite3_finalize(stmt);
     const next = [_]u8{token[0] + 1};
     try bindText(stmt, 1, token[0..1]);
@@ -1493,9 +1625,9 @@ pub fn shortTypoTerms(allocator: std.mem.Allocator, token: []const u8) ![][]u8 {
 }
 
 pub fn durationCandidates(allocator: std.mem.Allocator, filter: vector.Filter, limit: usize) ![]Candidate {
-    lock();
-    defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE (?1 IS NULL OR folder_id=?1) AND duration_ms>=?2 AND (?3=0 OR duration_ms<=?3) AND (?4 IS NULL OR ucs_id=?4) ORDER BY name COLLATE NOCASE,id LIMIT ?5");
+    const reader = try LexicalReader.acquire();
+    defer reader.release();
+    const stmt = try prepareOn(reader.handle, "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE (?1 IS NULL OR folder_id=?1) AND duration_ms>=?2 AND (?3=0 OR duration_ms<=?3) AND (?4 IS NULL OR ucs_id=?4) ORDER BY name COLLATE NOCASE,id LIMIT ?5");
     defer _ = c.sqlite3_finalize(stmt);
     try bindOptionalInt(stmt, 1, filter.folder_id);
     try bindInt(stmt, 2, filter.min_duration_ms);

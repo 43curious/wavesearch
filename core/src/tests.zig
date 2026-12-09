@@ -1541,3 +1541,61 @@ test "single-insert publication, subtree-scoped staging, and root-unchanged rete
     try std.testing.expect((try db.lookupFile(0, "/moved-lib/b/hit.wav")) != null);
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
 }
+
+test "lexical reader runs without write mutex, hydrates >64 hits in batches, and supports -term exclusions" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+
+    var files: [72]db.ScannedFile = undefined;
+    var path_bufs: [72][64]u8 = undefined;
+    var name_bufs: [72][32]u8 = undefined;
+    var text_bufs: [72][64]u8 = undefined;
+    for (0..files.len) |i| {
+        const suffix = if (i % 2 == 0) "loop" else "oneshot";
+        const name = std.fmt.bufPrint(&name_bufs[i], "rain_{s}_{d:0>2}.wav", .{ suffix, i }) catch unreachable;
+        const path = std.fmt.bufPrint(&path_bufs[i], "/lib/{s}", .{name}) catch unreachable;
+        const text = std.fmt.bufPrint(&text_bufs[i], "rain {s} {d:0>2}", .{ suffix, i }) catch unreachable;
+        files[i] = .{
+            .path = path,
+            .relative_path = name,
+            .name = name,
+            .search_text = text,
+            .duration_ms = 1000,
+            .content_hash = @intCast(i + 1),
+            .file_size = 100,
+            .mtime_ns = 100,
+        };
+    }
+    try db.applyFolderIndex(1, &files);
+
+    // Batched hydration across >64 hits returns all 72 files.
+    var rows: [80]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 72), try search.search(allocator, "rain", 1, &rows, rows.len));
+
+    // -term exclusion filters out matching tokens in lexical, duration, and hybrid searches.
+    try std.testing.expectEqual(@as(usize, 36), try search.search(allocator, "rain -loop", 1, &rows, rows.len));
+    for (rows[0..36]) |row| {
+        try std.testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(&row.name, 0), "loop") == null);
+    }
+    try std.testing.expectEqual(@as(usize, 36), try search.search(allocator, ">0.5s -loop", 1, &rows, rows.len));
+
+    // Semantic channel also honors -term exclusions.
+    _ = try db.embeddings.setSemanticModel("test/excl", 2);
+    const loop_file = (try db.inspectFile("rain_loop_00.wav")).?;
+    const shot_file = (try db.inspectFile("rain_oneshot_01.wav")).?;
+    try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(loop_file.id), loop_file.content_hash, &.{ 1, 0 });
+    try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(shot_file.id), shot_file.content_hash, &.{ 1, 0 });
+    try std.testing.expectEqual(@as(usize, 36), try search.searchWithEmbedding(allocator, "rain -loop", &.{ 1, 0 }, 1, &rows, rows.len));
+    for (rows[0..36]) |row| {
+        try std.testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(&row.name, 0), "loop") == null);
+    }
+
+    // Lexical queries use the dedicated read-only WAL connection and do not
+    // deadlock when the primary write connection mutex is held.
+    db.lock();
+    defer db.mutex.unlock();
+    const hits = try db.unicodeCandidates(allocator, "\"rain\"*", .{ .folder_id = 1 }, 10);
+    defer allocator.free(hits);
+    try std.testing.expectEqual(@as(usize, 10), hits.len);
+}

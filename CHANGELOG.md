@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Lexical, duration/category, and hybrid searches support `-term` exclusions
+  (for example, `rain -loop`), and lexical FTS5/name/typo/duration queries run
+  on a dedicated read-only WAL connection with 64-row batched `IN` hydration
+  and trigram fallback gated to low-hit queries (#35).
 - Semantic search understands Spanish queries: a query with Spanish words is
   embedded as an English prompt built from a sound vocabulary, since the CLAP
   text model is English-only. On a held-out 50-category ESC-50 set, Spanish
