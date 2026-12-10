@@ -866,12 +866,15 @@ pub fn packSemanticBlocks() !usize {
 pub fn packSemanticBlocksLocked() !usize {
     const h = try db.handleLocked();
     const model = blk: {
-        const stmt = try db.prepareOn(h, "SELECT m.id,m.dimension FROM semantic_state s JOIN embedding_models m ON m.id=s.active_model_id WHERE s.singleton=1 AND NOT EXISTS(SELECT 1 FROM pending_embeddings p WHERE p.model_id=m.id)");
+        const stmt = try db.prepareOn(h, "SELECT m.id,m.dimension FROM semantic_state s JOIN embedding_models m ON m.id=s.active_model_id WHERE s.singleton=1");
         defer _ = c.sqlite3_finalize(stmt);
         if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return 0;
         break :blk .{ .id = c.sqlite3_column_int64(stmt, 0), .stride = @as(usize, @intCast(c.sqlite3_column_int64(stmt, 1))) + 8 };
     };
-    const next = try db.prepareOn(h, "SELECT block_no FROM semantic_sq8_dirty WHERE model_id=? ORDER BY block_no LIMIT 1");
+    // Pack each block once its own file range has no pending embeddings, so
+    // long refinement runs pack finished blocks without repacking a block per
+    // new embedding. Dirty blocks are served by the row scan meanwhile.
+    const next = try db.prepareOn(h, std.fmt.comptimePrint("SELECT d.block_no FROM semantic_sq8_dirty d WHERE d.model_id=?1 AND NOT EXISTS(SELECT 1 FROM pending_embeddings p WHERE p.model_id=?1 AND p.file_id>=d.block_no*{d} AND p.file_id<(d.block_no+1)*{d}) ORDER BY d.block_no LIMIT 1", .{ semantic_blocks.BLOCK_FILES, semantic_blocks.BLOCK_FILES }));
     defer _ = c.sqlite3_finalize(next);
     const rows = try db.prepareOn(h, "SELECT e.file_id,f.content_hash,e.code FROM semantic_sq8 e CROSS JOIN files f ON f.id=e.file_id WHERE e.model_id=?1 AND e.file_id>=?2 AND e.file_id<?3 AND e.source_content_hash=f.content_hash ORDER BY e.file_id");
     defer _ = c.sqlite3_finalize(rows);
@@ -1259,12 +1262,22 @@ test "packed SQ8 blocks match exact retrieval and never serve stale codes" {
     try std.testing.expectEqual(@as(i32, 10), updated[0].file_id);
 
     // A source change invalidates the embedding and queues the file again,
-    // which defers packing.
+    // which defers packing its block only.
     try db.execLocked("UPDATE files SET content_hash=-1 WHERE id=10;");
     try std.testing.expectEqual(@as(usize, 0), try packSemanticBlocks());
     const changed = try Check.packedMatchesExact(allocator, &near, true);
     defer allocator.free(changed);
     try std.testing.expect(!Check.contains(changed, 10));
+    try upsertSemanticEmbedding(allocator, 2000, 2000, &near);
+    try std.testing.expectEqual(@as(usize, 1), try packSemanticBlocks());
+    {
+        // Only the block holding the re-queued file stays dirty.
+        const dirty = try db.prepareOn(try db.handleLocked(), "SELECT group_concat(block_no) FROM semantic_sq8_dirty");
+        defer _ = c.sqlite3_finalize(dirty);
+        try std.testing.expectEqual(c.SQLITE_ROW, c.sqlite3_step(dirty));
+        try std.testing.expectEqualStrings("0", columnBytes(dirty, 0));
+    }
+    allocator.free(try Check.packedMatchesExact(allocator, &near, true));
     try db.execLocked("DELETE FROM files WHERE id IN (10,4096);");
     try std.testing.expectEqual(@as(usize, 2), try packSemanticBlocks());
     const removed = try Check.packedMatchesExact(allocator, &query, true);

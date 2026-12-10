@@ -57,6 +57,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Packed SQ8 semantic blocks are rebuilt during long refinement runs: a dirty
+  block packs once its own 1,024-file range has no pending embeddings, instead
+  of waiting until the whole semantic queue is empty (#36).
 - Loading the CLAP provider opens only the text encoder; the audio encoder's
   ONNX session opens on the first audio inference, so search-only use (such as
   a fully refined library) no longer keeps it resident. Audio model contract
