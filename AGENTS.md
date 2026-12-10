@@ -95,6 +95,9 @@ against the implementation before relying on them.
   retain the previous bundle when repairing. Open artifacts and checksum receipts
   in nonblocking mode and check the opened descriptor is a regular file before
   reading. See [model setup](core/models/README.md).
+- Core-decoded formats are listed in `search.zig` `AUDIO_EXTENSIONS`,
+  `clap_audio.isBuiltInAudioPath`, `catalog_embeddings.built_in_path_sql` and
+  the example-search list in `SearchRequest.swift`; change them together.
 - Compressed library files are refined from host-decoded PCM through
   `clap_audio.PcmStream`, which must stay byte-identical to the core's WAV/AIFF
   fingerprint and CLAP window readers. See
