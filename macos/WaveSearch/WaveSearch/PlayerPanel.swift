@@ -576,10 +576,16 @@ struct AudioFileMetadata: Sendable, Equatable {
 }
 
 @MainActor
-final class AudioMetadataStore: ObservableObject {
+final class AudioMetadataSignal: ObservableObject {}
+
+@MainActor
+final class AudioMetadataStore {
     static let shared = AudioMetadataStore()
 
-    @Published private(set) var values: [String: AudioFileMetadata] = [:]
+    /// Not published: each row observes only its own path's signal, so one
+    /// completion redraws one row instead of every visible row.
+    private(set) var values: [String: AudioFileMetadata] = [:]
+    private let signals = NSMapTable<NSString, AudioMetadataSignal>.strongToWeakObjects()
     private var pending: [String: (file: SoundFile, generation: UInt64, token: UUID)] = [:]
     private var inFlight = 0
     private var signatures: [String: WaveformSourceSignature] = [:]
@@ -589,6 +595,19 @@ final class AudioMetadataStore: ObservableObject {
 
     init(inspect: @escaping @Sendable (String) -> AudioFileMetadata = { AudioFileMetadata.inspect(path: $0) }) {
         inspectSource = inspect
+    }
+
+    /// The change signal for `path`, shared by every view showing that path
+    /// and released with the last of them.
+    func signal(for path: String) -> AudioMetadataSignal {
+        if let signal = signals.object(forKey: path as NSString) { return signal }
+        let signal = AudioMetadataSignal()
+        signals.setObject(signal, forKey: path as NSString)
+        return signal
+    }
+
+    private func changed(_ path: String) {
+        signals.object(forKey: path as NSString)?.objectWillChange.send()
     }
 
     func metadata(for file: SoundFile) -> AudioFileMetadata? {
@@ -625,17 +644,23 @@ final class AudioMetadataStore: ObservableObject {
             pending.removeValue(forKey: path)
             recent.removeAll { $0 == path }
             if let entry = result ?? nil {
-                signatures[path] = entry.0
-                if values[path] != entry.1 { values[path] = entry.1 }
+                // A new signature can change `metadata(for:)` for an equal value.
+                if signatures[path] != entry.0 || values[path] != entry.1 {
+                    signatures[path] = entry.0
+                    values[path] = entry.1
+                    changed(path)
+                }
                 recent.append(path)
                 if recent.count > capacity {
                     let expired = recent.removeFirst()
                     values.removeValue(forKey: expired)
                     signatures.removeValue(forKey: expired)
+                    changed(expired)
                 }
-            } else {
-                if values[path] != nil { values.removeValue(forKey: path) }
+            } else if values[path] != nil || signatures[path] != nil {
+                values.removeValue(forKey: path)
                 signatures.removeValue(forKey: path)
+                changed(path)
             }
         }
     }

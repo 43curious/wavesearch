@@ -642,7 +642,14 @@ private struct ResultRow: View {
     let file: SoundFile
     let isSelected: Bool
     @EnvironmentObject private var store: AppStore
-    @ObservedObject private var metadataStore = AudioMetadataStore.shared
+    @ObservedObject private var metadataSignal: AudioMetadataSignal
+    private let metadataStore = AudioMetadataStore.shared
+
+    init(file: SoundFile, isSelected: Bool) {
+        self.file = file
+        self.isSelected = isSelected
+        _metadataSignal = ObservedObject(wrappedValue: AudioMetadataStore.shared.signal(for: file.path))
+    }
 
     private var metadata: AudioFileMetadata? {
         metadataStore.metadata(for: file)

@@ -134,12 +134,12 @@ Keep fast/deep indexing and unchanged-file reuse. Fast sampling reduces per-file
 
 ## F. Bound row metadata inspection
 
-**Historical evidence:** the original `AudioMetadataStore` retained every inspected path indefinitely and started detached work per unseen file. The current host has a 256-entry cache and a 32-worker admission ceiling; schema 16 also serves validated catalog headers before native fallback. Visible rows still observe the whole dictionary.
+**Historical evidence:** the original `AudioMetadataStore` retained every inspected path indefinitely and started detached work per unseen file. The current host has a 256-entry cache and a 32-worker admission ceiling; schema 16 also serves validated catalog headers before native fallback. Each visible row observes only a weakly held per-path `AudioMetadataSignal`, so a completion redraws one row.
 
 - [x] Persist sample rate, channel count, bit depth and encoding during indexing, with an additive catalog lookup and explicit unknown fields.
 - [x] Use a bounded, source-signature-keyed host fallback cache for formats needing AVFoundation.
 - [ ] Bound metadata inspection concurrency and stop obsolete work after rows disappear.
-- [ ] Narrow observation to relevant values rather than publishing a global dictionary on every insertion.
+- [x] Narrow observation to relevant values rather than publishing a global dictionary on every insertion.
 
 Opening source audio during scrolling should be a fallback, not the normal path.
 

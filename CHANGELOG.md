@@ -56,7 +56,9 @@ explicitly assigned. Entries describe changes, not planned features.
   rotated, and runs the 7 independent headless Swift runtime checks in parallel
   via `scripts/run-headless-swift-checks.sh`.
 - macOS `AudioMetadataStore` skips the second `stat` on matching signatures and
-  suppresses redundant `@Published` writes, `ResultRow` computes
+  no longer publishes its whole cache: each `ResultRow` observes a per-path
+  signal, so one of up to 32 concurrent metadata completions redraws one row
+  instead of every visible row. `ResultRow` computes
   `libraryLocation` once using fast prefix matching, `WaveformView` computes
   its envelope identity once per tick, `BackgroundRefinementCoordinator` probes
   IOKit power sources off `@MainActor`, and `AppStore` skips unchanged

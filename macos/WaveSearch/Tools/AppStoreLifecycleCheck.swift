@@ -1138,8 +1138,18 @@ struct AppStoreLifecycleCheck {
         changed[24] = 128; changed[25] = 62 // 16 kHz, with corresponding PCM byte rate.
         changed[28] = 0; changed[29] = 125
         try Data(changed).write(to: last.url)
+        // A completion notifies only views of its own path.
+        let lastSignal = metadata.signal(for: last.path)
+        let otherSignal = metadata.signal(for: inspected[inspected.count - 2].path)
+        var lastChanges = 0
+        var otherChanges = 0
+        let signalSubscriptions = [lastSignal.objectWillChange.sink { lastChanges += 1 },
+                                   otherSignal.objectWillChange.sink { otherChanges += 1 }]
         metadata.load(last)
         while metadata.metadata(for: last)?.sampleRate != 16000 { await Task.yield() }
+        precondition(lastChanges == 1 && otherChanges == 0, "Metadata completion redrew unrelated rows")
+        precondition(metadata.signal(for: last.path) === lastSignal, "Rows of one path did not share a signal")
+        _ = signalSubscriptions
         let newIdentity = SoundFile(id: last.id, folderId: last.folderId, path: last.path, name: last.name, durationMs: 1, contentHash: 99999)
         precondition(metadata.metadata(for: newIdentity) == nil, "Metadata crossed source identities")
         metadata.load(newIdentity)
