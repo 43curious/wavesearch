@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.."
 
 LOGS="$(mktemp -d "${TMPDIR:-/tmp}/wavesearch-runtime-logs.XXXXXX")"
 trap 'rm -rf "$LOGS"' EXIT
+# Build the shared check executable once before the scripts run in parallel.
+WS_SWIFT_CHECKS="$(bash scripts/build-swift-checks.sh)"
+export WS_SWIFT_CHECKS
 
 SCRIPTS=(
     scripts/test-swift-build.sh

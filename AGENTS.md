@@ -146,7 +146,9 @@ fetches the checksum-verified pin when `RUNNER_TEMP`, `GITHUB_PATH` and
   window/Settings interaction; local `make check` still includes both.
   If Xcode project initialization fails, `make check-macos-runtime` rebuilds the
   core and compiles/links all Swift sources before running headless checks;
-  it does not validate the app bundle. Lifecycle checks always cover controlled
+  it does not validate the app bundle. The lifecycle, installer, watcher and
+  preview-inspection scripts share one cached build (`scripts/build-swift-checks.sh`);
+  add new headless checks there as subcommands. Lifecycle checks always cover controlled
   playback; lifecycle flags `--native-audio --native-codecs --native-pasteboard`
   require output, ALAC and pasteboard services (see the CI reference).
 - Before committing code, run `make check` for the repository's full check

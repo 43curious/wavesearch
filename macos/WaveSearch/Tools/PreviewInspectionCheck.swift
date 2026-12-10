@@ -14,7 +14,6 @@ nonisolated final class InspectionGate: @unchecked Sendable {
     func unblock() { release.signal() }
 }
 
-@main
 struct PreviewInspectionCheck {
     @MainActor
     static func main() async throws {

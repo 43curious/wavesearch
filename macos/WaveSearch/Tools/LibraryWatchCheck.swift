@@ -43,7 +43,6 @@ nonisolated private final class MetadataInspections: @unchecked Sendable {
     }
 }
 
-@main
 struct LibraryWatchCheck {
     @MainActor static func main() async throws {
         if CommandLine.arguments.contains("--native") {
@@ -481,16 +480,17 @@ struct LibraryWatchCheck {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wavesearch-native-events-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        var observed = false
+        final class Observed { var value = false }
+        let observed = Observed()
         guard let stop = LibraryWatchSource.live.start([root.path], { event in
-            Task { @MainActor in if event.requiresFullScan || !event.paths.isEmpty { observed = true } }
+            Task { @MainActor in if event.requiresFullScan || !event.paths.isEmpty { observed.value = true } }
         }) else {
             FileHandle.standardError.write(Data("FAIL: FSEvents unavailable on this host\n".utf8))
             exit(2)
         }
         defer { stop() }
         try Data([0]).write(to: root.appendingPathComponent("AIRBlow_new.wav"))
-        await until { observed }
+        await until { observed.value }
         print("PASS: native FSEvents delivered a disposable audio-file change")
     }
 }

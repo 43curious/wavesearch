@@ -488,9 +488,9 @@ The app lifecycle check always exercises the real preview controller through a
 controlled transport clock: blocked/rapid replacement, Return during preparation,
 cancellation by pause, selected-range stopping/looping, full-file looping, 2×
 preview, rejected playback starts, autoplay preference persistence and shutdown
-draining. It repeats the playback scenario with disposable silent WAVs and real
-the native pitch transport when CoreAudio exposes a default output device; otherwise it prints
-an explicit skip. `bash scripts/test-app-lifecycle.sh --preview-only --native-audio`
+draining. It repeats the playback scenario with disposable silent WAVs and the real
+native pitch transport only with `--native-audio`; otherwise it prints an
+explicit skip. `bash scripts/test-app-lifecycle.sh --preview-only --native-audio`
 requires native playback and fails if output is unavailable. A controlled-clock
 pass does not establish native output, audible latency or device behavior.
 The native window check

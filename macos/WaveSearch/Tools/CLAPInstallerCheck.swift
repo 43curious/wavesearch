@@ -9,7 +9,6 @@ private actor DownloadProbe {
     func record() { calls += 1 }
 }
 
-@main
 struct CLAPInstallerCheck {
     nonisolated static func sha(_ bytes: Data) -> String { SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }
 

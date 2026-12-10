@@ -113,6 +113,14 @@ same headless scripts. It is useful when `xcodebuild` cannot initialize a projec
 It does not process asset catalogs, validate signing or build an application
 bundle. `make check` and the CI headless target retain the Xcode app build.
 
+The lifecycle, installer, watcher and preview-inspection scripts run subcommands
+of one check executable that `scripts/build-swift-checks.sh` builds from the app
+sources and `macos/WaveSearch/Tools/HeadlessChecks.swift`. Builds are cached in
+`$TMPDIR/wavesearch-swift-checks` by the hash of their sources, compiler and core
+library, and the headless runner builds it once before running scripts in
+parallel. It uses complete concurrency checking and warnings as errors, except
+that SDK deprecations stay warnings; `test-swift-build.sh` enforces those.
+
 The localization script also compiles production code into a disposable resource
 bundle, validates compiler-extracted strings/format types, and runs native plural,
 error and locale checks in English and Spanish. This does not replace
@@ -120,8 +128,9 @@ error and locale checks in English and Spanish. This does not replace
 
 Lifecycle checks always exercise the real preview controller through a controlled
 transport clock, including replacement, cancellation, range/rate/loop bounds and
-rejected playback starts. CoreAudio output runs additionally when a default output
-device exists. External-example checks use ALAC when CoreAudio advertises an
+rejected playback starts. CoreAudio output runs only with `--native-audio`: a
+device that exists but does not render makes AVFoundation raise an exception
+that would abort the suite. External-example checks use ALAC when CoreAudio advertises an
 encoder and decoder; otherwise they use PCM CAF and explicitly report the missing
 ALAC coverage. CAF always exercises host decoding and the interleaved-PCM search
 API, separately from core WAV file search. Checks also cover Unicode paths,

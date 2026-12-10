@@ -52,7 +52,6 @@ private nonisolated final class Events: @unchecked Sendable {
     func count(_ entry: String) -> Int { values.filter { $0 == entry }.count }
 }
 
-@main
 struct AppStoreLifecycleCheck {
     private static let suite = "WaveSearch-Lifecycle-Check-\(UUID().uuidString)"
     private static let preferences = UserDefaults(suiteName: suite)!
@@ -378,6 +377,13 @@ struct AppStoreLifecycleCheck {
 
     private static func previewPlaybackChecks() async throws {
         try await selectionAuditioning(native: false)
+        // A present but non-rendering device makes AVFoundation raise an
+        // Objective-C exception that aborts the whole suite, so native output
+        // runs only when requested.
+        guard CommandLine.arguments.contains("--native-audio") else {
+            print("SKIP: native preview playback; use --native-audio on a Mac whose output device renders")
+            return
+        }
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
@@ -386,12 +392,8 @@ struct AppStoreLifecycleCheck {
         let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
         guard status == noErr, device != kAudioObjectUnknown else {
             let message = "Native audio output unavailable (CoreAudio status=\(status), default device=\(device))"
-            if CommandLine.arguments.contains("--native-audio") {
-                FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
-                exit(2)
-            }
-            print("SKIP: \(message); use --native-audio on a Mac with an output device")
-            return
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
+            exit(2)
         }
         try await selectionAuditioning(native: true)
     }

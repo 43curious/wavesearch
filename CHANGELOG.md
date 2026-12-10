@@ -82,6 +82,11 @@ explicitly assigned. Entries describe changes, not planned features.
   instead of keeping a Swift copy; the background refinement coordinator's
   file is now `BackgroundRefinementCoordinator.swift`, without the old
   `WaveformBackgroundCoordinator` alias (#46).
+- The lifecycle, CLAP installer, library-watching and preview-inspection checks
+  are subcommands of one executable that `scripts/build-swift-checks.sh` builds
+  once and caches, instead of each script compiling the app sources. Native
+  preview playback runs only with `--native-audio`, so a Mac whose output device
+  exists but does not render no longer aborts the lifecycle suite (#48).
 
 - BWF `bext` origination dates and times, and originator references that are
   only numeric/hex IDs, no longer enter search text, so queries such as `2031`
