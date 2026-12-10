@@ -175,15 +175,17 @@ A cap of 128 full query verifications does **not** bound posting enumeration, ca
 - [ ] Probe rare selectors first, with explicit limits on postings visited, unique candidates retained, and total work per request.
 - [ ] Maintain bounded top-K candidates before expensive verification; measure recall against the existing algorithm.
 - [ ] Fetch reference fingerprints in batches and reuse statements.
+- [x] Bound main-connection lock hold during candidate lookup: the lock is released between selectors (at most 27 posting probes per hold), and a catalog close or reopen in the gap aborts the lookup.
+- [ ] Measure whether `ORDER BY file_id LIMIT remaining` posting reads bias recall toward older files once the posting budget runs low, before changing their order or per-probe share.
 - [ ] Review fingerprint/edge publication, currently separate transactions, for safe bounded batching and recovery. Keep decoding and comparisons outside write transactions.
 
 ## J. Treat model and database resources as explicit budgets
 
 ### Duplicate inference on concurrent cache misses
 
-`clap_provider.zig` already has a bounded **32-entry query-embedding cache**. Concurrent misses for the same query can nevertheless both infer before insertion deduplicates the entries. `onnx_bridge.c` serializes inference with a session mutex, so duplicated work can become queued latency.
+`clap_provider.zig` has a bounded **32-entry LRU query-embedding cache** keyed by normalized text. Cache misses run under one text-inference mutex and recheck the cache inside it, so concurrent misses for the same query share one inference.
 
-- [ ] Add single-flight inference: concurrent callers share one in-progress computation, with independent cancellation/lifetime rules.
+- [x] Add single-flight inference: concurrent callers share one in-progress computation, with independent cancellation/lifetime rules.
 - [ ] Do not propose an unbounded or simply larger embedding cache as the primary fix.
 - [ ] Benchmark uncached inference separately from lexical retrieval and vector scanning.
 

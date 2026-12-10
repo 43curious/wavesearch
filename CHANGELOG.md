@@ -57,6 +57,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Acoustic candidate lookup releases the main catalog lock between selectors
+  (at most 27 posting queries per hold) instead of holding it across up to
+  2,592, so background writes and UI reads interleave with example searches
+  and fingerprint indexing (#36).
 - Packed SQ8 semantic blocks are rebuilt during long refinement runs: a dirty
   block packs once its own 1,024-file range has no pending embeddings, instead
   of waiting until the whole semantic queue is empty (#36).

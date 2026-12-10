@@ -254,6 +254,8 @@ pub fn fingerprintCandidateIdsWithStats(allocator: std.mem.Allocator, algorithm_
     if (limit == 0 or selector_list.len == 0) return allocator.alloc(i32, 0);
     db.lock();
     defer db.mutex.unlock();
+    const handle = try db.handleLocked();
+    const serial = db.connection_serial;
     const Probe = struct { hash: u32, df: u64 };
     const Selector = struct { hash: u32, df: u64 = 0, max_df: u64 = 0, probes: [27]Probe = undefined, count: usize = 0 };
     var selectors: [fingerprint.SELECTOR_COUNT]Selector = undefined;
@@ -356,6 +358,15 @@ pub fn fingerprintCandidateIdsWithStats(allocator: std.mem.Allocator, algorithm_
                     score.value_ptr.* +|= weight;
                 }
             }
+            // Hold the main connection for one selector's 27 probes at most,
+            // so background writes and UI reads interleave. Candidates are
+            // approximate; verification rereads fingerprints exactly.
+            db.mutex.unlock();
+            std.Thread.yield() catch {};
+            db.lock();
+            // A close/reopen in the gap leaves these statements on a zombie connection.
+            const current = db.handleLocked() catch return error.ConcurrentCatalogChange;
+            if (current != handle or db.connection_serial != serial) return error.ConcurrentCatalogChange;
         }
     }
     stats.capped = stats.capped or stats.postings_read == FINGERPRINT_POSTING_BUDGET;
