@@ -27,6 +27,7 @@ extern "C" {
 #define WS_CAP_FILE_LOOKUP       (UINT64_C(1) << 6)
 #define WS_CAP_HOST_AUDIO        (UINT64_C(1) << 13)
 #define WS_CAP_SUBTREE_SCAN      (UINT64_C(1) << 14)
+#define WS_CAP_REFINEMENT_POLICY (UINT64_C(1) << 15)
 // Allocation-free, thread-safe, valid before init and after deinit. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -250,6 +251,91 @@ int ws_operation_status(WSOperationStatus *out);
 // a step-count bound, not a wall-clock guarantee. Caller owns/synchronizes cursor.
 // Does not require ws_init; a null cursor returns 0.
 uint32_t ws_refinement_next_queue(uint32_t *cursor, uint32_t ready_mask);
+
+// WS_CAP_REFINEMENT_POLICY: portable admission policy, sliding-window ETA
+// estimator, and unified queue-status snapshot shared across all frontends.
+#define WS_REFINEMENT_POLICY_VERSION 1u
+#define WS_REFINEMENT_MODE_FAST_ONLY 0u
+#define WS_REFINEMENT_MODE_BALANCED  1u
+#define WS_REFINEMENT_MODE_COMPLETE  2u
+
+#define WS_REFINEMENT_FLAG_USER_PAUSED           (1u << 0)
+#define WS_REFINEMENT_FLAG_METADATA_SCANNING     (1u << 1)
+#define WS_REFINEMENT_FLAG_SEARCHING             (1u << 2)
+#define WS_REFINEMENT_FLAG_PLAYING               (1u << 3)
+#define WS_REFINEMENT_FLAG_SELECTED_ANALYSIS     (1u << 4)
+#define WS_REFINEMENT_FLAG_THERMAL_CONSTRAINED   (1u << 5)
+#define WS_REFINEMENT_FLAG_MEMORY_CONSTRAINED    (1u << 6)
+#define WS_REFINEMENT_FLAG_LOW_POWER_MODE        (1u << 7)
+#define WS_REFINEMENT_FLAG_ON_BATTERY            (1u << 8)
+#define WS_REFINEMENT_FLAG_HAS_AVAILABLE_LIBRARY (1u << 9)
+
+#define WS_REFINEMENT_BLOCKER_NONE                0u
+#define WS_REFINEMENT_BLOCKER_FAST_ONLY           1u
+#define WS_REFINEMENT_BLOCKER_USER_PAUSED         2u
+#define WS_REFINEMENT_BLOCKER_METADATA_SCAN       3u
+#define WS_REFINEMENT_BLOCKER_SEARCH              4u
+#define WS_REFINEMENT_BLOCKER_PLAYBACK            5u
+#define WS_REFINEMENT_BLOCKER_SELECTED_ANALYSIS   6u
+#define WS_REFINEMENT_BLOCKER_THERMAL_PRESSURE    7u
+#define WS_REFINEMENT_BLOCKER_MEMORY_PRESSURE     8u
+#define WS_REFINEMENT_BLOCKER_LOW_POWER_MODE      9u
+#define WS_REFINEMENT_BLOCKER_BATTERY_POWER      10u
+#define WS_REFINEMENT_BLOCKER_WAITING_FOR_IDLE   11u
+#define WS_REFINEMENT_BLOCKER_NO_LIBRARIES       12u
+
+typedef struct {
+    uint32_t struct_size;
+    uint32_t version;
+    uint32_t mode;
+    uint32_t flags;
+    double idle_seconds;
+} WSRefinementPolicyInput;
+
+typedef struct {
+    uint32_t struct_size;
+    uint32_t version;
+    uint32_t blocker;
+    uint32_t idle_seconds_remaining;
+} WSRefinementPolicyDecision;
+
+// Allocation-free, thread-safe, valid before ws_init. Returns 0 or -1 on
+// invalid arguments/size/version/mode.
+int ws_refinement_policy_evaluate_v1(const WSRefinementPolicyInput *input,
+                                     WSRefinementPolicyDecision *out);
+
+typedef struct WSRefinementEstimator WSRefinementEstimator;
+WSRefinementEstimator *ws_refinement_estimator_create(void);
+void ws_refinement_estimator_destroy(WSRefinementEstimator *estimator);
+void ws_refinement_estimator_record(WSRefinementEstimator *estimator,
+                                    uint32_t queue, int64_t items,
+                                    double seconds);
+// Returns 1 when an estimate is ready, 0 while learning (<3 samples), or -1 on
+// invalid arguments.
+int ws_refinement_estimator_seconds_per_item(
+    const WSRefinementEstimator *estimator, uint32_t queue,
+    double *out_seconds_per_item);
+
+#define WS_REFINEMENT_STATUS_VERSION 1u
+typedef struct {
+    uint32_t struct_size;
+    uint32_t version;
+    int64_t waveform_ready;
+    int64_t waveform_pending;
+    int64_t waveform_failed;
+    int64_t acoustic_ready;
+    int64_t acoustic_pending;
+    int64_t acoustic_failed;
+    int64_t semantic_ready;
+    int64_t semantic_pending;
+    int64_t semantic_failed;
+    uint32_t waveform_work_pending;
+    uint32_t semantic_available;
+} WSRefinementStatus;
+
+// Single-call unified refinement queue status across waveforms, acoustic
+// fingerprints, and semantic embeddings. Returns 0 or -1 on error.
+int ws_refinement_status_v1(WSRefinementStatus *out);
 
 // Run SQLite, foreign-key, FTS, vector, and fingerprint consistency checks.
 int ws_integrity_check(uint32_t flags, WSIntegrityReport *out);

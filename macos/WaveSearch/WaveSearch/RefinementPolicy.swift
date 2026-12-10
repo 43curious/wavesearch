@@ -122,22 +122,48 @@ nonisolated enum RefinementPolicy {
     static let balancedIdleSeconds: TimeInterval = 30
 
     static func blocker(for input: RefinementPolicyInput) -> RefinementBlocker? {
-        if input.mode == .fastOnly { return .fastOnly }
-        if input.userPaused { return .userPaused }
-        if input.metadataScanning { return .metadataScan }
-        if input.searching { return .search }
-        if input.playing { return .playback }
-        if input.selectedAnalysis { return .selectedAnalysis }
-        if input.thermalConstrained { return .thermalPressure }
-        if input.memoryConstrained { return .memoryPressure }
-        if !input.hasAvailableLibraries { return .noAvailableLibraries }
-        guard input.mode == .balanced else { return nil }
-        if input.lowPowerMode { return .lowPowerMode }
-        if input.onBattery { return .batteryPower }
-        if input.idleSeconds < balancedIdleSeconds {
-            return .waitingForIdle(secondsRemaining: max(1, Int(ceil(balancedIdleSeconds - input.idleSeconds))))
+        var rawInput = WSRefinementPolicyInput()
+        rawInput.struct_size = UInt32(MemoryLayout<WSRefinementPolicyInput>.size)
+        rawInput.version = UInt32(WS_REFINEMENT_POLICY_VERSION)
+        rawInput.mode = switch input.mode {
+        case .fastOnly: UInt32(WS_REFINEMENT_MODE_FAST_ONLY)
+        case .balanced: UInt32(WS_REFINEMENT_MODE_BALANCED)
+        case .complete: UInt32(WS_REFINEMENT_MODE_COMPLETE)
         }
-        return nil
+        var flags: UInt32 = 0
+        if input.userPaused { flags |= UInt32(WS_REFINEMENT_FLAG_USER_PAUSED) }
+        if input.metadataScanning { flags |= UInt32(WS_REFINEMENT_FLAG_METADATA_SCANNING) }
+        if input.searching { flags |= UInt32(WS_REFINEMENT_FLAG_SEARCHING) }
+        if input.playing { flags |= UInt32(WS_REFINEMENT_FLAG_PLAYING) }
+        if input.selectedAnalysis { flags |= UInt32(WS_REFINEMENT_FLAG_SELECTED_ANALYSIS) }
+        if input.thermalConstrained { flags |= UInt32(WS_REFINEMENT_FLAG_THERMAL_CONSTRAINED) }
+        if input.memoryConstrained { flags |= UInt32(WS_REFINEMENT_FLAG_MEMORY_CONSTRAINED) }
+        if input.lowPowerMode { flags |= UInt32(WS_REFINEMENT_FLAG_LOW_POWER_MODE) }
+        if input.onBattery { flags |= UInt32(WS_REFINEMENT_FLAG_ON_BATTERY) }
+        if input.hasAvailableLibraries { flags |= UInt32(WS_REFINEMENT_FLAG_HAS_AVAILABLE_LIBRARY) }
+        rawInput.flags = flags
+        rawInput.idle_seconds = input.idleSeconds
+
+        var decision = WSRefinementPolicyDecision()
+        decision.struct_size = UInt32(MemoryLayout<WSRefinementPolicyDecision>.size)
+        guard ws_refinement_policy_evaluate_v1(&rawInput, &decision) == 0 else { return .fastOnly }
+        switch decision.blocker {
+        case UInt32(WS_REFINEMENT_BLOCKER_NONE): return nil
+        case UInt32(WS_REFINEMENT_BLOCKER_FAST_ONLY): return .fastOnly
+        case UInt32(WS_REFINEMENT_BLOCKER_USER_PAUSED): return .userPaused
+        case UInt32(WS_REFINEMENT_BLOCKER_METADATA_SCAN): return .metadataScan
+        case UInt32(WS_REFINEMENT_BLOCKER_SEARCH): return .search
+        case UInt32(WS_REFINEMENT_BLOCKER_PLAYBACK): return .playback
+        case UInt32(WS_REFINEMENT_BLOCKER_SELECTED_ANALYSIS): return .selectedAnalysis
+        case UInt32(WS_REFINEMENT_BLOCKER_THERMAL_PRESSURE): return .thermalPressure
+        case UInt32(WS_REFINEMENT_BLOCKER_MEMORY_PRESSURE): return .memoryPressure
+        case UInt32(WS_REFINEMENT_BLOCKER_LOW_POWER_MODE): return .lowPowerMode
+        case UInt32(WS_REFINEMENT_BLOCKER_BATTERY_POWER): return .batteryPower
+        case UInt32(WS_REFINEMENT_BLOCKER_WAITING_FOR_IDLE):
+            return .waitingForIdle(secondsRemaining: Int(decision.idle_seconds_remaining))
+        case UInt32(WS_REFINEMENT_BLOCKER_NO_LIBRARIES): return .noAvailableLibraries
+        default: return nil
+        }
     }
 }
 

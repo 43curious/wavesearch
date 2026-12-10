@@ -55,7 +55,7 @@ pub export fn ws_capabilities() u64 {
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
         c.WS_CAP_EXTERNAL_SEMANTIC | c.WS_CAP_CLAP |
-        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN;
+        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY;
 }
 
 fn lockMutations() void {
@@ -99,6 +99,115 @@ pub export fn ws_deinit() void {
 
 pub export fn ws_refinement_next_queue(cursor: ?*u32, ready_mask: u32) u32 {
     return refinement_schedule.next(cursor orelse return 0, ready_mask);
+}
+
+pub export fn ws_refinement_policy_evaluate_v1(input: ?*const @import("c").WSRefinementPolicyInput, out: ?*@import("c").WSRefinementPolicyDecision) c_int {
+    const c = @import("c");
+    const inp = input orelse {
+        setLastErrorMessage("NullPolicyInput");
+        return -1;
+    };
+    const dst = out orelse {
+        setLastErrorMessage("NullPolicyDecision");
+        return -1;
+    };
+    if (inp.struct_size != @sizeOf(c.WSRefinementPolicyInput) or inp.version != c.WS_REFINEMENT_POLICY_VERSION) {
+        setLastErrorMessage("InvalidPolicyInputVersion");
+        return -1;
+    }
+    if (dst.struct_size < @sizeOf(c.WSRefinementPolicyDecision)) {
+        setLastErrorMessage("InvalidPolicyDecisionSize");
+        return -1;
+    }
+    const mode = std.enums.fromInt(refinement_schedule.Mode, inp.mode) orelse {
+        setLastErrorMessage("InvalidRefinementMode");
+        return -1;
+    };
+    const decision = refinement_schedule.evaluatePolicy(.{
+        .mode = mode,
+        .flags = inp.flags,
+        .idle_seconds = inp.idle_seconds,
+    });
+    const out_size = dst.struct_size;
+    dst.* = std.mem.zeroes(c.WSRefinementPolicyDecision);
+    dst.struct_size = out_size;
+    dst.version = c.WS_REFINEMENT_POLICY_VERSION;
+    dst.blocker = @backingInt(decision.blocker);
+    dst.idle_seconds_remaining = decision.idle_seconds_remaining;
+    return 0;
+}
+
+pub export fn ws_refinement_estimator_create() ?*refinement_schedule.Estimator {
+    const est = allocator.create(refinement_schedule.Estimator) catch {
+        setLastErrorMessage("OutOfMemory");
+        return null;
+    };
+    est.* = .{};
+    return est;
+}
+
+pub export fn ws_refinement_estimator_destroy(estimator: ?*refinement_schedule.Estimator) void {
+    const est = estimator orelse return;
+    allocator.destroy(est);
+}
+
+pub export fn ws_refinement_estimator_record(estimator: ?*refinement_schedule.Estimator, queue: u32, items: i64, seconds: f64) void {
+    const est = estimator orelse return;
+    est.record(queue, items, seconds);
+}
+
+pub export fn ws_refinement_estimator_seconds_per_item(estimator: ?*const refinement_schedule.Estimator, queue: u32, out_seconds_per_item: ?*f64) c_int {
+    const est = estimator orelse return -1;
+    const dst = out_seconds_per_item orelse return -1;
+    if (est.secondsPerItem(queue)) |value| {
+        dst.* = value;
+        return 1;
+    }
+    return 0;
+}
+
+pub export fn ws_refinement_status_v1(out: ?*@import("c").WSRefinementStatus) c_int {
+    const c = @import("c");
+    const dst = out orelse {
+        setLastErrorMessage("NullRefinementStatus");
+        return -1;
+    };
+    if (dst.struct_size < @sizeOf(c.WSRefinementStatus)) {
+        setLastErrorMessage("InvalidRefinementStatusSize");
+        return -1;
+    }
+    const wf = db.waveforms.waveformCacheStatus() catch |err| {
+        setLastError(err);
+        return -1;
+    };
+    const wf_pending = db.waveforms.waveformWorkPending() catch |err| {
+        setLastError(err);
+        return -1;
+    };
+    const ac = acoustic.status() catch |err| {
+        setLastError(err);
+        return -1;
+    };
+    const sem = db.embeddings.semanticStatus() catch |err| {
+        setLastError(err);
+        return -1;
+    };
+    const out_size = dst.struct_size;
+    dst.* = std.mem.zeroes(c.WSRefinementStatus);
+    dst.struct_size = out_size;
+    dst.version = c.WS_REFINEMENT_STATUS_VERSION;
+    dst.waveform_ready = wf.universal_count;
+    dst.waveform_pending = wf.pending_count;
+    dst.waveform_failed = wf.failed_count;
+    dst.acoustic_ready = ac.indexed;
+    dst.acoustic_pending = ac.pending;
+    dst.acoustic_failed = ac.failed;
+    dst.semantic_ready = sem.embedded_count;
+    dst.semantic_pending = sem.pending_count;
+    dst.semantic_failed = sem.failed_count;
+    dst.waveform_work_pending = @intFromBool(wf_pending);
+    dst.semantic_available = @intFromBool(clap_provider.isLoaded());
+    return 0;
 }
 
 pub export fn ws_index_folder(folder_id: c_int, path: ?[*:0]const u8) c_int {

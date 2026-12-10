@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Shared core refinement policy, throughput estimator, and unified queue-status
+  C API (`WS_CAP_REFINEMENT_POLICY`: `ws_refinement_policy_evaluate_v1`,
+  `ws_refinement_estimator_*`, `ws_refinement_status_v1`), with macOS
+  `RefinementPolicy` now delegating directly to the portable core (#39).
 - Windows core & C API portability: `onnx_bridge.c` supports Win32
   `LoadLibraryW`/`SRWLOCK` and UTF-16 `CreateSession` paths,
   `filesystem_helpers.c` supports `GetFileInformationByHandle`,
