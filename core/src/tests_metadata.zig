@@ -1217,3 +1217,36 @@ test "Wave64 files index descriptive chunks, duration and technical metadata" {
     try std.testing.expectEqual(@as(i64, 8000), try rawScalar(fixture.db_path, "SELECT sample_rate FROM file_audio_metadata"));
     try std.testing.expectEqual(@as(i64, 0), try rawScalar(fixture.db_path, "SELECT limited FROM file_audio_metadata"));
 }
+
+test "BWF origination date, time and numeric references stay out of search text" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try writeWav(fixture.tmp.dir, "take.wav", 500, 1);
+    const base = try fixture.tmp.dir.readFileAlloc(io, "take.wav", allocator, .limited(256 * 1024));
+    defer allocator.free(base);
+    for ([_][2][]const u8{ .{ "numeric.wav", "0123456789ABCDEF42" }, .{ "worded.wav", "Hydrophone Session" } }) |case| {
+        var wav: std.ArrayList(u8) = .empty;
+        defer wav.deinit(allocator);
+        try wav.appendSlice(allocator, base);
+        var bext: [610]u8 = @splat(0);
+        @memcpy(bext[0..12], "harbour buoy");
+        @memcpy(bext[256..270], "Field Recorder");
+        @memcpy(bext[288..][0..case[1].len], case[1]);
+        @memcpy(bext[320..330], "2031-07-14");
+        @memcpy(bext[330..338], "05:42:17");
+        @memcpy(bext[602..610], "A=PCM,F=");
+        try appendMetadataChunk(&wav, "bext", &bext);
+        std.mem.writeInt(u32, wav.items[4..8], @intCast(wav.items.len - 8), .little);
+        try fixture.tmp.dir.writeFile(io, .{ .sub_path = case[0], .data = wav.items });
+    }
+    try fixture.tmp.dir.deleteFile(io, "take.wav");
+
+    try openFixture(&fixture);
+    try search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .fast = true });
+    var rows: [4]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "field recorder buoy", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "hydrophone", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("worded.wav", std.mem.sliceTo(&rows[0].name, 0));
+    for ([_][]const u8{ "2031", "05:42", "0123456789ABCDEF42" }) |noise|
+        try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, noise, 1, &rows, rows.len));
+}

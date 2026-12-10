@@ -115,11 +115,15 @@ fn metadataChunk(allocator: std.mem.Allocator, all: *std.ArrayList(u8), descript
     defer allocator.free(bytes);
     if (try reader.readAll(bytes, payload) != wanted) return error.TruncatedMetadata;
     if (std.mem.eql(u8, id, "bext")) {
-        // Text fields stop before binary time-reference/version/UMID.
-        for ([_][2]usize{ .{ 0, 256 }, .{ 256, 288 }, .{ 288, 320 }, .{ 320, 330 }, .{ 330, 338 }, .{ 602, bytes.len } }, 0..) |bounds, index| {
+        // Description, originator, originator reference and coding history.
+        // Origination date/time and the binary time reference, version and
+        // UMID are machine values that would only add search noise.
+        for ([_][2]usize{ .{ 0, 256 }, .{ 256, 288 }, .{ 288, 320 }, .{ 602, bytes.len } }, 0..) |bounds, index| {
             if (bounds[0] >= bytes.len) continue;
             const slice = bytes[bounds[0]..@min(bounds[1], bytes.len)];
             const value = slice[0 .. std.mem.indexOfScalar(u8, slice, 0) orelse slice.len];
+            // A numeric/hex originator reference is an ID, not a word.
+            if (index == 2 and machineValue(value)) continue;
             try clean(allocator, all, value);
             if (index == 0) try clean(allocator, description, value);
         }

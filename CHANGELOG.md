@@ -70,6 +70,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- BWF `bext` origination dates and times, and originator references that are
+  only numeric/hex IDs, no longer enter search text, so queries such as `2031`
+  or a time no longer match every take recorded then. Metadata extraction
+  version 10 refreshes existing WAV rows once on their next scan (#34).
 - Result rows look up their library location from per-folder roots computed
   when the library list changes, instead of scanning the folder list and
   normalizing the library path on every redraw (#37).

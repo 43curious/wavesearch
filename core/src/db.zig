@@ -31,7 +31,7 @@ pub const SCHEMA_VERSION: i32 = 20;
 /// Rows extracted by an older reader are re-read on the next scan even when
 /// the source is unchanged. Version 8 adds compressed durations and drops
 /// machine values from XML search text.
-const METADATA_EXTRACTION_VERSION = "9";
+const METADATA_EXTRACTION_VERSION = "10";
 pub const Testing = if (builtin.is_test) struct {
     pub threadlocal var before_fingerprint_repack_publish: ?*const fn () void = null;
 } else struct {};

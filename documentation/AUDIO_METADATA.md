@@ -21,8 +21,10 @@ metadata budgets.
 The parser handles RIFF/RIFX/RF64 WAV `bext`, `iXML`, `_PMX`, and `LIST/INFO`
 chunks before or after PCM. Sony Wave64 (`.w64`) files use the same chunk
 readers: their GUID chunk IDs map back to the RIFF FOURCCs, with 64-bit sizes
-and 8-byte alignment (`core/src/wave64.zig`). BWF text fields are read separately from binary
-time-reference/version/UMID data; coding history is searchable when present.
+and 8-byte alignment (`core/src/wave64.zig`). BWF description, originator,
+originator reference and coding history are searchable; origination date/time
+and the binary time-reference/version/UMID data are not, and an originator
+reference that is only a machine value (the same rule as XML below) is skipped.
 `iXML`/XMP character data preserves valid UTF-8, including numeric entities and
 CDATA. Tag names, namespace declarations, unrecognized attributes, comments,
 declarations and external entity content are excluded. Unknown/private XML
@@ -258,7 +260,8 @@ older rows once to recover whole-tag unsynchronised ID3v2.2/2.3 descriptions.
 Extraction version 8 refreshes older rows once to add compressed durations and
 technical headers and to drop XML machine values from search text. Version 9
 refreshes them once more to classify lowercase or uppercase UCS filename
-prefixes.
+prefixes, and version 10 to drop BWF origination dates/times and numeric
+originator references from search text.
 
 Fixtures cover 6 MiB artwork preceding text, duplicate/missing/malformed fields,
 Unicode/UTF-16, Ogg page continuation, cancellation, vendor keys, recognized and
