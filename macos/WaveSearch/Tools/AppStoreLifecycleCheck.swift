@@ -83,6 +83,7 @@ struct AppStoreLifecycleCheck {
         await shutdownDrainsPendingRecovery()
         await availabilityIsCachedCoalescedAndFresh()
         await lexicalResultsPrecedeRefinementDebounce()
+        await resultLocationsFollowLibraryRoots()
         await searchesAreBoundedStagedAndDrained()
         await browsingAppendsPagesAndRetries()
         await playbackPreparationIsBoundedAndDrained()
@@ -544,6 +545,23 @@ struct AppStoreLifecycleCheck {
         await player.stopAndDrain()
         precondition(!player.isPlaying && player.currentFile == nil && player.selection == nil)
         print("PASS: \(native ? "native" : "controlled-clock") newest-source autoplay, deferred Return with autoplay turned off, in/out marks, range/whole-file loops, rate, pause and drain")
+    }
+
+    private static func resultLocationsFollowLibraryRoots() async {
+        let store = await makeStore(fakeBackend(Events()))
+        store.bootstrap()
+        await store.waitUntilStarted()
+        func location(_ path: String, folder: Int = 1) -> String {
+            store.libraryLocation(for: SoundFile(id: 1, folderId: folder, path: path, name: "x", durationMs: 0, contentHash: 1))
+        }
+        precondition(location("/fixture/rain.wav") == "Fixture")
+        precondition(location("/fixture/Weather/Rain/rain.wav") == "Fixture/Weather/Rain")
+        precondition(location("/elsewhere/rain.wav") == "Fixture")
+        precondition(location("/fixture/rain.wav", folder: 9) == "Library")
+        store.folders = [LibraryFolder(id: 1, name: "Renamed", path: "/library/../fixture", fileCount: 1, isMissing: false)]
+        precondition(location("/fixture/Weather/rain.wav") == "Renamed/Weather",
+                     "Locations follow folder changes and resolve against a normalized root")
+        await store.shutdown()
     }
 
     private static func lexicalResultsPrecedeRefinementDebounce() async {

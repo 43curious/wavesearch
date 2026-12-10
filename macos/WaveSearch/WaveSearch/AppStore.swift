@@ -38,7 +38,12 @@ final class AppStore: ObservableObject {
         return self.isMetadataScanning
     }
 
-    @Published var folders: [LibraryFolder] = []
+    @Published var folders: [LibraryFolder] = [] {
+        didSet { libraryRoots = Dictionary(folders.map { ($0.id, LibraryRoot($0)) }, uniquingKeysWith: { $1 }) }
+    }
+    /// Per-folder name and root prefixes, so each result row's location is a
+    /// dictionary lookup rather than a folder scan and URL normalization.
+    private var libraryRoots: [Int: LibraryRoot] = [:]
     @Published private(set) var isReady = false
     @Published private(set) var isLibraryChanging = false
     @Published private(set) var isShuttingDown = false
@@ -432,20 +437,7 @@ final class AppStore: ObservableObject {
     }
 
     func libraryLocation(for file: SoundFile) -> String {
-        guard let folder = folders.first(where: { $0.id == file.folderId }) else { return String(localized: "Library") }
-        let root = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
-        if file.path.hasPrefix(root) {
-            let relative = file.path.dropFirst(root.count)
-            guard let slash = relative.lastIndex(of: "/") else { return folder.name }
-            let dir = relative[..<slash]
-            return dir.isEmpty ? folder.name : "\(folder.name)/\(dir)"
-        }
-        let folderURL = URL(fileURLWithPath: folder.path, isDirectory: true).standardizedFileURL
-        let parentURL = file.url.deletingLastPathComponent().standardizedFileURL
-        let normalizedRoot = folderURL.path.hasSuffix("/") ? folderURL.path : folderURL.path + "/"
-        guard parentURL.path != folderURL.path, parentURL.path.hasPrefix(normalizedRoot) else { return folder.name }
-        let relative = String(parentURL.path.dropFirst(normalizedRoot.count))
-        return relative.isEmpty ? folder.name : "\(folder.name)/\(relative)"
+        libraryRoots[file.folderId]?.location(of: file) ?? String(localized: "Library")
     }
 
     func isFavourite(_ file: SoundFile) -> Bool {
@@ -1429,4 +1421,35 @@ nonisolated func ifBackendError() -> String? {
     guard let ptr = ws_last_error_message() else { return nil }
     let message = String(cString: ptr).trimmingCharacters(in: .whitespacesAndNewlines)
     return message.isEmpty ? nil : message
+}
+
+/// A library's display name and root prefixes for result locations.
+private struct LibraryRoot {
+    let name: String
+    let root: String
+    let normalizedPath: String
+    let normalizedRoot: String
+
+    init(_ folder: LibraryFolder) {
+        name = folder.name
+        root = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
+        normalizedPath = URL(fileURLWithPath: folder.path, isDirectory: true).standardizedFileURL.path
+        normalizedRoot = normalizedPath.hasSuffix("/") ? normalizedPath : normalizedPath + "/"
+    }
+
+    /// The library name plus the file's parent directory relative to the root.
+    func location(of file: SoundFile) -> String {
+        if file.path.hasPrefix(root) {
+            let relative = file.path.dropFirst(root.count)
+            guard let slash = relative.lastIndex(of: "/") else { return name }
+            let dir = relative[..<slash]
+            return dir.isEmpty ? name : "\(name)/\(dir)"
+        }
+        // Paths that differ only by normalization (for example `..` or a
+        // missing trailing slash) still resolve against the library root.
+        let parent = file.url.deletingLastPathComponent().standardizedFileURL.path
+        guard parent != normalizedPath, parent.hasPrefix(normalizedRoot) else { return name }
+        let relative = String(parent.dropFirst(normalizedRoot.count))
+        return relative.isEmpty ? name : "\(name)/\(relative)"
+    }
 }

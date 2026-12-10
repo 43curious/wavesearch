@@ -70,6 +70,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Result rows look up their library location from per-folder roots computed
+  when the library list changes, instead of scanning the folder list and
+  normalizing the library path on every redraw (#37).
 - Acoustic candidate lookup releases the main catalog lock between selectors
   (at most 27 posting queries per hold) instead of holding it across up to
   2,592, so background writes and UI reads interleave with example searches
