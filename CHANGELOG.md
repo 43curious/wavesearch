@@ -87,6 +87,9 @@ explicitly assigned. Entries describe changes, not planned features.
   once and caches, instead of each script compiling the app sources. Native
   preview playback runs only with `--native-audio`, so a Mac whose output device
   exists but does not render no longer aborts the lifecycle suite (#48).
+- Catalog schema creation, migrations and restore validation moved from
+  `core/src/db.zig` into `db_migrations.zig`, and folder scan staging and
+  publication into `index_stage.zig`, without behavior or schema changes (#45).
 
 - BWF `bext` origination dates and times, and originator references that are
   only numeric/hex IDs, no longer enter search text, so queries such as `2031`

@@ -22,9 +22,11 @@ user workflows. Check [CHANGELOG.md](CHANGELOG.md) for recent behavior changes.
 - `core/src/`: Zig catalog, indexing, search, fingerprints, semantic providers,
   and waveform/audio processing. `core/include/wavesearch.h` is the frontend C
   API; `core/build.zig` defines the build and tests. `db.zig` owns the catalog
-  connection, schema, migrations and scan staging; `catalog_*.zig` hold waveform,
-  embedding, fingerprint and backup storage. Tests live in `tests_*.zig` by
-  domain, with shared fixtures in `test_support.zig`.
+  connection and queries, `db_migrations.zig` schema creation, migrations and
+  restore validation, and `index_stage.zig` scan staging and publication;
+  `catalog_*.zig` hold waveform, embedding, fingerprint and backup storage.
+  Tests live in `tests_*.zig` by domain, with shared fixtures in
+  `test_support.zig`.
 - `macos/WaveSearch/WaveSearch/`: SwiftUI/AppKit interface, application state,
   native audio decoding/playback, settings, permissions, and platform adapters.
 - `macos/WaveSearch/Tools/` and `scripts/test-*.sh`: existing Swift checks.
@@ -119,7 +121,7 @@ against the implementation before relying on them.
 - DMG packaging supports free `--unsigned` ad-hoc builds and Developer ID
   notarized builds; keep their trust/acceptance status explicit. See the release
   workflow before changing either path.
-- A schema bump adds one step to `migration_steps` in `core/src/db.zig`, its
+- A schema bump adds one step to `migration_steps` in `core/src/db_migrations.zig`, its
   `validateRestoreSchema` contract, and a removal to the step-chain test.
 - Keep generated build products, XCFramework copies, personal Xcode state, and
   model/runtime artifacts out of commits. Vendor updates should be deliberate
