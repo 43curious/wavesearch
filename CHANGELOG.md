@@ -53,6 +53,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- A new keystroke's filename search, or browsing, no longer waits for the
+  previous query's semantic text inference to finish: the hybrid stage runs on
+  its own request worker, and drains after the lexical one (#37).
 - GitHub CI caches the SHA-256-verified Zig archive per `.zig-version` and
   runner platform, limits `push` triggers to `main` while ignoring doc-only
   changes, falls back to the newest installed `Xcode_26*.app` if 26.6 is

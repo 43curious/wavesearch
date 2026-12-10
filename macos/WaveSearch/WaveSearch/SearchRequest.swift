@@ -10,6 +10,14 @@ nonisolated struct SearchOutcome: Sendable {
     var needsRefinement = true
     var hasMore = false
     var exampleSourceName: String?
+    /// Set on a lexical text stage that still needs semantic refinement.
+    var refinementDeadline: ContinuousClock.Instant?
+}
+
+/// The semantic stage of a text request, after its lexical results published.
+nonisolated struct HybridSearchStage: Sendable {
+    let request: SearchRequest
+    let deadline: ContinuousClock.Instant
 }
 
 /// Immutable request + one atomic C cancellation flag. Every operation and

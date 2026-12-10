@@ -108,27 +108,35 @@ final class AppStore: ObservableObject {
     private let searchBackend: SearchRequest.Backend
     private let searchRefinementWait: SearchRequest.RefinementWait
     private var currentSearchID: UUID?
+    /// Lexical text searches and all other request kinds. A text request that
+    /// needs semantic refinement returns its lexical stage with a deadline and
+    /// continues on `hybridSearchWorker`, so the next keystroke's lexical search
+    /// never waits behind uncancellable text inference.
     private lazy var searchWorker = LatestRequestWorker<SearchRequest, SearchOutcome>(
         operation: { [weak self] request in
             guard let backend = self?.searchBackend else { return SearchOutcome(cancelled: true) }
             if case .text = request.kind {
                 let deadline = ContinuousClock.now.advanced(by: .milliseconds(120))
-                let lexical = await request.run(lexicalOnly: true, backend: backend)
-                guard !Task.isCancelled, !lexical.cancelled, lexical.error == nil else { return lexical }
-                guard lexical.needsRefinement else { return lexical }
-                await self?.publishSearch(lexical, requestID: request.id, final: false)
-                // Filename results publish immediately; only inference waits for
-                // typing to settle. Time spent in lexical search counts as quiet time.
-                do { try await self?.searchRefinementWait(deadline) }
-                catch { return SearchOutcome(cancelled: true) }
-                guard !Task.isCancelled else { return SearchOutcome(cancelled: true) }
+                var lexical = await request.run(lexicalOnly: true, backend: backend)
+                guard !Task.isCancelled, !lexical.cancelled, lexical.error == nil, lexical.needsRefinement else { return lexical }
+                lexical.refinementDeadline = deadline
+                return lexical
             }
             return await request.run(lexicalOnly: false, backend: backend)
         },
-        onActivityChange: { [weak self] active in
-            self?.activeSearchOperations = active ? 1 : 0
-            self?.refinementCoordinator.policyDidChange()
-        }
+        onActivityChange: { [weak self] active in self?.searchActivityChanged(active) }
+    )
+    private lazy var hybridSearchWorker = LatestRequestWorker<HybridSearchStage, SearchOutcome>(
+        operation: { [weak self] stage in
+            guard let backend = self?.searchBackend else { return SearchOutcome(cancelled: true) }
+            // Filename results publish immediately; only inference waits for
+            // typing to settle. Time spent in lexical search counts as quiet time.
+            do { try await self?.searchRefinementWait(stage.deadline) }
+            catch { return SearchOutcome(cancelled: true) }
+            guard !Task.isCancelled else { return SearchOutcome(cancelled: true) }
+            return await stage.request.run(lexicalOnly: false, backend: backend)
+        },
+        onActivityChange: { [weak self] active in self?.searchActivityChanged(active) }
     )
     private var indexTask: Task<Void, Never>?
     private var indexProgressTask: Task<Void, Never>?
@@ -137,6 +145,23 @@ final class AppStore: ObservableObject {
     private var automaticScanDeferred = false
     private var automaticScanRescan = LibraryRescan.full
     private var activeSearchOperations = 0
+
+    private func searchActivityChanged(_ active: Bool) {
+        activeSearchOperations += active ? 1 : -1
+        refinementCoordinator.policyDidChange()
+    }
+
+    private func cancelSearches() {
+        searchWorker.cancel()
+        hybridSearchWorker.cancel()
+    }
+
+    /// Drains lexical work first: a finishing lexical stage can still hand off
+    /// its hybrid stage.
+    private func drainSearches() async {
+        await searchWorker.drain()
+        await hybridSearchWorker.drain()
+    }
     private var lastSearchRequest: String = ""
     private let refinementCoordinator = BackgroundRefinementCoordinator()
     let modelInstaller: CLAPInstallationController
@@ -185,7 +210,7 @@ final class AppStore: ObservableObject {
         isShuttingDown = true
         isReady = false
         currentSearchID = nil
-        searchWorker.cancel()
+        cancelSearches()
         indexTask?.cancel()
         indexProgressTask?.cancel()
         stopAvailabilityMonitoring()
@@ -207,7 +232,7 @@ final class AppStore: ObservableObject {
             await BlockingWorkRegistry.hostFiles.suspendAndDrain()
             await indexTask?.value
             await indexProgressTask?.value
-            await searchWorker.drain()
+            await drainSearches()
             await availabilityTask?.value
             let scopes = Array(activeScopes.values)
             activeScopes.removeAll()
@@ -589,7 +614,7 @@ final class AppStore: ObservableObject {
         isLibraryChanging = true
         libraryWatcher.stop()
         currentSearchID = nil
-        searchWorker.cancel()
+        cancelSearches()
         refinementCoordinator.stop()
         backendWork.suspend()
         BlockingWorkRegistry.hostFiles.suspend()
@@ -600,7 +625,7 @@ final class AppStore: ObservableObject {
             await AudioAnalysisRepository.shared.suspendAndDrain()
             await backendWork.suspendAndDrain()
             await BlockingWorkRegistry.hostFiles.suspendAndDrain()
-            await searchWorker.drain()
+            await drainSearches()
             // A quit received while draining should not initiate another mutation.
             guard !isShuttingDown else { libraryChangeTask = nil; return }
             let error = await Task.detached(priority: .utility) { backend.remove(Int32(folder.id)) }.value
@@ -838,7 +863,7 @@ final class AppStore: ObservableObject {
         recoveryStatus = status
         recoveryError = nil
         currentSearchID = nil
-        searchWorker.cancel()
+        cancelSearches()
         refinementCoordinator.stop()
         backendWork.suspend()
         BlockingWorkRegistry.hostFiles.suspend()
@@ -849,7 +874,7 @@ final class AppStore: ObservableObject {
             await AudioAnalysisRepository.shared.suspendAndDrain()
             await backendWork.suspendAndDrain()
             await BlockingWorkRegistry.hostFiles.suspendAndDrain()
-            await searchWorker.drain()
+            await drainSearches()
             guard !isShuttingDown else { return }
             let result = await Task.detached(priority: .utility) { Result { try operation() } }.value
             switch result {
@@ -1120,7 +1145,7 @@ final class AppStore: ObservableObject {
 
         if trimmed.isEmpty, selectedFolderId == nil {
             currentSearchID = nil
-            searchWorker.cancel()
+            cancelSearches()
             isSearching = false
             if wasExampleSearch { lastBackendError = nil }
             applyResults([])
@@ -1149,7 +1174,7 @@ final class AppStore: ObservableObject {
         }
         canBrowseMore = false
         currentSearchID = nil
-        searchWorker.cancel()
+        cancelSearches()
         guard let request = SearchRequest(kind: kind, folderID: selectedFolderId.map(Int32.init) ?? -1) else {
             lastBackendError = ifBackendError() ?? String(localized: "Unable to allocate search request")
             lastSearchRequest = ""
@@ -1160,7 +1185,16 @@ final class AppStore: ObservableObject {
         if !isSearching { isSearching = true }
         if lastBackendError != nil { lastBackendError = nil }
         searchWorker.submit(request, cancel: { request.cancel() }) { [weak self] outcome in
-            self?.publishSearch(outcome, requestID: request.id, final: true, append: append)
+            guard let self else { return }
+            guard let deadline = outcome.refinementDeadline else {
+                publishSearch(outcome, requestID: request.id, final: true, append: append)
+                return
+            }
+            publishSearch(outcome, requestID: request.id, final: false)
+            guard currentSearchID == request.id else { return }
+            hybridSearchWorker.submit(HybridSearchStage(request: request, deadline: deadline), cancel: { request.cancel() }) { [weak self] outcome in
+                self?.publishSearch(outcome, requestID: request.id, final: true)
+            }
         }
     }
 
@@ -1177,7 +1211,7 @@ final class AppStore: ObservableObject {
         if final, isSearching { isSearching = false }
     }
 
-    func waitForSearch() async { await searchWorker.drain() }
+    func waitForSearch() async { await drainSearches() }
 
     var selectedResultIndex: Int? {
         guard let selectedFile else { return nil }

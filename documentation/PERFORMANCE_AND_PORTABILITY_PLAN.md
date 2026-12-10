@@ -92,6 +92,7 @@ Validation command: `bash scripts/test-app-lifecycle.sh`. Set `WS_CORE_LIBRARY` 
 - [x] Add an additive, per-query C cancellation interface while preserving legacy exports and independent refinement/scan cancellation.
 - [x] Check cancellation during retrieval and preprocessing and before/after inference. Cancellation is not silently turned into lexical fallback success.
 - [x] Publish lexical results before optional hybrid refinement; accept later results only for the same current request.
+- [x] Run the hybrid stage on its own `LatestRequestWorker`, so a new keystroke's lexical search (and browsing) never waits behind the previous query's uncancellable text inference. Shutdown and catalog switches drain the lexical worker, then the hybrid one.
 - [x] Bound playback preparation, discard obsolete outputs, and drain it during stop/shutdown. Swift task cancellation is not assumed to interrupt AVFoundation.
 - [x] Regression-test replacement, stale-result suppression, cancellation isolation, reentrant completion, and actual draining with deterministic gates.
 

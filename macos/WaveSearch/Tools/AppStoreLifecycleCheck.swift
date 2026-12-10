@@ -602,13 +602,15 @@ struct AppStoreLifecycleCheck {
         await hybrid.entered.wait()
         precondition(store.results == [marker] && store.isSearching, "Lexical stage must precede hybrid completion")
         store.search("B")
+        // The next keystroke's lexical stage must not wait behind A's
+        // uncancellable hybrid call; B's own hybrid stage queues behind it.
+        while events.count("B-lexical") == 0 { await Task.yield() }
         store.search("C")
         store.selectedFolderId = 1
-        store.search("") // Browse replaces the pending text requests on the SAME worker.
-        precondition(events.count("browse") == 0)
-        hybrid.release()
+        store.search("") // Browse supersedes C and every queued hybrid stage.
         await browse.entered.wait()
-        precondition(events.count("B-lexical") == 0 && events.count("C-lexical") == 0)
+        hybrid.release()
+        precondition(events.count("B-hybrid") == 0 && events.count("C-hybrid") == 0, "Superseded hybrid stages must never start")
         precondition(store.lastBackendError == nil && store.results == [marker])
         store.searchByExample(marker)
         store.searchByExample(marker) // Only the newest example may start.
