@@ -857,6 +857,17 @@ fn columnBytes(stmt: *c.sqlite3_stmt, column: c_int) []const u8 {
 /// Packs the active model's dirty SQ8 blocks once it has no pending
 /// embeddings, so bulk refinement does not rewrite a block per file. Unpacked
 /// blocks stay correct through row scans; this only restores the fast path.
+/// Whether any file still awaits an embedding for `model_id`.
+pub fn hasPendingEmbeddings(model_id: i64) !bool {
+    db.lock();
+    defer db.mutex.unlock();
+    const stmt = try db.prepareLocked("SELECT EXISTS(SELECT 1 FROM pending_embeddings WHERE model_id=?)");
+    defer _ = c.sqlite3_finalize(stmt);
+    try db.bindInt64(stmt, 1, model_id);
+    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
+    return c.sqlite3_column_int(stmt, 0) != 0;
+}
+
 pub fn packSemanticBlocks() !usize {
     db.lock();
     defer db.mutex.unlock();

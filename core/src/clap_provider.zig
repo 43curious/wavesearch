@@ -299,6 +299,11 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     const provider = provider_ref.provider;
     var result = IndexResult{};
     var cursor: i32 = 0;
+    var drained = false;
+    // Once no embedding is pending for the model in any folder or format
+    // (including host-decoded files), release the audio encoder. This happens
+    // at most once per refinement run, not once per step.
+    defer if (drained and !(db.embeddings.hasPendingEmbeddings(provider.model_id) catch true)) provider.sessions.releaseAudio();
 
     while (max_files == 0 or result.attempted < max_files) {
         if (cancel.isCancelled()) return error.Cancelled;
@@ -309,7 +314,10 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         const formats: db.embeddings.PendingFormats = if (host_audio.enabled()) .built_in else .all;
         const pending = try db.embeddings.pendingSemanticFilesForModelAfter(allocator, provider.model_id, folder_id, remaining, cursor, formats);
         defer db.embeddings.freePendingSemanticFiles(allocator, pending);
-        if (pending.len == 0) break;
+        if (pending.len == 0) {
+            drained = true;
+            break;
+        }
         cursor = pending[pending.len - 1].id;
 
         for (pending) |file| {

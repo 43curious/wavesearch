@@ -473,6 +473,12 @@ test "opt-in real CLAP provider text and generated 48k WAV integration" {
     try std.testing.expectEqual(@as(i64, 3), semantic_status.embedded_count);
     try std.testing.expectEqual(@as(i64, 1), semantic_status.failed_count);
     try std.testing.expectEqual(@as(i64, 0), semantic_status.pending_count);
+    // A drained queue releases the audio encoder; text search keeps working.
+    var drained_ref = clap_provider.acquire().?;
+    try std.testing.expect(!drained_ref.provider.sessions.audioLoaded());
+    drained_ref.release();
+    try clap_provider.embedText("thunder", &rain);
+    try clap_provider.embedText("rain", &rain);
     for ([_][]const f32{ &dog, &rain, &audio_embedding }) |values| {
         var norm: f64 = 0;
         for (values) |value| {

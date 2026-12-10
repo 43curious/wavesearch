@@ -61,9 +61,10 @@ explicitly assigned. Entries describe changes, not planned features.
   block packs once its own 1,024-file range has no pending embeddings, instead
   of waiting until the whole semantic queue is empty (#36).
 - Loading the CLAP provider opens only the text encoder; the audio encoder's
-  ONNX session opens on the first audio inference, so search-only use (such as
-  a fully refined library) no longer keeps it resident. Audio model contract
-  errors now surface on first refinement instead of at load (#36).
+  ONNX session opens on the first audio inference and closes again once the
+  semantic refinement queue is empty, so search-only use (such as a fully
+  refined library) no longer keeps it resident. Audio model contract errors
+  now surface on first refinement instead of at load (#36).
 - A new keystroke's filename search, or browsing, no longer waits for the
   previous query's semantic text inference to finish: the hybrid stage runs on
   its own request worker, and drains after the lexical one (#37).

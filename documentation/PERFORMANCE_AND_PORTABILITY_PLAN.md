@@ -193,7 +193,7 @@ ONNX already uses configured intra-op threads, one inter-op thread, graph optimi
 
 - [ ] Measure idle, text-only, audio-only, combined-session, and post-unload resident memory.
 - [x] Separate text/audio session lifetimes: the provider opens the text session at load and the audio session on first audio inference, so a search-only provider (for example on a fully refined library) never holds the audio encoder. Both close together at unload.
-- [ ] Evaluate a bounded retention policy that releases an idle audio session, rather than frequent load/unload churn.
+- [x] Release an idle audio session without load/unload churn: a refinement step that finds no pending embedding for the model in any folder or format (host-decoded files included) closes it, at most once per refinement run; the next audio inference reopens it.
 - [ ] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering.
 - [ ] Evaluate accelerated execution providers only with latency, memory, numerical, and packaging tests—not as an assumed improvement.
 

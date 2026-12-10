@@ -164,9 +164,10 @@ pub const Session = struct {
 pub const ClapSessions = struct {
     runtime: Runtime,
     text: Session,
-    /// Opened on first audio inference, so a provider that only serves
-    /// searches (for example after a library is fully refined) never holds
-    /// the audio encoder. A failed open is retried on the next call.
+    /// Opened on first audio inference and released by `releaseAudio` when
+    /// the semantic queue drains, so a provider that only serves searches
+    /// (for example after a library is fully refined) does not hold the audio
+    /// encoder. A failed open is retried on the next call.
     audio: ?Session = null,
     audio_mutex: @import("sync.zig").Mutex = .{},
     audio_model_path: []u8,
@@ -195,17 +196,21 @@ pub const ClapSessions = struct {
         return self.audio != null;
     }
 
-    fn audioSession(self: *ClapSessions) Error!*Session {
+    /// Holds the audio mutex for the whole inference so a release never closes
+    /// a session in use; the bridge already serializes runs on one session.
+    pub fn runAudio(self: *ClapSessions, waveform: []const f32, embedding: []f32) Error!void {
         self.audio_mutex.lock();
         defer self.audio_mutex.unlock();
-        // The payload address is stable: the session is never replaced before deinit.
         if (self.audio == null) self.audio = try Session.openAudio(&self.runtime, self.audio_model_path, self.intra_op_threads);
-        return &self.audio.?;
+        return self.audio.?.runAudio(waveform, embedding);
     }
 
-    pub fn runAudio(self: *ClapSessions, waveform: []const f32, embedding: []f32) Error!void {
-        const audio = try self.audioSession();
-        return audio.runAudio(waveform, embedding);
+    /// Closes an idle audio session; the next audio inference reopens it.
+    pub fn releaseAudio(self: *ClapSessions) void {
+        self.audio_mutex.lock();
+        defer self.audio_mutex.unlock();
+        if (self.audio) |*audio| audio.deinit();
+        self.audio = null;
     }
 
     pub fn runText(self: *ClapSessions, input_ids: []const i64, attention_mask: []const i64, embedding: []f32) Error!void {
