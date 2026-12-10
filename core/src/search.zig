@@ -778,7 +778,32 @@ const Fused = struct {
     semantic_rank: usize = NO_RANK,
 };
 
+/// Attempts per hybrid search. Background scans and refinement bump the
+/// catalog generation; a write landing between the lexical and semantic reads
+/// retries with the same embedding instead of dropping semantic results.
+const HYBRID_ATTEMPTS = 3;
+
+/// Tests only: runs after each attempt's retrieval, before its revision check.
+pub var test_after_hybrid_retrieval: ?*const fn () void = null;
+
 pub fn searchWithEmbedding(
+    allocator: std.mem.Allocator,
+    query: []const u8,
+    query_embedding: []const f32,
+    folder_id: ?i32,
+    out: [*]types.WSResult,
+    max: usize,
+) !usize {
+    var attempt: usize = 1;
+    while (true) : (attempt += 1) {
+        return searchWithEmbeddingOnce(allocator, query, query_embedding, folder_id, out, max) catch |err| {
+            if (err == error.StaleSemanticSnapshot and attempt < HYBRID_ATTEMPTS) continue;
+            return err;
+        };
+    }
+}
+
+fn searchWithEmbeddingOnce(
     allocator: std.mem.Allocator,
     query: []const u8,
     query_embedding: []const f32,
@@ -867,6 +892,7 @@ pub fn searchWithEmbedding(
     }
 
     try query_cancel.check();
+    if (@import("builtin").is_test) if (test_after_hybrid_retrieval) |hook| hook();
     if (!std.meta.eql(lexical_revision, try db.catalogRevision())) return error.StaleSemanticSnapshot;
     std.mem.sort(Fused, fused.items, candidates.items, fusedLessThan);
     const count = @min(max, fused.items.len);

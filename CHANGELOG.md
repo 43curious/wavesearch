@@ -134,6 +134,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Hybrid searches no longer fall back to lexical-only results (or fail, from
+  `ws_search_embedding`) because a background scan or refinement write landed
+  between their lexical and semantic reads: they retry up to three times with
+  the already computed query embedding (#36).
 - CamelCase filenames (`FootStep.wav`, `MetalDoorHit.wav`) no longer lose the
   first letter of each split word during indexing, `cat:` search filters match
   UCS CatIDs case-insensitively and use `idx_files_ucs` for category-only

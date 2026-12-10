@@ -332,6 +332,19 @@ test "semantic retrieval hybrid fusion filters and lexical-only fallback are det
     try std.testing.expectEqual(@as(usize, 1), count);
     try std.testing.expectEqualStrings("Ocean.wav", resultName(&results[0]));
 
+    // A catalog write between lexical and semantic reads retries with the same
+    // embedding; only persistent churn reports a stale snapshot.
+    search.test_after_hybrid_retrieval = bumpCatalogGeneration;
+    defer search.test_after_hybrid_retrieval = null;
+    stale_writes_left = 2;
+    count = try search.searchWithEmbedding(allocator, "water", &.{ 1, 0 }, null, &results, results.len);
+    try std.testing.expectEqual(@as(usize, 1), count);
+    try std.testing.expectEqualStrings("Ocean.wav", resultName(&results[0]));
+    try std.testing.expectEqual(@as(usize, 0), stale_writes_left);
+    stale_writes_left = 3;
+    try std.testing.expectError(error.StaleSemanticSnapshot, search.searchWithEmbedding(allocator, "water", &.{ 1, 0 }, null, &results, results.len));
+    search.test_after_hybrid_retrieval = null;
+
     count = try search.searchWithEmbedding(allocator, "rain", &.{ 1, 0 }, null, &results, results.len);
     try std.testing.expect(count >= 2);
     try std.testing.expectEqualStrings("Rain.wav", resultName(&results[0]));
@@ -523,4 +536,14 @@ test "opt-in host-decoded PCM produces the core's semantic embedding with a real
         if (id == copy_id) vectors[1] = values;
     }
     try std.testing.expectEqualSlices(f32, vectors[0].?, vectors[1].?);
+}
+
+var stale_writes_left: usize = 0;
+
+fn bumpCatalogGeneration() void {
+    if (stale_writes_left == 0) return;
+    stale_writes_left -= 1;
+    db.lock();
+    defer db.mutex.unlock();
+    db.execLocked("UPDATE catalog_stats SET generation=generation+1 WHERE singleton=1") catch @panic("generation bump failed");
 }
