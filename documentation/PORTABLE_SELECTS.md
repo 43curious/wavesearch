@@ -25,7 +25,9 @@ additive; renames do not create portable tombstones.
 **Browse** opens favourites, a tag or a collection in the normal results list,
 with ID-ordered keyset pagination and the selected library's scope. Typing a new
 search leaves annotation browsing. Existing text, UCS and acoustic search retain
-their own modes. A collection returns each matching sound once; saved ranges
+their own modes. A `tag:name` search filter (`tag:"field rec"` for spaces)
+narrows text, filter-only and hybrid searches to sounds carrying every named
+tag, ignoring ASCII case; tags on missing references match nothing. A collection returns each matching sound once; saved ranges
 are visible in the editor. Select the sound in results, reopen the editor and
 choose **Use Range** after preview preparation. This updates the shared preview
 selection, including waveform, keyboard audition and exports. If the source

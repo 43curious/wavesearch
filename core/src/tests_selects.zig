@@ -304,3 +304,36 @@ test "schema 17 selects migration seeds legacy favourites once and checks the C 
     db.close();
     try std.testing.expect(std.mem.indexOf(u8, std.mem.span(json), "café") != null);
 }
+
+test "tag: filters require every named user tag in lexical, filter-only and hybrid search" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try writeWav(fixture.tmp.dir, "rain_soft.wav", 8000, 1);
+    try writeWav(fixture.tmp.dir, "rain_hard.wav", 8000, 1);
+    try writeWav(fixture.tmp.dir, "door.wav", 8000, 1);
+    try openFixture(&fixture);
+    try search.indexFolderWithOptions(allocator, 1, fixture.root, .{});
+    const soft = (try db.inspectFile("rain_soft.wav")).?;
+    const hard = (try db.inspectFile("rain_hard.wav")).?;
+    const door = (try db.inspectFile("door.wav")).?;
+    try db.selectsEdit(@intCast(soft.id), .tag, "Keeper", -1, -1, true);
+    try db.selectsEdit(@intCast(soft.id), .tag, "Field Rec", -1, -1, true);
+    try db.selectsEdit(@intCast(hard.id), .tag, "keeper", -1, -1, true);
+    try db.selectsEdit(@intCast(door.id), .tag, "Field Rec", -1, -1, true);
+
+    var rows: [8]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "rain tag:keeper", null, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "tag:KEEPER tag:keeper", null, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "rain tag:keeper tag:\"field rec\"", null, &rows, rows.len));
+    try std.testing.expectEqual(soft.id, rows[0].file_id);
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "tag:keeper tag:\"Field Rec\"", null, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "door.wav tag:\"field rec\"", null, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "rain tag:unused", null, &rows, rows.len));
+    try std.testing.expect(search.parseSearchQuery("rain tag:a\x1fb").impossible);
+
+    // Vector retrieval applies the same filter before its top-k cutoff.
+    _ = try db.embeddings.setSemanticModel("test/tags", 2);
+    for ([_]@TypeOf(soft){ soft, hard, door }) |file| try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(file.id), file.content_hash, &.{ 1, 0 });
+    try std.testing.expectEqual(@as(usize, 1), try search.searchWithEmbedding(allocator, "storm tag:keeper tag:\"field rec\"", &.{ 1, 0 }, null, &rows, 1));
+    try std.testing.expectEqual(soft.id, rows[0].file_id);
+}

@@ -15,13 +15,16 @@ pub const Filter = struct {
     sample_rate: ?u32 = null,
     bit_depth: ?u32 = null,
     format_ext: ?[]const u8 = null,
+    /// Required user tags as `\x1fa\x1fb\x1f` (lowercase), and how many.
+    tags: ?[]const u8 = null,
+    tag_count: u32 = 0,
 
     pub fn hasAudioMeta(self: Filter) bool {
         return self.channels != null or self.sample_rate != null or self.bit_depth != null;
     }
 
     pub fn hasAny(self: Filter) bool {
-        return self.folder_id != null or self.category != null or self.min_duration_ms != 0 or self.max_duration_ms != 0 or self.hasAudioMeta() or self.format_ext != null;
+        return self.folder_id != null or self.category != null or self.min_duration_ms != 0 or self.max_duration_ms != 0 or self.hasAudioMeta() or self.format_ext != null or self.tags != null;
     }
 };
 

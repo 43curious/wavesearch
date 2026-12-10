@@ -8,6 +8,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- `tag:name` search filters (quote names with spaces) keep only files carrying
+  every named tag, ignoring ASCII case, in lexical, filter-only and hybrid
+  search; the filter applies in SQL before top-k limits (#35).
 - FLAC files now extract duration and technical headers (`sample_rate`,
   `channels`, `bit_depth`) from `STREAMINFO` without decoding audio, AIFF/AIFC
   files extract `NAME`/`AUTH`/`ANNO`/`ID3 ` metadata, M4A files extract

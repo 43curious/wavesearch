@@ -376,6 +376,10 @@ pub const ParsedQuery = struct {
     sample_rate: ?u32 = null,
     bit_depth: ?u32 = null,
     format_ext: ?[]const u8 = null,
+    /// `tag:` names a result must all carry, lowercased between 0x1f
+    /// separators (`\x1fa\x1fb\x1f`) so SQL can test each with `instr`.
+    tags: QueryBuf = .{},
+    tag_count: u32 = 0,
     /// `"phrase"`, `name:` and `path:` constraints, as normalized text ranges
     /// in `required_text`. Their words also join `text` for retrieval.
     required_text: QueryBuf = .{},
@@ -393,6 +397,28 @@ pub const ParsedQuery = struct {
         appendSlice(&self.required_text, norm.slice());
         self.requirements[self.requirement_count] = .{ .field = field, .start = @intCast(start), .len = @intCast(norm.len) };
         self.requirement_count += 1;
+    }
+
+    fn requireTag(self: *ParsedQuery, raw: []const u8) void {
+        const name = std.mem.trim(u8, raw, " ");
+        if (name.len == 0 or name.len > 128 or std.mem.indexOfScalar(u8, name, TAG_SEPARATOR) != null) {
+            self.impossible = true;
+            return;
+        }
+        var key_buf: [130]u8 = undefined;
+        key_buf[0] = TAG_SEPARATOR;
+        for (name, key_buf[1..][0..name.len]) |ch, *out| out.* = std.ascii.toLower(ch);
+        key_buf[name.len + 1] = TAG_SEPARATOR;
+        const key = key_buf[0 .. name.len + 2];
+        if (std.mem.indexOf(u8, self.tags.slice(), key) != null) return;
+        // Consecutive keys share their separator.
+        const appended = if (self.tags.len == 0) key else key[1..];
+        if (appended.len > self.tags.buf.len - self.tags.len) {
+            self.impossible = true;
+            return;
+        }
+        appendSlice(&self.tags, appended);
+        self.tag_count += 1;
     }
 
     fn requirementText(self: *const ParsedQuery, requirement: Requirement) []const u8 {
@@ -424,7 +450,8 @@ pub const ParsedQuery = struct {
         return false;
     }
 
-    pub fn toFilter(self: ParsedQuery, folder_id: ?i32) vector.Filter {
+    /// The filter borrows `tags` from this query, which must outlive it.
+    pub fn toFilter(self: *const ParsedQuery, folder_id: ?i32) vector.Filter {
         return .{
             .folder_id = folder_id,
             .min_duration_ms = self.min_ms,
@@ -434,15 +461,18 @@ pub const ParsedQuery = struct {
             .sample_rate = self.sample_rate,
             .bit_depth = self.bit_depth,
             .format_ext = self.format_ext,
+            .tags = if (self.tag_count > 0) self.tags.slice() else null,
+            .tag_count = self.tag_count,
         };
     }
 
     pub fn hasFilter(self: ParsedQuery) bool {
-        return self.category != null or self.min_ms != 0 or self.max_ms != 0 or self.channels != null or self.sample_rate != null or self.bit_depth != null or self.format_ext != null;
+        return self.category != null or self.min_ms != 0 or self.max_ms != 0 or self.channels != null or self.sample_rate != null or self.bit_depth != null or self.format_ext != null or self.tag_count > 0;
     }
 };
 
 const MAX_REQUIREMENTS = 8;
+const TAG_SEPARATOR: u8 = 0x1f;
 
 /// Splits on whitespace, except inside double quotes, so `"metal door"` and
 /// `name:"metal door"` stay single parts.
@@ -478,6 +508,8 @@ pub fn parseSearchQuery(query: []const u8) ParsedQuery {
                 if (parsed.text.len > 0) appendByte(&parsed.text, ' ');
                 appendSlice(&parsed.text, value);
             }
+        } else if (part.len > 4 and std.ascii.eqlIgnoreCase(part[0..4], "tag:")) {
+            parsed.requireTag(unquote(part[4..]));
         } else if (part.len >= 4 and std.ascii.eqlIgnoreCase(part[0..4], "cat:")) {
             if (ucs.lookupIgnoreCase(part[4..])) |category| {
                 if (parsed.category != null and parsed.category.? != category) parsed.impossible = true;

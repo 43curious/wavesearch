@@ -213,6 +213,7 @@ MP3, Ogg, FLAC and M4A durations come from their headers.
 | `name:creak` | Filename contains the word (quote for several words) |
 | `door path:foley` | A folder or filename in the full path contains the word |
 | `ch:mono`, `sr:48k`, `bits:24`, `fmt:flac` | Channels, sample rate, bit depth or format |
+| `tag:keeper`, `tag:"field rec"` | Carries every named tag (case ignored) |
 
 Operators combine with text, `cat:` and duration filters, and apply to both
 lexical and semantic results.
