@@ -225,9 +225,10 @@ pub fn load(runtime_library_path: []const u8, model_dir: []const u8, intra_op_th
     try lifecycle.beginLoad();
     errdefer lifecycle.abortLoad();
 
-    // Hashing the model pack and constructing ~800 MiB of ONNX sessions is
-    // intentionally outside the publication lock. Searches remain lexical
-    // instead of blocking for the duration of provider startup.
+    // Hashing the model pack and constructing the text session (the audio
+    // session opens on first audio inference) is intentionally outside the
+    // publication lock. Searches remain lexical instead of blocking for the
+    // duration of provider startup.
     const allocator = std.heap.c_allocator;
     var threaded: std.Io.Threaded = .init(allocator, .{});
     defer threaded.deinit();

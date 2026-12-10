@@ -450,14 +450,18 @@ test "opt-in real CLAP provider text and generated 48k WAV integration" {
     try std.testing.expectEqualSlices(i64, &.{ 0, 16319, 2 }, ids[0..3]);
     try provider_ref.provider.tokenize("ocean waves", &ids, &mask);
     try std.testing.expectEqualSlices(i64, &.{ 0, 139, 35210, 6995, 2 }, ids[0..5]);
-    provider_ref.release();
+    try std.testing.expect(!provider_ref.provider.sessions.audioLoaded());
 
     var dog: [512]f32 = undefined;
     var rain: [512]f32 = undefined;
     var audio_embedding: [512]f32 = undefined;
     try clap_provider.embedText("dog", &dog);
     try clap_provider.embedText("rain", &rain);
+    // Text search alone never opens the audio encoder.
+    try std.testing.expect(!provider_ref.provider.sessions.audioLoaded());
     try clap_provider.embedAudio(wav_path, &audio_embedding);
+    try std.testing.expect(provider_ref.provider.sessions.audioLoaded());
+    provider_ref.release();
     const sounds_path = try fixture.path("sounds");
     defer allocator.free(sounds_path);
     try search.indexFolder(allocator, 12, sounds_path);

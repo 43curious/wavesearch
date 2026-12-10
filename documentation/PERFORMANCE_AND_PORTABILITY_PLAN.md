@@ -192,7 +192,8 @@ A cap of 128 full query verifications does **not** bound posting enumeration, ca
 ONNX already uses configured intra-op threads, one inter-op thread, graph optimizations, and the CPU arena. No platform execution provider is currently appended.
 
 - [ ] Measure idle, text-only, audio-only, combined-session, and post-unload resident memory.
-- [ ] Evaluate separate text/audio session lifetimes and a bounded retention policy rather than frequent load/unload churn.
+- [x] Separate text/audio session lifetimes: the provider opens the text session at load and the audio session on first audio inference, so a search-only provider (for example on a fully refined library) never holds the audio encoder. Both close together at unload.
+- [ ] Evaluate a bounded retention policy that releases an idle audio session, rather than frequent load/unload churn.
 - [ ] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering.
 - [ ] Evaluate accelerated execution providers only with latency, memory, numerical, and packaging tests—not as an assumed improvement.
 

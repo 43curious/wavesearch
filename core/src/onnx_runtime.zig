@@ -163,26 +163,49 @@ pub const Session = struct {
 
 pub const ClapSessions = struct {
     runtime: Runtime,
-    audio: Session,
     text: Session,
+    /// Opened on first audio inference, so a provider that only serves
+    /// searches (for example after a library is fully refined) never holds
+    /// the audio encoder. A failed open is retried on the next call.
+    audio: ?Session = null,
+    audio_mutex: @import("sync.zig").Mutex = .{},
+    audio_model_path: []u8,
+    intra_op_threads: u31,
 
     pub fn init(library_path: []const u8, audio_model_path: []const u8, text_model_path: []const u8, intra_op_threads: u31) Error!ClapSessions {
         var runtime = try Runtime.init(library_path);
         errdefer runtime.deinit();
-        var audio = try Session.openAudio(&runtime, audio_model_path, intra_op_threads);
-        errdefer audio.deinit();
+        const owned_audio_path = std.heap.c_allocator.dupe(u8, audio_model_path) catch return error.OutOfMemory;
+        errdefer std.heap.c_allocator.free(owned_audio_path);
         const text = try Session.openText(&runtime, text_model_path, intra_op_threads);
-        return .{ .runtime = runtime, .audio = audio, .text = text };
+        return .{ .runtime = runtime, .text = text, .audio_model_path = owned_audio_path, .intra_op_threads = intra_op_threads };
     }
 
+    /// Callers must have finished every inference (the provider drains first).
     pub fn deinit(self: *ClapSessions) void {
         self.text.deinit();
-        self.audio.deinit();
+        if (self.audio) |*audio| audio.deinit();
+        std.heap.c_allocator.free(self.audio_model_path);
         self.runtime.deinit();
     }
 
+    pub fn audioLoaded(self: *ClapSessions) bool {
+        self.audio_mutex.lock();
+        defer self.audio_mutex.unlock();
+        return self.audio != null;
+    }
+
+    fn audioSession(self: *ClapSessions) Error!*Session {
+        self.audio_mutex.lock();
+        defer self.audio_mutex.unlock();
+        // The payload address is stable: the session is never replaced before deinit.
+        if (self.audio == null) self.audio = try Session.openAudio(&self.runtime, self.audio_model_path, self.intra_op_threads);
+        return &self.audio.?;
+    }
+
     pub fn runAudio(self: *ClapSessions, waveform: []const f32, embedding: []f32) Error!void {
-        return self.audio.runAudio(waveform, embedding);
+        const audio = try self.audioSession();
+        return audio.runAudio(waveform, embedding);
     }
 
     pub fn runText(self: *ClapSessions, input_ids: []const i64, attention_mask: []const i64, embedding: []f32) Error!void {
