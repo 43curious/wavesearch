@@ -905,32 +905,32 @@ struct PlayerPanel: View {
     }
 }
 
-/// Waveform and elapsed time. Only this view follows `PlaybackPosition`.
+/// Waveform and elapsed time. This view does not observe `PlaybackPosition`;
+/// only the playhead, played mask, time label and accessibility value do.
 private struct PreviewTimeline: View {
     let file: SoundFile
-    @ObservedObject var position: PlaybackPosition
+    let position: PlaybackPosition
     let rangeDescription: String
     @ObservedObject private var player = PlayerController.shared
 
     private var isCurrent: Bool { player.currentFile == file }
 
-    private var positionDescription: String {
-        guard isCurrent, !player.isPreparing else { return String(localized: "Preparing preview") }
-        guard player.duration > 0 else { return String(localized: "Preview unavailable") }
-        return String(localized: "\(timeString(position.fraction * player.duration)) of \(timeString(player.duration))")
-    }
-
-    private var waveformDescription: String {
-        let analysis = !isCurrent || player.isAnalyzingWaveform
-            ? String(localized: "Analyzing waveform") : player.waveformData == nil ? String(localized: "Waveform unavailable") : String(localized: "Waveform ready")
-        return "\(analysis). \(positionDescription). \(rangeDescription)"
+    /// Player state the position children need, passed as inputs so they
+    /// refresh when it changes even while paused.
+    private var status: TimelineStatus {
+        TimelineStatus(
+            ready: isCurrent && !player.isPreparing,
+            duration: player.duration,
+            analysis: !isCurrent || player.isAnalyzingWaveform
+                ? String(localized: "Analyzing waveform") : player.waveformData == nil ? String(localized: "Waveform unavailable") : String(localized: "Waveform ready")
+        )
     }
 
     var body: some View {
         VStack(spacing: 6) {
             WaveformView(
                 data: isCurrent ? player.waveformData : nil,
-                progress: position.fraction,
+                position: position,
                 onSeek: { fraction in
                     player.seek(to: fraction)
                 },
@@ -943,7 +943,7 @@ private struct PreviewTimeline: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Waveform")
-            .accessibilityValue(waveformDescription)
+            .modifier(TimelineAccessibilityValue(position: position, status: status, rangeDescription: rangeDescription))
             .accessibilityHint("Adjust to seek; use the actions to set or clear the range")
             .accessibilityAdjustableAction { direction in
                 guard isCurrent, player.duration > 0 else { return }
@@ -954,12 +954,43 @@ private struct PreviewTimeline: View {
             .accessibilityAction(named: "Set out point") { player.markOut() }
             .accessibilityAction(named: "Clear Range") { player.setSelection(nil) }
 
-            Text(positionDescription)
+            TimelinePositionText(position: position, status: status)
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+private struct TimelineStatus: Equatable {
+    let ready: Bool
+    let duration: Double
+    let analysis: String
+
+    func positionDescription(_ fraction: Double) -> String {
+        guard ready else { return String(localized: "Preparing preview") }
+        guard duration > 0 else { return String(localized: "Preview unavailable") }
+        return String(localized: "\(timeString(fraction * duration)) of \(timeString(duration))")
+    }
+}
+
+private struct TimelinePositionText: View {
+    @ObservedObject var position: PlaybackPosition
+    let status: TimelineStatus
+
+    var body: some View { Text(status.positionDescription(position.fraction)) }
+}
+
+/// Re-evaluating a modifier on each tick leaves its content (the waveform)
+/// untouched; only the accessibility value string is rebuilt.
+private struct TimelineAccessibilityValue: ViewModifier {
+    @ObservedObject var position: PlaybackPosition
+    let status: TimelineStatus
+    let rangeDescription: String
+
+    func body(content: Content) -> some View {
+        content.accessibilityValue("\(status.analysis). \(status.positionDescription(position.fraction)). \(rangeDescription)")
     }
 }
 

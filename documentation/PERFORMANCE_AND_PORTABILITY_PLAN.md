@@ -154,7 +154,7 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 
 ## H. Profile smaller audio/rendering improvements
 
-- [ ] Cache stationary waveform geometry; update playhead/progress separately (`WaveformView`). Current playback updates every 40 ms rebuild envelope paths.
+- [x] Cache stationary waveform geometry; update playhead/progress separately (`WaveformView`). Envelopes are equatable layers, and only the playhead line, played mask, time labels and accessibility value observe the 40 ms tick.
 - [x] Process portable waveform pushes as bucket-aligned runs rather than wide bucket division per frame; add appropriate vector reductions (`waveform.Analyzer.push`).
 - [x] Reuse bounded resampler coefficient tables; precompute PCM scales. Up to 16 rate pairs share immutable process-lifetime tables (about 2 MiB); further pairs get owned tables, so header rates cannot grow memory.
 - [ ] Reuse resampler buffers and use incremental rational phase stepping. Preserve preprocessing identity and numerical parity.

@@ -63,7 +63,10 @@ explicitly assigned. Entries describe changes, not planned features.
   signal, so one of up to 32 concurrent metadata completions redraws one row
   instead of every visible row. `ResultRow` computes
   `libraryLocation` once using fast prefix matching, `WaveformView` computes
-  its envelope identity once per tick, `BackgroundRefinementCoordinator` probes
+  its envelope identity once per redraw, the 40 ms playhead tick no longer
+  re-evaluates `WaveformView`, its interaction layer or the preview timeline
+  (only the playhead line, played mask, time labels and accessibility value
+  follow it), `BackgroundRefinementCoordinator` probes
   IOKit power sources off `@MainActor`, and `AppStore` skips unchanged
   `RefinementSnapshot` redraws and defers auto-loading `PlayerController` during
   intermediate lexical-before-hybrid typing updates (#37).

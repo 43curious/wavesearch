@@ -332,8 +332,11 @@ level.
 envelope and a played-color copy, each drawn once per source, render level and
 color. Playback only widens a mask over the played copy, so the playhead never
 rebuilds envelope paths. `PlayerController.position` publishes the playhead
-separately from the rest of the player state; only the timeline, time labels
-and waveform observe it.
+separately from the rest of the player state. Neither `WaveformView`, its
+interaction layer nor the timeline observes it: only the playhead line, the
+played-copy mask, the time labels and the waveform's accessibility value (a
+modifier, which leaves the waveform content untouched) follow each tick. Player
+state those leaves display is passed in as inputs so they refresh while paused.
 
 For the current Canvas width, `WaveformData.level(forPixelWidth:)` chooses the
 smallest level with roughly 1.15 buckets per visible point. Because the complete

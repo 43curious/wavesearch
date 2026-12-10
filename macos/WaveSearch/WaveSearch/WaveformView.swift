@@ -1,9 +1,11 @@
 import SwiftUI
 import AppKit
 
+/// The waveform body does not observe `position`: only the playhead line and
+/// the played-envelope mask follow the 40 ms playback tick.
 struct WaveformView: View {
     let data: WaveformData?
-    let progress: Double
+    let position: PlaybackPosition
     let onSeek: (Double) -> Void
     let dragPayloadProvider: (Double, Double) async throws -> WaveformDragPayload
 
@@ -37,14 +39,7 @@ struct WaveformView: View {
                         waveformCanvas(data: visibleData, size: geometry.size)
                             .opacity(transitionProgress)
                     }
-                    let playheadX = min(
-                        max(CGFloat(min(max(progress, 0), 1)) * geometry.size.width, 0.75),
-                        max(geometry.size.width - 0.75, 0.75)
-                    )
-                    Rectangle()
-                        .fill(Color.white.opacity(0.96))
-                        .frame(width: 1.5, height: geometry.size.height)
-                        .position(x: playheadX, y: geometry.size.height / 2)
+                    PlayheadLine(position: position, size: geometry.size)
                 } else {
                     HStack(spacing: 8) {
                         InlineSpinner(size: 13, lineWidth: 1.5)
@@ -106,19 +101,48 @@ struct WaveformView: View {
     /// The envelope is drawn once per source and color; playback only widens a
     /// mask over the played copy, so the playhead tick never rebuilds paths.
     private func waveformCanvas(data: WaveformData, size: CGSize) -> some View {
-        let playedWidth = CGFloat(min(max(progress, 0), 1)) * size.width
         let envelopeID = renderIdentity(of: data)
         // Read observable colors while building the view so changing a color
         // refreshes a paused waveform too.
         return ZStack {
             WaveformEnvelope(data: data, identity: envelopeID, color: AppTheme.waveform, played: false)
                 .equatable()
-            WaveformEnvelope(data: data, identity: envelopeID, color: AppTheme.waveformPlayed, played: true)
-                .equatable()
-                .mask(alignment: .leading) {
-                    Rectangle().frame(width: min(playedWidth, size.width))
-                }
+            PlayedEnvelope(position: position, data: data, identity: envelopeID, color: AppTheme.waveformPlayed, width: size.width)
         }
+    }
+}
+
+private func clampedFraction(_ position: PlaybackPosition) -> CGFloat {
+    CGFloat(min(max(position.fraction, 0), 1))
+}
+
+private struct PlayheadLine: View {
+    @ObservedObject var position: PlaybackPosition
+    let size: CGSize
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.96))
+            .frame(width: 1.5, height: size.height)
+            .position(x: min(max(clampedFraction(position) * size.width, 0.75), max(size.width - 0.75, 0.75)), y: size.height / 2)
+    }
+}
+
+/// The played copy of the envelope; its mask widens with playback while the
+/// equatable envelope itself is not redrawn.
+private struct PlayedEnvelope: View {
+    @ObservedObject var position: PlaybackPosition
+    let data: WaveformData
+    let identity: String
+    let color: Color
+    let width: CGFloat
+
+    var body: some View {
+        WaveformEnvelope(data: data, identity: identity, color: color, played: true)
+            .equatable()
+            .mask(alignment: .leading) {
+                Rectangle().frame(width: clampedFraction(position) * width)
+            }
     }
 }
 
