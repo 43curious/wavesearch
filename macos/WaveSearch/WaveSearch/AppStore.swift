@@ -367,29 +367,38 @@ final class AppStore: ObservableObject {
         )
     }
 
+    /// Scans also write these progress fields directly, so an unchanged snapshot
+    /// must still be re-applied. Each field is written only when it differs,
+    /// which keeps unchanged snapshots from redrawing the status views.
     private func applyRefinementSnapshot(_ snapshot: RefinementSnapshot) {
-        guard progress.refinementSnapshot != snapshot else { return }
-        progress.refinementSnapshot = snapshot
-        progress.waveformUniversalCount = snapshot.waveformReady
-        progress.waveformPendingCount = snapshot.waveformPending
-        progress.acousticRefinedCount = snapshot.acousticReady
-        progress.acousticPendingCount = snapshot.acousticPending
-        progress.acousticFailedCount = snapshot.acousticFailed
-        progress.semanticRefinedCount = snapshot.semanticReady
-        progress.semanticPendingCount = snapshot.semanticPending
-        progress.semanticFailedCount = snapshot.semanticFailed
-        progress.semanticAvailable = snapshot.semanticAvailable
-        if !isMetadataScanning {
-            if progress.isIndexing != snapshot.isWorking { progress.isIndexing = snapshot.isWorking }
-            if progress.indexingPhase != snapshot.phase { progress.indexingPhase = snapshot.phase }
-            if progress.indexingProgress != snapshot.detail { progress.indexingProgress = snapshot.detail }
-            if snapshot.isWorking {
-                if progress.indexingStartedAt == nil { progress.indexingStartedAt = Date() }
-            } else if progress.indexingStartedAt != nil {
-                progress.indexingStartedAt = nil
-            }
-        }
+        if progress.refinementSnapshot != snapshot { progress.refinementSnapshot = snapshot }
+        update(\.waveformUniversalCount, snapshot.waveformReady)
+        update(\.waveformPendingCount, snapshot.waveformPending)
+        update(\.acousticRefinedCount, snapshot.acousticReady)
+        update(\.acousticPendingCount, snapshot.acousticPending)
+        update(\.acousticFailedCount, snapshot.acousticFailed)
+        update(\.semanticRefinedCount, snapshot.semanticReady)
+        update(\.semanticPendingCount, snapshot.semanticPending)
+        update(\.semanticFailedCount, snapshot.semanticFailed)
+        update(\.semanticAvailable, snapshot.semanticAvailable)
+        if !isMetadataScanning { applyRefinementDisplay(snapshot) }
         if let error = snapshot.lastError, lastBackendError != error { lastBackendError = error }
+    }
+
+    private func update<Value: Equatable>(_ field: ReferenceWritableKeyPath<IndexingProgress, Value>, _ value: Value) {
+        if progress[keyPath: field] != value { progress[keyPath: field] = value }
+    }
+
+    /// Shows the refinement state in the header status button.
+    private func applyRefinementDisplay(_ snapshot: RefinementSnapshot) {
+        update(\.isIndexing, snapshot.isWorking)
+        update(\.indexingPhase, snapshot.phase)
+        update(\.indexingProgress, snapshot.detail)
+        if snapshot.isWorking {
+            if progress.indexingStartedAt == nil { progress.indexingStartedAt = Date() }
+        } else if progress.indexingStartedAt != nil {
+            progress.indexingStartedAt = nil
+        }
     }
 
     private func observePlayerActivity() {
@@ -1094,11 +1103,11 @@ final class AppStore: ObservableObject {
         Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, !self.progress.isIndexing, self.progress.indexingStartedAt == operationStart else { return }
-            self.progress.indexingProgress = ""
-            self.progress.indexingPhase = ""
+            // Return to the refinement state instead of blanking the status
+            // button, which would hide it until the next snapshot changed.
             self.progress.indexingDiscoveredCount = 0
             self.progress.indexingExpectedCount = 0
-            self.progress.indexingStartedAt = nil
+            self.applyRefinementDisplay(self.progress.refinementSnapshot)
         }
     }
 

@@ -56,6 +56,7 @@ struct LibraryWatchCheck {
         await retryDoesNotBlockOtherRoots()
         try await favouriteRelocation()
         await shutdownDrainsScanning()
+        await deferredScanKeepsStatusVisible()
         print("PASS: library event coalescing/recovery, real file relocation and watcher shutdown")
     }
 
@@ -437,6 +438,43 @@ struct LibraryWatchCheck {
         precondition(scan.events == ["scan-start", "scan-end", "close", "scope-release"])
         precondition(source.stops == 1)
         print("PASS: native source stops before admitted scanning drains, then core close/scope release")
+    }
+
+    /// A search that defers an automatic scan must not leave the header status
+    /// button hidden once the cancelled scan's message expires.
+    private static func deferredScanKeepsStatusVisible() async {
+        let source = EventSource()
+        let scan = BlockingScan()
+        // The search stays in flight, as while someone keeps typing, so the
+        // watcher does not retry the deferred scan before its message expires.
+        let search = BlockingScan()
+        let suite = "wavesearch-watch-deferred-\(UUID().uuidString)"
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let folder = LibraryFolder(id: 1, name: "Fixture", path: "/fixture", fileCount: 1, isMissing: false)
+        let backend = LibraryBackend(
+            open: { _, _ in .init(opened: true, folders: [folder], scopes: [1: URL(fileURLWithPath: "/fixture")]) },
+            remove: { _ in nil }, authorize: { .init(folder: $0) },
+            availability: { $0.map { .init(id: $0.id, path: $0.path, isMissing: false) } },
+            releaseScope: { _ in }, close: {},
+            scan: { _, _, _, _, _, _ in scan.run(); return .init(result: -1, count: 0, error: "Cancelled") }
+        )
+        await AudioAnalysisRepository.shared.resume()
+        BlockingWorkRegistry.hostFiles.resume()
+        let store = AppStore(backend: backend, preferences: preferences, startsRefinement: false,
+                             watchSource: source.source, searchBackend: { _, _ in search.run(); return SearchOutcome(needsRefinement: false) })
+        store.bootstrap()
+        await store.waitUntilStarted()
+        await until { scan.events.contains("scan-start") }
+        store.search("foreground request")
+        scan.release()
+        await until { store.progress.indexingPhase != "Waiting for foreground work" }
+        let expected = store.progress.refinementSnapshot
+        precondition(store.progress.isVisible && store.progress.indexingPhase == expected.phase
+                     && store.progress.indexingProgress == expected.detail,
+                     "An expired scan message must return to the refinement status, not hide it")
+        search.release()
+        await store.shutdown()
     }
 
     private static func nativeEvents() async throws {

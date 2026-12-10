@@ -159,6 +159,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- The header status button no longer disappears when a search defers an
+  automatic library rescan. The rescan's message now returns to the refinement
+  status after it expires instead of being blanked (#37).
 - Hybrid searches no longer fall back to lexical-only results (or fail, from
   `ws_search_embedding`) because a background scan or refinement write landed
   between their lexical and semantic reads: they retry up to three times with
