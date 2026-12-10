@@ -11,6 +11,7 @@ pinned to commit SHAs.
 | Runner | Checks |
 | --- | --- |
 | `ubuntu-24.04` (x86_64) | `make check-core`: formatting, shell syntax, native Zig tests, compiled legacy/current C ABI contract, optional-harness compilation and native static library build. |
+| `windows-latest` (x86_64) | Native Zig formatting, core tests, C ABI contract, optional-harness compilation and native static library build via `setup-ci-zig.sh`. |
 | `macos-26` | The same native core checks, then `make check-macos-headless`: universal core XCFramework, Debug Swift app build, refinement-policy, model-free installer, deterministic library-watching and app lifecycle checks. Swift checks link the native library rebuilt by `check-core` using `WS_CORE_LIBRARY`/`WS_CORE_HEADERS`. |
 
 Linux tests execute on Linux; `make check-linux` separately cross-compiles the

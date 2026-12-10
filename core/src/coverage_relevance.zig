@@ -31,7 +31,8 @@ const Metrics = struct {
 
 pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.c_allocator;
-    var args = std.process.Args.Iterator.init(init.minimal.args);
+    var args = try std.process.Args.Iterator.initAllocator(init.minimal.args, allocator);
+    defer args.deinit();
     _ = args.skip();
     const runtime = args.next() orelse return usage();
     if (std.mem.eql(u8, runtime, "plan")) {

@@ -1105,7 +1105,7 @@ pub const IndexStage = struct {
 
     fn publishRetained(self: *IndexStage, live: *c.sqlite3, cancel: ?*const std.atomic.Value(bool)) !void {
         const prefix = if (self.root) |root|
-            try std.fmt.allocPrint(std.heap.c_allocator, "{s}{s}", .{ root, if (std.mem.endsWith(u8, root, "/")) "" else "/" })
+            try std.fmt.allocPrint(std.heap.c_allocator, "{s}{s}", .{ root, if (std.mem.endsWith(u8, root, "/") or std.mem.endsWith(u8, root, "\\")) "" else std.fs.path.sep_str })
         else
             null;
         defer if (prefix) |p| std.heap.c_allocator.free(p);

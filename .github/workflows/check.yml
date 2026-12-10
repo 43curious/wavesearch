@@ -42,6 +42,8 @@ jobs:
         include:
           - name: Linux native core and C ABI
             os: ubuntu-24.04
+          - name: Windows native core and C ABI
+            os: windows-latest
           - name: macOS core, C ABI, app and headless checks
             os: macos-26
     runs-on: ${{ matrix.os }}
@@ -80,7 +82,16 @@ jobs:
           DEVELOPER_DIR="$DEVELOPER_DIR" swiftc --version
 
       - name: Run native portable tests, C ABI checks and library build
+        if: runner.os != 'Windows'
         run: make check-core
+
+      - name: Run native Windows core tests, C ABI checks and library build
+        if: runner.os == 'Windows'
+        run: |
+          cd core
+          "$ZIG" fmt --check build.zig src
+          "$ZIG" build test -Doptimize=safe --summary all
+          "$ZIG" build lib -Doptimize=safe
 
       - name: Build the macOS app and run lifecycle, policy, installer and watcher checks
         if: runner.os == 'macOS'

@@ -131,6 +131,7 @@ fn seconds(ns: anytype) f64 {
 }
 
 pub fn peakRssBytes() u64 {
+    if (builtin.os.tag == .windows) return 0;
     // Zig's libc binding avoids translated anonymous unions in glibc rusage.
     var usage: std.c.rusage = undefined;
     if (std.c.getrusage(std.c.rusage.SELF, &usage) != 0) return 0;

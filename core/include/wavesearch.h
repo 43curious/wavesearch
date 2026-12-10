@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // Process-wide C ABI contract (independent of app/schema/model versions).
 // Check equality before ws_init, then require the capability bits your host uses.
 // Additive symbols/capabilities keep this version; incompatible changes bump it.
@@ -743,5 +747,9 @@ int ws_fingerprint_storage_repack_v1(WSQueryRequest *request, int max_files,
 // on the failing worker: the next failure on that thread overwrites it; success
 // need not clear it. Invalid after the thread exits. Not an error-code protocol.
 const char *ws_last_error_message(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // WAVESEARCH_H

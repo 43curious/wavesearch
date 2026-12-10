@@ -6,21 +6,38 @@ cd "$(dirname "$0")/.."
 : "${GITHUB_PATH:?GitHub Actions GITHUB_PATH is required}"
 : "${GITHUB_ENV:?GitHub Actions GITHUB_ENV is required}"
 version="$(cat .zig-version)"
+ext=tar.xz
+exe=zig
 case "$(uname -s)/$(uname -m)" in
     Linux/x86_64) platform=x86_64-linux ;;
     Darwin/arm64) platform=aarch64-macos ;;
     Darwin/x86_64) platform=x86_64-macos ;;
+    MINGW*/x86_64|MSYS*/x86_64|CYGWIN*/x86_64) platform=x86_64-windows; ext=zip; exe=zig.exe ;;
     *) echo "Unsupported runner platform" >&2; exit 1 ;;
 esac
-archive="$RUNNER_TEMP/zig.tar.xz"
+
+verify_sha256() {
+    python3 - "$1" "$2" <<'PY'
+import hashlib, sys
+expected, path = sys.argv[1].strip().lower(), sys.argv[2]
+h = hashlib.sha256()
+with open(path, "rb") as f:
+    for chunk in iter(lambda: f.read(1024 * 1024), b""):
+        h.update(chunk)
+if h.hexdigest() != expected:
+    raise SystemExit(f"SHA-256 mismatch for {path}")
+PY
+}
+
+archive="$RUNNER_TEMP/zig.$ext"
 cache_dir="${WS_ZIG_CACHE_DIR:-}"
-cached_archive="$cache_dir/zig-$version-$platform.tar.xz"
+cached_archive="$cache_dir/zig-$version-$platform.$ext"
 cached_checksum="$cache_dir/zig-$version-$platform.sha256"
 
 use_cached=0
 if [ -n "$cache_dir" ] && [ -f "$cached_archive" ] && [ -f "$cached_checksum" ]; then
     checksum="$(cat "$cached_checksum")"
-    if echo "$checksum  $cached_archive" | shasum -a 256 --check >/dev/null 2>&1; then
+    if verify_sha256 "$checksum" "$cached_archive" >/dev/null 2>&1; then
         archive="$cached_archive"
         use_cached=1
     fi
@@ -38,7 +55,7 @@ PY
     read -r url checksum < "$RUNNER_TEMP/zig-release.txt"
     curl --fail --silent --show-error --location --retry 3 \
         "$url" -o "$archive"
-    echo "$checksum  $archive" | shasum -a 256 --check
+    verify_sha256 "$checksum" "$archive"
     if [ -n "$cache_dir" ]; then
         mkdir -p "$cache_dir"
         cp "$archive" "$cached_archive"
@@ -47,8 +64,27 @@ PY
 fi
 
 mkdir -p "$RUNNER_TEMP/wavesearch-zig"
-tar -xJf "$archive" --strip-components=1 -C "$RUNNER_TEMP/wavesearch-zig"
-test "$("$RUNNER_TEMP/wavesearch-zig/zig" version)" = "$version"
+if [ "$ext" = "zip" ]; then
+    python3 - "$archive" "$RUNNER_TEMP/wavesearch-zig" <<'PY'
+import os, sys, zipfile
+archive_path, dest = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(archive_path) as zf:
+    for info in zf.infolist():
+        parts = info.filename.split("/", 1)
+        if len(parts) < 2 or not parts[1]:
+            continue
+        target = os.path.join(dest, parts[1])
+        if info.is_dir():
+            os.makedirs(target, exist_ok=True)
+        else:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(info) as src, open(target, "wb") as out:
+                out.write(src.read())
+PY
+else
+    tar -xJf "$archive" --strip-components=1 -C "$RUNNER_TEMP/wavesearch-zig"
+fi
+test "$("$RUNNER_TEMP/wavesearch-zig/$exe" version)" = "$version"
 # Keep the verified executable even when native build scripts extend PATH.
-echo "ZIG=$RUNNER_TEMP/wavesearch-zig/zig" >> "$GITHUB_ENV"
+echo "ZIG=$RUNNER_TEMP/wavesearch-zig/$exe" >> "$GITHUB_ENV"
 echo "$RUNNER_TEMP/wavesearch-zig" >> "$GITHUB_PATH"

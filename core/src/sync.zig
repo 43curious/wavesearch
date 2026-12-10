@@ -41,7 +41,7 @@ pub const Condition = if (builtin.os.tag == .windows) struct {
     condition_variable: windows.CONDITION_VARIABLE = windows.CONDITION_VARIABLE_INIT,
 
     pub fn wait(self: *Condition, mutex: *Mutex) void {
-        assert(SleepConditionVariableSRW(&self.condition_variable, &mutex.srwlock, std.math.maxInt(windows.DWORD), 0) != 0);
+        assert(SleepConditionVariableSRW(&self.condition_variable, &mutex.srwlock, std.math.maxInt(windows.DWORD), 0) != .FALSE);
     }
 
     pub fn signal(self: *Condition) void {

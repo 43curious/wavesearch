@@ -13,7 +13,8 @@ const query_cancel = @import("query.zig");
 const text_mod = @import("text.zig");
 const isDelimiter = text_mod.isDelimiter;
 const normalizeText = text_mod.normalize;
-extern fn ws_directory_identity(descriptor: c_int, identity: *[2]u64) c_int;
+const DirHandle = if (@import("builtin").os.tag == .windows) *anyopaque else c_int;
+extern fn ws_directory_identity(descriptor: DirHandle, identity: *[2]u64) c_int;
 
 const AUDIO_EXTENSIONS = [_][]const u8{ ".wav", ".aiff", ".aif", ".aifc", ".mp3", ".flac", ".ogg", ".m4a" };
 pub const MAX_QUERY_LEN = 1024;
@@ -171,11 +172,22 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
             try relative.append(allocator, '/');
         }
         try relative.appendSlice(allocator, entry.path);
+        if (@import("builtin").os.tag == .windows) {
+            for (relative.items) |*ch| if (ch.* == '\\') {
+                ch.* = '/';
+            };
+        }
         const relative_path = relative.items;
         full_path.clearRetainingCapacity();
         try full_path.appendSlice(allocator, path);
-        if (!std.mem.endsWith(u8, path, "/")) try full_path.append(allocator, '/');
+        if (!std.mem.endsWith(u8, path, "/") and !std.mem.endsWith(u8, path, "\\")) try full_path.append(allocator, std.fs.path.sep);
+        const rel_start = full_path.items.len;
         try full_path.appendSlice(allocator, relative_path);
+        if (@import("builtin").os.tag == .windows) {
+            for (full_path.items[rel_start..]) |*ch| if (ch.* == '/') {
+                ch.* = '\\';
+            };
+        }
 
         const pre_stat = if (!options.deep) blk: {
             const st = try entry.dir.statFile(io, entry.basename, .{});

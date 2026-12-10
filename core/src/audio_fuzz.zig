@@ -11,7 +11,8 @@ const heap_budget = 4 * 1024 * 1024;
 const seed_count = 29;
 
 pub fn main(init: std.process.Init) !void {
-    var args = std.process.Args.Iterator.init(init.minimal.args);
+    var args = try std.process.Args.Iterator.initAllocator(init.minimal.args, std.heap.c_allocator);
+    defer args.deinit();
     _ = args.skip();
     const mode = args.next() orelse "run";
     var threaded: std.Io.Threaded = .init(std.heap.c_allocator, .{});

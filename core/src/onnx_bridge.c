@@ -3,15 +3,43 @@
 #include "onnxruntime/onnxruntime_c_api.h"
 
 #include <stdatomic.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+typedef SRWLOCK WsRunMutex;
+static int ws_run_mutex_init(WsRunMutex *m) { InitializeSRWLock(m); return 0; }
+static void ws_run_mutex_destroy(WsRunMutex *m) { (void)m; }
+static void ws_run_mutex_lock(WsRunMutex *m) { AcquireSRWLockExclusive(m); }
+static void ws_run_mutex_unlock(WsRunMutex *m) { ReleaseSRWLockExclusive(m); }
+
+static wchar_t *ws_utf8_to_wide(const char *utf8) {
+    int needed;
+    wchar_t *wide;
+    if (utf8 == NULL) return NULL;
+    needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, NULL, 0);
+    if (needed <= 0) return NULL;
+    wide = (wchar_t *)malloc((size_t)needed * sizeof(wchar_t));
+    if (wide == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, wide, needed) <= 0) {
+        free(wide);
+        return NULL;
+    }
+    return wide;
+}
+#elif defined(__APPLE__) || defined(__linux__)
 #include <dlfcn.h>
+#include <pthread.h>
+typedef pthread_mutex_t WsRunMutex;
+static int ws_run_mutex_init(WsRunMutex *m) { return pthread_mutex_init(m, NULL); }
+static void ws_run_mutex_destroy(WsRunMutex *m) { (void)pthread_mutex_destroy(m); }
+static void ws_run_mutex_lock(WsRunMutex *m) { (void)pthread_mutex_lock(m); }
+static void ws_run_mutex_unlock(WsRunMutex *m) { (void)pthread_mutex_unlock(m); }
 #else
-#error "onnx_bridge currently supports macOS and Linux dynamic loaders"
+#error "onnx_bridge currently supports macOS, Linux, and Windows dynamic loaders"
 #endif
 
 #define WS_ERROR_CAPACITY 1024
@@ -41,7 +69,7 @@ struct WsOnnxSession {
     OrtMemoryInfo *cpu_memory;
     char *output_name;
     WsOnnxSessionKind kind;
-    pthread_mutex_t run_mutex;
+    WsRunMutex run_mutex;
     int run_mutex_initialized;
     WsSpinLock error_lock;
     char error[WS_ERROR_CAPACITY];
@@ -122,11 +150,20 @@ static void runtime_retain(WsOnnxRuntime *runtime) {
     (void)atomic_fetch_add_explicit(&runtime->references, 1, memory_order_relaxed);
 }
 
+static void ws_dl_close(void *library) {
+    if (library == NULL) return;
+#if defined(_WIN32)
+    (void)FreeLibrary((HMODULE)library);
+#else
+    (void)dlclose(library);
+#endif
+}
+
 static void runtime_release(WsOnnxRuntime *runtime) {
     if (runtime == NULL) return;
     if (atomic_fetch_sub_explicit(&runtime->references, 1, memory_order_acq_rel) != 1) return;
     if (runtime->env != NULL) runtime->api->ReleaseEnv(runtime->env);
-    if (runtime->library != NULL) (void)dlclose(runtime->library);
+    ws_dl_close(runtime->library);
     free(runtime);
 }
 
@@ -134,8 +171,6 @@ int ws_onnx_runtime_open(const char *library_path, WsOnnxRuntime **out_runtime,
                          char *error, size_t error_capacity) {
     WsOnnxRuntime *runtime;
     WsOrtGetApiBaseFn get_api_base = NULL;
-    void *symbol;
-    const char *loader_error;
     int result;
 
     if (out_runtime != NULL) *out_runtime = NULL;
@@ -153,37 +188,68 @@ int ws_onnx_runtime_open(const char *library_path, WsOnnxRuntime **out_runtime,
     lock_init(&runtime->error_lock);
     atomic_init(&runtime->references, 1);
 
-    (void)dlerror();
-    runtime->library = dlopen(library_path, RTLD_NOW | RTLD_LOCAL);
-    if (runtime->library == NULL) {
-        loader_error = dlerror();
-        format_message(error, error_capacity, "failed to load ONNX Runtime library", loader_error);
-        free(runtime);
-        return WS_ONNX_LIBRARY_LOAD_FAILED;
+#if defined(_WIN32)
+    {
+        wchar_t *wide_path = ws_utf8_to_wide(library_path);
+        FARPROC proc;
+        if (wide_path == NULL) {
+            copy_string(error, error_capacity, "failed to convert ONNX Runtime library path to UTF-16");
+            free(runtime);
+            return WS_ONNX_INVALID_ARGUMENT;
+        }
+        runtime->library = (void *)LoadLibraryW(wide_path);
+        free(wide_path);
+        if (runtime->library == NULL) {
+            copy_string(error, error_capacity, "failed to load ONNX Runtime library");
+            free(runtime);
+            return WS_ONNX_LIBRARY_LOAD_FAILED;
+        }
+        proc = GetProcAddress((HMODULE)runtime->library, "OrtGetApiBase");
+        if (proc == NULL) {
+            copy_string(error, error_capacity, "ONNX Runtime entry point OrtGetApiBase was not found");
+            ws_dl_close(runtime->library);
+            free(runtime);
+            return WS_ONNX_SYMBOL_NOT_FOUND;
+        }
+        memcpy(&get_api_base, &proc, sizeof(get_api_base));
     }
+#else
+    {
+        void *symbol;
+        const char *loader_error;
+        (void)dlerror();
+        runtime->library = dlopen(library_path, RTLD_NOW | RTLD_LOCAL);
+        if (runtime->library == NULL) {
+            loader_error = dlerror();
+            format_message(error, error_capacity, "failed to load ONNX Runtime library", loader_error);
+            free(runtime);
+            return WS_ONNX_LIBRARY_LOAD_FAILED;
+        }
 
-    (void)dlerror();
-    symbol = dlsym(runtime->library, "OrtGetApiBase");
-    loader_error = dlerror();
-    if (loader_error != NULL || symbol == NULL) {
-        format_message(error, error_capacity, "ONNX Runtime entry point OrtGetApiBase was not found", loader_error);
-        (void)dlclose(runtime->library);
-        free(runtime);
-        return WS_ONNX_SYMBOL_NOT_FOUND;
+        (void)dlerror();
+        symbol = dlsym(runtime->library, "OrtGetApiBase");
+        loader_error = dlerror();
+        if (loader_error != NULL || symbol == NULL) {
+            format_message(error, error_capacity, "ONNX Runtime entry point OrtGetApiBase was not found", loader_error);
+            ws_dl_close(runtime->library);
+            free(runtime);
+            return WS_ONNX_SYMBOL_NOT_FOUND;
+        }
+        /* POSIX specifies dlsym for function symbols. memcpy avoids a non-ISO object/function cast. */
+        memcpy(&get_api_base, &symbol, sizeof(get_api_base));
     }
-    /* POSIX specifies dlsym for function symbols. memcpy avoids a non-ISO object/function cast. */
-    memcpy(&get_api_base, &symbol, sizeof(get_api_base));
+#endif
     runtime->api_base = get_api_base();
     if (runtime->api_base == NULL) {
         copy_string(error, error_capacity, "OrtGetApiBase returned null");
-        (void)dlclose(runtime->library);
+        ws_dl_close(runtime->library);
         free(runtime);
         return WS_ONNX_API_VERSION_UNSUPPORTED;
     }
     runtime->api = runtime->api_base->GetApi(ORT_API_VERSION);
     if (runtime->api == NULL) {
         copy_string(error, error_capacity, "ONNX Runtime does not support C API version 29");
-        (void)dlclose(runtime->library);
+        ws_dl_close(runtime->library);
         free(runtime);
         return WS_ONNX_API_VERSION_UNSUPPORTED;
     }
@@ -192,7 +258,7 @@ int ws_onnx_runtime_open(const char *library_path, WsOnnxRuntime **out_runtime,
                              runtime->api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "wavesearch", &runtime->env),
                              "failed to create ONNX Runtime environment", error, error_capacity);
     if (result != WS_ONNX_OK) {
-        (void)dlclose(runtime->library);
+        ws_dl_close(runtime->library);
         free(runtime);
         return result;
     }
@@ -377,7 +443,7 @@ int ws_onnx_session_open(WsOnnxRuntime *runtime, const char *model_path,
         return WS_ONNX_OUT_OF_MEMORY;
     }
     lock_init(&session->error_lock);
-    if (pthread_mutex_init(&session->run_mutex, NULL) != 0) {
+    if (ws_run_mutex_init(&session->run_mutex) != 0) {
         copy_string(error, error_capacity, "failed to create ONNX session mutex");
         free(session);
         return WS_ONNX_OUT_OF_MEMORY;
@@ -408,7 +474,19 @@ int ws_onnx_session_open(WsOnnxRuntime *runtime, const char *model_path,
         goto fail;
     }
     /* The CPU execution provider is ONNX Runtime's default provider. No platform EP is appended. */
+#if defined(_WIN32)
+    {
+        wchar_t *wide_model_path = ws_utf8_to_wide(model_path);
+        if (wide_model_path == NULL) {
+            result = session_fail(session, WS_ONNX_INVALID_ARGUMENT, "failed to convert ONNX model path to UTF-16");
+            goto fail;
+        }
+        status = runtime->api->CreateSession(runtime->env, wide_model_path, options, &session->session);
+        free(wide_model_path);
+    }
+#else
     status = runtime->api->CreateSession(runtime->env, model_path, options, &session->session);
+#endif
     runtime->api->ReleaseSessionOptions(options);
     options = NULL;
     if (status != NULL) {
@@ -433,7 +511,7 @@ fail:
     if (session->cpu_memory != NULL) runtime->api->ReleaseMemoryInfo(session->cpu_memory);
     if (session->session != NULL) runtime->api->ReleaseSession(session->session);
     free(session->output_name);
-    if (session->run_mutex_initialized) (void)pthread_mutex_destroy(&session->run_mutex);
+    if (session->run_mutex_initialized) ws_run_mutex_destroy(&session->run_mutex);
     runtime_release(runtime);
     free(session);
     return result;
@@ -449,7 +527,7 @@ void ws_onnx_session_close(WsOnnxSession **session_pointer) {
     if (session->cpu_memory != NULL) runtime->api->ReleaseMemoryInfo(session->cpu_memory);
     if (session->session != NULL) runtime->api->ReleaseSession(session->session);
     free(session->output_name);
-    if (session->run_mutex_initialized) (void)pthread_mutex_destroy(&session->run_mutex);
+    if (session->run_mutex_initialized) ws_run_mutex_destroy(&session->run_mutex);
     free(session);
     runtime_release(runtime);
 }
@@ -548,7 +626,7 @@ int ws_onnx_run_audio(WsOnnxSession *session,
     if (session->kind != WS_ONNX_SESSION_AUDIO)
         return session_fail(session, WS_ONNX_WRONG_SESSION_KIND, "audio inference requires an audio session");
 
-    (void)pthread_mutex_lock(&session->run_mutex);
+    ws_run_mutex_lock(&session->run_mutex);
     api = session->runtime->api;
     status = api->CreateTensorWithDataAsOrtValue(session->cpu_memory, (void *)waveform,
                                                   waveform_count * sizeof(float), shape, 2,
@@ -562,7 +640,7 @@ int ws_onnx_run_audio(WsOnnxSession *session,
         api->ReleaseValue(input);
     }
     if (result == WS_ONNX_OK) session_set_error(session, "");
-    (void)pthread_mutex_unlock(&session->run_mutex);
+    ws_run_mutex_unlock(&session->run_mutex);
     return result;
 }
 
@@ -585,7 +663,7 @@ int ws_onnx_run_text(WsOnnxSession *session,
     if (session->kind != WS_ONNX_SESSION_TEXT)
         return session_fail(session, WS_ONNX_WRONG_SESSION_KIND, "text inference requires a text session");
 
-    (void)pthread_mutex_lock(&session->run_mutex);
+    ws_run_mutex_lock(&session->run_mutex);
     api = session->runtime->api;
     status = api->CreateTensorWithDataAsOrtValue(session->cpu_memory, (void *)input_ids,
                                                   input_ids_count * sizeof(int64_t), shape, 2,
@@ -607,6 +685,6 @@ done:
     if (values[1] != NULL) api->ReleaseValue(values[1]);
     if (values[0] != NULL) api->ReleaseValue(values[0]);
     if (result == WS_ONNX_OK) session_set_error(session, "");
-    (void)pthread_mutex_unlock(&session->run_mutex);
+    ws_run_mutex_unlock(&session->run_mutex);
     return result;
 }

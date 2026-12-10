@@ -8,6 +8,12 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Windows core & C API portability: `onnx_bridge.c` supports Win32
+  `LoadLibraryW`/`SRWLOCK` and UTF-16 `CreateSession` paths,
+  `filesystem_helpers.c` supports `GetFileInformationByHandle`,
+  `search.zig`/`db.zig` normalize `/` vs `\` separators at the filesystem
+  boundary, `wavesearch.h` includes `extern "C"` C++ guards, `Makefile` adds
+  `make check-windows`, and GitHub CI adds a `windows-latest` core job (#38).
 - An uppercase `OR` between words (`creak OR slam`, up to four groups) matches
   either group in lexical and hybrid search. Filters, exclusions, phrases and
   field constraints apply to every group, and hybrid ranking takes each row's

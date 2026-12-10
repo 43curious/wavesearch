@@ -1,4 +1,4 @@
-.PHONY: core macos build check check-core check-macos check-macos-headless check-macos-runtime _check-macos-runtime check-linux check-format check-scripts check-toolchain clean distclean
+.PHONY: core macos build check check-core check-macos check-macos-headless check-macos-runtime _check-macos-runtime check-linux check-windows check-format check-scripts check-toolchain clean distclean
 
 PROJECT := macos/WaveSearch/wavesearch.xcodeproj
 SCHEME := WaveSearch
@@ -81,6 +81,9 @@ check-macos: check-macos-headless
 # Run check-core on Linux to execute the native tests there.
 check-linux: check-format check-scripts
 	cd core && $(ZIG) build lib check-compile -Doptimize=safe -Dtarget=x86_64-linux-gnu --prefix zig-out/linux-x86_64
+
+check-windows: check-format check-scripts
+	cd core && $(ZIG) build lib check-compile -Doptimize=safe -Dtarget=x86_64-windows-gnu --prefix zig-out/windows-x86_64
 
 clean:
 	rm -rf "$(DERIVED_DATA)/Build"
