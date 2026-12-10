@@ -239,7 +239,7 @@ nonisolated struct RefinementSnapshot: Sendable, Equatable {
 /// The core's bounded session-only window of completed steps. Pauses,
 /// cancelled work and empty polls never enter it; each producer learns its own
 /// cost. Not thread-safe: use it from one isolation domain.
-final class RefinementEstimator {
+nonisolated final class RefinementEstimator {
     private let handle = ws_refinement_estimator_create()
 
     deinit { ws_refinement_estimator_destroy(handle) }
