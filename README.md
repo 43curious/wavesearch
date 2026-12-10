@@ -210,13 +210,15 @@ MP3, Ogg, FLAC and M4A durations come from their headers.
 | --- | --- |
 | `"metal door"` | Words appear together, in this order |
 | `rain -loop` | Excludes results containing a word starting with `loop` |
+| `creak OR slam` | Either group of words (uppercase `OR`, up to four groups) |
 | `name:creak` | Filename contains the word (quote for several words) |
 | `door path:foley` | A folder or filename in the full path contains the word |
 | `ch:mono`, `sr:48k`, `bits:24`, `fmt:flac` | Channels, sample rate, bit depth or format |
 | `tag:keeper`, `tag:"field rec"` | Carries every named tag (case ignored) |
 
 Operators combine with text, `cat:` and duration filters, and apply to both
-lexical and semantic results.
+lexical and semantic results. Filters, exclusions, phrases, `name:`, `path:` and
+`tag:` apply to every `OR` group; semantic matching uses all groups' words.
 
 WAV metadata search includes `bext`, `iXML`, XMP and `LIST/INFO` before or after
 audio data. UTF-8 descriptions remain searchable without XML tag noise.

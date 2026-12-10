@@ -380,6 +380,9 @@ pub const ParsedQuery = struct {
     /// separators (`\x1fa\x1fb\x1f`) so SQL can test each with `instr`.
     tags: QueryBuf = .{},
     tag_count: u32 = 0,
+    /// Offsets in `text` where each `OR` alternative after the first begins.
+    alternative_starts: [MAX_ALTERNATIVES - 1]u16 = undefined,
+    alternative_breaks: usize = 0,
     /// `"phrase"`, `name:` and `path:` constraints, as normalized text ranges
     /// in `required_text`. Their words also join `text` for retrieval.
     required_text: QueryBuf = .{},
@@ -397,6 +400,45 @@ pub const ParsedQuery = struct {
         appendSlice(&self.required_text, norm.slice());
         self.requirements[self.requirement_count] = .{ .field = field, .start = @intCast(start), .len = @intCast(norm.len) };
         self.requirement_count += 1;
+    }
+
+    pub fn alternativeCount(self: *const ParsedQuery) usize {
+        return self.alternative_breaks + 1;
+    }
+
+    /// The words of one `OR` alternative; the whole text when there is no `OR`.
+    pub fn alternative(self: *const ParsedQuery, index: usize) []const u8 {
+        const text = self.text.slice();
+        const start = if (index == 0) 0 else self.alternative_starts[index - 1];
+        const end = if (index == self.alternative_breaks) text.len else self.alternative_starts[index];
+        return std.mem.trim(u8, text[start..end], " ");
+    }
+
+    /// Best lexical tier for `row` across `OR` alternatives.
+    fn classifyBest(self: *const ParsedQuery, row: *const db.Candidate, allow_fts: bool) ?u8 {
+        var best: ?u8 = null;
+        for (0..self.alternativeCount()) |index| {
+            const normalized = normalizeText(self.alternative(index));
+            if (classify(normalized.slice(), row, allow_fts)) |tier| best = @min(best orelse tier, tier);
+        }
+        return best;
+    }
+
+    fn exactInAnyAlternative(self: *const ParsedQuery, row: *const db.Candidate) bool {
+        for (0..self.alternativeCount()) |index| {
+            if (isExactMatch(normalizeText(self.alternative(index)).slice(), row)) return true;
+        }
+        return false;
+    }
+
+    fn appendText(self: *ParsedQuery, value: []const u8, after_or: *bool) void {
+        if (after_or.* and self.text.len > 0 and self.alternative_breaks < MAX_ALTERNATIVES - 1) {
+            self.alternative_starts[self.alternative_breaks] = @intCast(self.text.len);
+            self.alternative_breaks += 1;
+        }
+        after_or.* = false;
+        if (self.text.len > 0) appendByte(&self.text, ' ');
+        appendSlice(&self.text, value);
     }
 
     fn requireTag(self: *ParsedQuery, raw: []const u8) void {
@@ -472,6 +514,8 @@ pub const ParsedQuery = struct {
 };
 
 const MAX_REQUIREMENTS = 8;
+/// `a OR b` alternatives each run the lexical stages; later `OR`s join the last.
+const MAX_ALTERNATIVES = 4;
 const TAG_SEPARATOR: u8 = 0x1f;
 
 /// Splits on whitespace, except inside double quotes, so `"metal door"` and
@@ -498,16 +542,14 @@ fn unquote(value: []const u8) []const u8 {
 
 pub fn parseSearchQuery(query: []const u8) ParsedQuery {
     var parsed = ParsedQuery{ .text = QueryBuf{} };
+    var after_or = false;
     var it = QueryParts{ .query = query };
     while (it.next()) |part| {
         if (part[0] == '"' or (part.len > 5 and std.ascii.eqlIgnoreCase(part[0..5], "name:")) or (part.len > 5 and std.ascii.eqlIgnoreCase(part[0..5], "path:"))) {
             const field: ParsedQuery.Field = if (part[0] == '"') .text else if (std.ascii.toLower(part[0]) == 'n') .name else .path;
             const value = unquote(if (field == .text) part else part[5..]);
             parsed.require(field, value);
-            if (value.len > 0) {
-                if (parsed.text.len > 0) appendByte(&parsed.text, ' ');
-                appendSlice(&parsed.text, value);
-            }
+            if (value.len > 0) parsed.appendText(value, &after_or);
         } else if (part.len > 4 and std.ascii.eqlIgnoreCase(part[0..4], "tag:")) {
             parsed.requireTag(unquote(part[4..]));
         } else if (part.len >= 4 and std.ascii.eqlIgnoreCase(part[0..4], "cat:")) {
@@ -567,9 +609,11 @@ pub fn parseSearchQuery(query: []const u8) ParsedQuery {
                 if (parsed.excluded.len > 0) appendByte(&parsed.excluded, ' ');
                 appendSlice(&parsed.excluded, norm.slice());
             }
+        } else if (std.mem.eql(u8, part, "OR")) {
+            // Uppercase only, between words; a leading or trailing OR is ignored.
+            after_or = parsed.text.len > 0;
         } else {
-            if (parsed.text.len > 0) appendByte(&parsed.text, ' ');
-            appendSlice(&parsed.text, part);
+            parsed.appendText(part, &after_or);
         }
     }
     if (parsed.max_ms != 0 and parsed.min_ms > parsed.max_ms) parsed.impossible = true;
@@ -724,36 +768,62 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
         return allocator.realloc(rows, kept);
     }
 
-    const fts = buildFtsQuery(raw_text, false);
-    const normalized = normalizeText(raw_text);
-    if (fts.isEmpty()) return allocator.alloc(db.Candidate, 0);
     var candidates: std.ArrayList(db.Candidate) = .empty;
     defer candidates.deinit(allocator);
     var ranked: std.ArrayList(Ranked) = .empty;
     defer ranked.deinit(allocator);
     var seen: std.AutoHashMap(i32, usize) = .init(allocator);
     defer seen.deinit();
-
     const candidate_limit = @min(MAX_CANDIDATES, @max(limit * 4, @as(usize, 32)));
+    // Each `OR` alternative runs every stage into one ranked set; a row found
+    // by several keeps its best tier and BM25.
+    for (0..parsed.alternativeCount()) |alternative_index| {
+        try addLexicalAlternative(allocator, &parsed, parsed.alternative(alternative_index), filter, limit, candidate_limit, &candidates, &ranked, &seen);
+    }
+    std.mem.sort(Ranked, ranked.items, candidates.items, rankedLessThan);
+    const count = @min(limit, ranked.items.len);
+    const rows = try allocator.alloc(db.Candidate, count);
+    for (ranked.items[0..count], rows) |item, *row| row.* = candidates.items[item.candidate_index];
+    return rows;
+}
+
+/// Adds one `OR` alternative's exact, FTS/synonym, gated trigram and typo
+/// stages to the shared ranked set. Gates count only this alternative's rows.
+fn addLexicalAlternative(
+    allocator: std.mem.Allocator,
+    parsed: *const ParsedQuery,
+    raw_text: []const u8,
+    filter: vector.Filter,
+    limit: usize,
+    candidate_limit: usize,
+    candidates: *std.ArrayList(db.Candidate),
+    ranked: *std.ArrayList(Ranked),
+    seen: *std.AutoHashMap(i32, usize),
+) !void {
+    try query_cancel.check();
+    const fts = buildFtsQuery(raw_text, false);
+    const normalized = normalizeText(raw_text);
+    if (fts.isEmpty()) return;
+    const before = ranked.items.len;
     const exact = try db.exactNameCandidates(allocator, normalized.slice(), filter, candidate_limit);
     defer allocator.free(exact);
-    for (exact) |*row| if (!parsed.rejects(row)) try addRanked(allocator, &candidates, &ranked, &seen, row, 0);
-    if (!(exact.len > 0 and limit == 1 and ranked.items.len > 0)) {
+    for (exact) |*row| if (!parsed.rejects(row)) try addRanked(allocator, candidates, ranked, seen, row, 0);
+    if (!(exact.len > 0 and limit == 1 and ranked.items.len > before)) {
         const primary = try db.unicodeCandidates(allocator, fts.slice(), filter, candidate_limit);
         defer allocator.free(primary);
-        for (primary) |*row| if (!parsed.rejects(row)) try addRanked(allocator, &candidates, &ranked, &seen, row, classify(normalized.slice(), row, true) orelse 3);
+        for (primary) |*row| if (!parsed.rejects(row)) try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3);
         const expanded = buildQuery(raw_text);
         if (primary.len < candidate_limit and !(exact.len > 0 and std.fs.path.extension(raw_text).len > 0) and !std.mem.eql(u8, expanded.slice(), fts.slice())) {
             const synonyms = try db.unicodeCandidates(allocator, expanded.slice(), filter, candidate_limit);
             defer allocator.free(synonyms);
-            for (synonyms) |*row| if (!parsed.rejects(row)) try addRanked(allocator, &candidates, &ranked, &seen, row, classify(normalized.slice(), row, true) orelse 3);
+            for (synonyms) |*row| if (!parsed.rejects(row)) try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3);
         }
     }
 
     // Gate the OR-union trigram scan to low-hit queries so queries that already
     // have strong exact/FTS5/synonym matches do not pay a full trigram sort.
     const trigram_threshold = @min(limit, @as(usize, 8));
-    if (!(exact.len > 0 and (limit == 1 or std.fs.path.extension(raw_text).len > 0)) and ranked.items.len < trigram_threshold and normalized.len >= 3) {
+    if (!(exact.len > 0 and (limit == 1 or std.fs.path.extension(raw_text).len > 0)) and ranked.items.len - before < trigram_threshold and normalized.len >= 3) {
         const tri_query = buildTrigramQuery(normalized.slice());
         if (!tri_query.isEmpty()) {
             const fuzzy = try db.trigramCandidates(allocator, tri_query.slice(), filter, candidate_limit);
@@ -762,12 +832,12 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
                 try query_cancel.check();
                 if (parsed.rejects(row)) continue;
                 const class = classify(normalized.slice(), row, false) orelse continue;
-                try addRanked(allocator, &candidates, &ranked, &seen, row, class);
+                try addRanked(allocator, candidates, ranked, seen, row, class);
             }
         }
     }
 
-    if (ranked.items.len == 0) {
+    if (ranked.items.len == before) {
         var words = std.mem.tokenizeScalar(u8, normalized.slice(), ' ');
         var tokens: usize = 0;
         while (words.next()) |word| {
@@ -784,17 +854,12 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
                 defer allocator.free(rows);
                 for (rows) |*row| {
                     if (parsed.rejects(row)) continue;
-                    if (classify(normalized.slice(), row, false)) |class| try addRanked(allocator, &candidates, &ranked, &seen, row, class);
+                    if (classify(normalized.slice(), row, false)) |class| try addRanked(allocator, candidates, ranked, seen, row, class);
                 }
-                if (ranked.items.len >= candidate_limit) break;
+                if (ranked.items.len - before >= candidate_limit) break;
             }
         }
     }
-    std.mem.sort(Ranked, ranked.items, candidates.items, rankedLessThan);
-    const count = @min(limit, ranked.items.len);
-    const rows = try allocator.alloc(db.Candidate, count);
-    for (ranked.items[0..count], rows) |item, *row| row.* = candidates.items[item.candidate_index];
-    return rows;
 }
 
 const RRF_SCALE: u64 = 1_000_000_000;
@@ -852,7 +917,6 @@ fn searchWithEmbeddingOnce(
     // A vector is meaningful only for a text-bearing query. Duration-only
     // calls retain the established lexical listing behavior.
     if (raw_text.len == 0) return search(allocator, query, folder_id, out, max);
-    const normalized = normalizeText(raw_text);
 
     const candidate_limit = @min(MAX_CANDIDATES, @max(max * 4, @as(usize, 32)));
     const lexical_revision = try db.catalogRevision();
@@ -881,8 +945,8 @@ fn searchWithEmbeddingOnce(
         errdefer _ = candidates.pop();
         try fused.append(allocator, .{
             .candidate_index = candidates.items.len - 1,
-            .exact = isExactMatch(normalized.slice(), &row),
-            .tier = classify(normalized.slice(), &row, true) orelse 3,
+            .exact = parsed.exactInAnyAlternative(&row),
+            .tier = parsed.classifyBest(&row, true) orelse 3,
             .score = reciprocalRank(rank),
             .lexical_rank = rank,
         });
@@ -915,8 +979,8 @@ fn searchWithEmbeddingOnce(
         errdefer _ = candidates.pop();
         try fused.append(allocator, .{
             .candidate_index = candidates.items.len - 1,
-            .exact = isExactMatch(normalized.slice(), &row),
-            .tier = @min(semantic_tier, classify(normalized.slice(), &row, true) orelse 3),
+            .exact = parsed.exactInAnyAlternative(&row),
+            .tier = @min(semantic_tier, parsed.classifyBest(&row, true) orelse 3),
             .score = contribution,
             .semantic_rank = semantic_item.rank,
         });

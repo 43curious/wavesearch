@@ -1542,6 +1542,19 @@ test "single-insert publication, subtree-scoped staging, and root-unchanged rete
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
 }
 
+test "OR splits plain words into bounded alternatives" {
+    const two = search.parseSearchQuery("rain roof OR door creak >1s");
+    try std.testing.expectEqual(@as(usize, 2), two.alternativeCount());
+    try std.testing.expectEqualStrings("rain roof", two.alternative(0));
+    try std.testing.expectEqualStrings("door creak", two.alternative(1));
+    // Semantic text keeps every alternative's words, without the operator.
+    try std.testing.expectEqualStrings("rain roof door creak", two.text.slice());
+    const many = search.parseSearchQuery("a OR b OR c OR d OR e");
+    try std.testing.expectEqual(@as(usize, 4), many.alternativeCount());
+    try std.testing.expectEqualStrings("d e", many.alternative(3));
+    try std.testing.expectEqual(@as(usize, 1), search.parseSearchQuery("rain or roof").alternativeCount());
+}
+
 test "quoted phrases, name: and path: constraints filter lexical and hybrid results" {
     var fixture = try Fixture.init();
     defer fixture.deinit();
@@ -1579,6 +1592,11 @@ test "quoted phrases, name: and path: constraints filter lexical and hybrid resu
         .{ .query = "name:\"door slam\"", .names = &.{"metal_door_slam.wav"} },
         .{ .query = "door -creak path:doors", .names = &.{"metal_door_slam.wav"} },
         .{ .query = ">0.5s path:rain name:roof", .names = &.{"rain_roof.wav"} },
+        .{ .query = "creak OR roof", .names = &.{ "door_creak.wav", "rain_roof.wav" } },
+        .{ .query = "OR metal door OR window OR", .names = &.{ "metal_door_slam.wav", "rain_window.wav" } },
+        // Filters, exclusions and field constraints apply to every alternative.
+        .{ .query = "creak OR roof path:rain", .names = &.{"rain_roof.wav"} },
+        .{ .query = "slam OR window -metal", .names = &.{"rain_window.wav"} },
     }) |case| {
         const count = try search.search(allocator, case.query, 1, &rows, rows.len);
         try std.testing.expectEqual(case.names.len, count);
@@ -1596,6 +1614,15 @@ test "quoted phrases, name: and path: constraints filter lexical and hybrid resu
     try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(creak.id), creak.content_hash, &.{ 1, 0 });
     try std.testing.expectEqual(@as(usize, 1), try search.searchWithEmbedding(allocator, "door name:slam", &.{ 1, 0 }, 1, &rows, rows.len));
     try std.testing.expectEqualStrings("metal_door_slam.wav", std.mem.sliceTo(&rows[0].name, 0));
+    // Hybrid fusion keeps each alternative's lexical rows beside semantic hits.
+    const fused = try search.searchWithEmbedding(allocator, "slam OR window", &.{ 1, 0 }, 1, &rows, rows.len);
+    try std.testing.expectEqual(@as(usize, 3), fused);
+    for ([_][]const u8{ "metal_door_slam.wav", "rain_window.wav", "door_creak.wav" }) |name| {
+        const found = for (rows[0..fused]) |row| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&row.name, 0), name)) break true;
+        } else false;
+        try std.testing.expect(found);
+    }
 }
 
 test "confident semantic matches compete with folder-path lexical matches" {

@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- An uppercase `OR` between words (`creak OR slam`, up to four groups) matches
+  either group in lexical and hybrid search. Filters, exclusions, phrases and
+  field constraints apply to every group, and hybrid ranking takes each row's
+  best group tier (#35).
 - `tag:name` search filters (quote names with spaces) keep only files carrying
   every named tag, ignoring ASCII case, in lexical, filter-only and hybrid
   search; the filter applies in SQL before top-k limits (#35).

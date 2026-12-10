@@ -1,5 +1,9 @@
 # Lexical sound vocabulary
 
+An uppercase `OR` splits plain words into up to four alternatives. Each runs
+the exact, FTS/vocabulary, gated trigram and typo stages, with its own gates,
+into one ranked set where a row found twice keeps its best tier and BM25.
+
 Lexical search keeps exact filename/stem matches ahead of filename prefixes,
 literal matches, vocabulary expansion and typo fallback. Synonyms run in a
 separate bounded retrieval pass; they do not change the indexed source text,
