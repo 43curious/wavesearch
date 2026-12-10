@@ -256,7 +256,7 @@ On 2026-12-06 the pinned ONNX Runtime release on GitHub returned 404, so both
 installers fail at the runtime download; see the
 [model setup](core/models/README.md#runtime-download-availability).
 
-The core decodes WAV and uncompressed AIFF/AIFC. The macOS app decodes MP3,
+The core decodes WAV (including RF64 and Wave64 `.w64`) and uncompressed AIFF/AIFC. The macOS app decodes MP3,
 AAC, FLAC and other formats AVFoundation reads once each, so they also receive
 fingerprints and semantic embeddings. Files nothing can decode retain lexical
 indexing and search.

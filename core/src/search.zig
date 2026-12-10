@@ -16,7 +16,7 @@ const normalizeText = text_mod.normalize;
 const DirHandle = if (@import("builtin").os.tag == .windows) *anyopaque else c_int;
 extern fn ws_directory_identity(descriptor: DirHandle, identity: *[2]u64) c_int;
 
-const AUDIO_EXTENSIONS = [_][]const u8{ ".wav", ".aiff", ".aif", ".aifc", ".mp3", ".flac", ".ogg", ".m4a" };
+const AUDIO_EXTENSIONS = [_][]const u8{ ".wav", ".w64", ".aiff", ".aif", ".aifc", ".mp3", ".flac", ".ogg", ".m4a" };
 pub const MAX_QUERY_LEN = 1024;
 const MAX_CANDIDATES = 256;
 
@@ -211,7 +211,8 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
 
         text.clearRetainingCapacity();
         try appendNormalizedPathText(allocator, text, relative_path);
-        const wav = std.ascii.eqlIgnoreCase(std.fs.path.extension(relative_path), ".wav");
+        const extension = std.fs.path.extension(relative_path);
+        const wav = std.ascii.eqlIgnoreCase(extension, ".wav") or std.ascii.eqlIgnoreCase(extension, ".w64");
         const prefix_limit: u64 = FAST_HASH_BLOCK_SIZE;
         try prefix.resize(allocator, @intCast(@min(stat.size, prefix_limit)));
         if (try file.readPositionalAll(io, prefix.items, 0) != prefix.items.len) return error.FileChangedDuringScan;

@@ -1,6 +1,7 @@
 const std = @import("std");
 const query_cancel = @import("query.zig");
 const audio_file = @import("audio_file.zig");
+const wave64 = @import("wave64.zig");
 
 /// Audio contract for the selected CLAP ONNX model pack.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -115,7 +116,7 @@ pub fn canonicalizeInterleavedPcm(allocator: std.mem.Allocator, samples: []const
 }
 
 pub fn isBuiltInAudioPath(path: []const u8) bool {
-    return std.ascii.endsWithIgnoreCase(path, ".wav") or std.ascii.endsWithIgnoreCase(path, ".aif") or std.ascii.endsWithIgnoreCase(path, ".aiff") or std.ascii.endsWithIgnoreCase(path, ".aifc");
+    return std.ascii.endsWithIgnoreCase(path, ".wav") or std.ascii.endsWithIgnoreCase(path, ".w64") or std.ascii.endsWithIgnoreCase(path, ".aif") or std.ascii.endsWithIgnoreCase(path, ".aiff") or std.ascii.endsWithIgnoreCase(path, ".aifc");
 }
 
 pub fn durationMsFile(io: std.Io, path: []const u8) !i32 {
@@ -127,7 +128,7 @@ pub fn durationMsFile(io: std.Io, path: []const u8) !i32 {
 
 pub const HeaderInfo = struct { duration_ms: i32, channels: u32, sample_rate: u32, bit_depth: u32, encoding: u32 };
 
-/// Reuse the canonical validated WAV/RF64/AIFF headers without reading sample data.
+/// Reuse the canonical validated WAV/RF64/Wave64/AIFF headers without reading sample data.
 pub fn headerInfo(reader: audio_file.Reader) !HeaderInfo {
     var remaining: usize = 65_552;
     var bounded = reader;
@@ -670,6 +671,11 @@ fn parseAudioWithOptions(input: Input, allow_large_header: bool) !Parsed {
         }
         return error.TruncatedAudio;
     }
+    if (input.len() >= wave64.HEADER_LEN) {
+        var guid_header: [wave64.HEADER_LEN]u8 = undefined;
+        try input.readExact(0, &guid_header);
+        if (wave64.isHeader(&guid_header)) return parseWave64(input, guid_header, allow_large_header);
+    }
     var header: [12]u8 = undefined;
     try input.readExact(0, &header);
     if ((std.mem.eql(u8, header[0..4], "RIFF") or std.mem.eql(u8, header[0..4], "RIFX") or (allow_large_header and std.mem.eql(u8, header[0..4], "RF64"))) and std.mem.eql(u8, header[8..12], "WAVE")) {
@@ -841,6 +847,43 @@ fn parseWavWithOptions(input: Input, allow_large_header: bool) !Parsed {
         .data_size = data_size,
         .frames = @intCast(frames_u64),
     };
+}
+
+/// Wave64 carries the same little-endian `fmt `/`data` payloads as WAV.
+fn parseWave64(input: Input, header: [wave64.HEADER_LEN]u8, allow_large_header: bool) !Parsed {
+    const end = std.mem.readInt(u64, header[16..24], .little);
+    if (end < wave64.HEADER_LEN) return error.MalformedRiff;
+    if (end > input.len()) return error.TruncatedWav;
+    if (!allow_large_header and end > MAX_WAV_BYTES) return error.FileTooLarge;
+    var format: ?Format = null;
+    var data_offset: ?u64 = null;
+    var data_size: u64 = 0;
+    var pos: u64 = wave64.HEADER_LEN;
+    while (pos < end) {
+        if (end - pos < wave64.CHUNK_HEADER_LEN) return error.MalformedChunk;
+        var chunk_header: [wave64.CHUNK_HEADER_LEN]u8 = undefined;
+        try input.readExact(pos, &chunk_header);
+        const chunk = wave64.chunk(&chunk_header, pos, end) catch return error.TruncatedChunk;
+        if (!allow_large_header and chunk.size > MAX_CHUNK_BYTES) return error.ChunkTooLarge;
+        if (chunk.id) |id| {
+            if (std.mem.eql(u8, &id, "fmt ")) {
+                if (format != null) return error.DuplicateFormatChunk;
+                format = try parseFormat(input, chunk.payload, chunk.size, .little);
+            } else if (std.mem.eql(u8, &id, "data")) {
+                if (data_offset != null) return error.MultipleDataChunks;
+                data_offset = chunk.payload;
+                data_size = chunk.size;
+            }
+        }
+        pos = chunk.next;
+    }
+    const fmt = format orelse return error.MissingFormatChunk;
+    const offset = data_offset orelse return error.MissingDataChunk;
+    if (data_size == 0) return error.EmptyAudio;
+    if (data_size % fmt.block_align != 0) return error.PartialAudioFrame;
+    const frames_u64 = data_size / fmt.block_align;
+    if (frames_u64 > std.math.maxInt(usize)) return error.AudioTooLarge;
+    return .{ .endian = .little, .format = fmt, .data_offset = offset, .data_size = data_size, .frames = @intCast(frames_u64) };
 }
 
 fn parseFormat(input: Input, offset: u64, size: u64, endian: std.builtin.Endian) !Format {
@@ -1318,6 +1361,36 @@ test "PCM, IEEE float, extensible, and RIFX encodings preprocess deterministical
         try expectNear(-0.5, output[1], 0.0001);
         try std.testing.expectEqual(output[0], output[2]);
     }
+}
+
+test "Wave64 decodes like the same RIFF/WAVE payload" {
+    const allocator = std.testing.allocator;
+    const samples = [_]f64{ 0.5, -0.25, 0.125, -0.5, 0.75, 0 };
+    for ([_]TestWavConfig{ .{ .encoding = .pcm, .bits = 24, .channels = 2, .rate = 44_100 }, .{ .encoding = .float, .bits = 32, .extensible = true }, .{ .encoding = .pcm, .bits = 16, .odd_junk = true } }) |config| {
+        const wav = try makeTestWav(allocator, config, &samples);
+        defer allocator.free(wav);
+        const w64 = try wave64.fromRiff(allocator, wav);
+        defer allocator.free(w64);
+        const expected = try preprocessWavBytes(allocator, wav);
+        defer allocator.free(expected);
+        const actual = try preprocessWavBytes(allocator, w64);
+        defer allocator.free(actual);
+        try std.testing.expectEqualSlices(f32, expected, actual);
+        const riff_parsed = try parseAudioWithOptions(.{ .bytes = wav }, true);
+        const w64_parsed = try parseAudioWithOptions(.{ .bytes = w64 }, true);
+        try std.testing.expectEqual(riff_parsed.frames, w64_parsed.frames);
+        try std.testing.expectEqual(riff_parsed.format, w64_parsed.format);
+    }
+    const wav = try makeTestWav(allocator, .{ .encoding = .pcm, .bits = 16 }, &samples);
+    defer allocator.free(wav);
+    const w64 = try wave64.fromRiff(allocator, wav);
+    defer allocator.free(w64);
+    // A declared length past the file end is truncation, not a shorter file.
+    std.mem.writeInt(u64, w64[16..24], w64.len + 8, .little);
+    try std.testing.expectError(error.TruncatedWav, preprocessWavBytes(allocator, w64));
+    std.mem.writeInt(u64, w64[16..24], w64.len, .little);
+    std.mem.writeInt(u64, w64[wave64.HEADER_LEN + 16 ..][0..8], 4, .little);
+    try std.testing.expectError(error.TruncatedChunk, preprocessWavBytes(allocator, w64));
 }
 
 test "channel averaging and odd chunk and data padding are handled" {

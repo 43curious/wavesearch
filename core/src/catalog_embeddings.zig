@@ -194,7 +194,7 @@ fn upsertSemanticEmbeddingLocked(allocator: std.mem.Allocator, model_id: i64, di
 pub const PendingFormats = enum { all, built_in, host_decoded };
 
 // Matches clap_audio.isBuiltInAudioPath; SQLite lower() is ASCII-only too.
-pub const built_in_path_sql = "(lower(substr(f.path,-4)) IN ('.wav','.aif') OR lower(substr(f.path,-5)) IN ('.aiff','.aifc'))";
+pub const built_in_path_sql = "(lower(substr(f.path,-4)) IN ('.wav','.w64','.aif') OR lower(substr(f.path,-5)) IN ('.aiff','.aifc'))";
 
 fn pendingSql(comptime table: []const u8, comptime owner: []const u8, comptime folder: bool, comptime formats: PendingFormats) [:0]const u8 {
     return "SELECT f.id,f.path,f.content_hash FROM " ++ table ++ " p " ++

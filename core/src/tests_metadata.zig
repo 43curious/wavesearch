@@ -1192,3 +1192,28 @@ test "compressed containers report duration and technical headers without decodi
     for ([_][]const u8{ "3F2504E0", "01:02:03:04", "0305E82C3301" }) |noise|
         try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, noise, 1, &rows, rows.len));
 }
+
+test "Wave64 files index descriptive chunks, duration and technical metadata" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try metadataWav(fixture.tmp.dir, "source.wav", "<BWFXML><NOTE>granizo</NOTE></BWFXML>", 16000);
+    const riff = try fixture.tmp.dir.readFileAlloc(io, "source.wav", allocator, .limited(1024 * 1024));
+    defer allocator.free(riff);
+    const w64 = try @import("wave64.zig").fromRiff(allocator, riff);
+    defer allocator.free(w64);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "hail.W64", .data = w64 });
+    try fixture.tmp.dir.deleteFile(io, "source.wav");
+
+    try openFixture(&fixture);
+    try search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .fast = true });
+    var rows: [4]main_c.WSResult = undefined;
+    for ([_][]const u8{ "granizo", "puerta suave", "café" }) |query| {
+        try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, query, 1, &rows, rows.len));
+        try std.testing.expectEqualStrings("hail.W64", std.mem.sliceTo(&rows[0].name, 0));
+    }
+    // 8,000 16-bit mono frames at 8 kHz.
+    try std.testing.expectEqual(@as(c_int, 1000), rows[0].duration_ms);
+    db.close();
+    try std.testing.expectEqual(@as(i64, 8000), try rawScalar(fixture.db_path, "SELECT sample_rate FROM file_audio_metadata"));
+    try std.testing.expectEqual(@as(i64, 0), try rawScalar(fixture.db_path, "SELECT limited FROM file_audio_metadata"));
+}

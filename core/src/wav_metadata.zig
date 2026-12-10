@@ -3,6 +3,7 @@ const Reader = @import("audio_file.zig").Reader;
 const query = @import("query.zig");
 const compressed_metadata = @import("compressed_metadata.zig");
 const ucs = @import("ucs.zig");
+const wave64 = @import("wave64.zig");
 
 pub const MAX_CHUNKS = 65_536;
 pub const FAST_BUDGET = 256 * 1024;
@@ -23,6 +24,11 @@ pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: 
 }
 
 pub fn readWithCategory(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, reader: Reader, budget: usize, cancel: ?*const std.atomic.Value(bool)) !bool {
+    if (reader.size >= wave64.HEADER_LEN) {
+        var header: [wave64.HEADER_LEN]u8 = undefined;
+        if (try reader.readAll(&header, 0) != header.len) return error.TruncatedMetadata;
+        if (wave64.isHeader(&header)) return readWave64(allocator, all, description, ucs_id, reader, std.mem.readInt(u64, header[16..24], .little), budget, cancel);
+    }
     if (reader.size < 12) return false;
     var riff: [12]u8 = undefined;
     if (try reader.readAll(&riff, 0) != riff.len) return error.TruncatedMetadata;
@@ -70,34 +76,60 @@ pub fn readWithCategory(allocator: std.mem.Allocator, all: *std.ArrayList(u8), d
         const padded = std.math.add(u64, size, size & 1) catch return error.MalformedMetadata;
         const next = std.math.add(u64, payload, padded) catch return error.MalformedMetadata;
         if (next > riff_end) return error.TruncatedMetadata;
-        const is_id3 = std.mem.eql(u8, id, "id3 ") or std.mem.eql(u8, id, "ID3 ");
-        if (std.mem.eql(u8, id, "bext") or std.mem.eql(u8, id, "iXML") or std.mem.eql(u8, id, "_PMX") or std.mem.eql(u8, id, "axml") or std.mem.eql(u8, id, "LIST") or is_id3) {
-            const wanted: usize = @intCast(@min(size, remaining));
-            limited = limited or wanted < size;
-            if (wanted > 0) {
-                const bytes = try allocator.alloc(u8, wanted);
-                defer allocator.free(bytes);
-                if (try reader.readAll(bytes, payload) != wanted) return error.TruncatedMetadata;
-                if (std.mem.eql(u8, id, "bext")) {
-                    // Text fields stop before binary time-reference/version/UMID.
-                    for ([_][2]usize{ .{ 0, 256 }, .{ 256, 288 }, .{ 288, 320 }, .{ 320, 330 }, .{ 330, 338 }, .{ 602, bytes.len } }, 0..) |bounds, index| {
-                        if (bounds[0] >= bytes.len) continue;
-                        const slice = bytes[bounds[0]..@min(bounds[1], bytes.len)];
-                        const value = slice[0 .. std.mem.indexOfScalar(u8, slice, 0) orelse slice.len];
-                        try clean(allocator, all, value);
-                        if (index == 0) try clean(allocator, description, value);
-                    }
-                } else if (std.mem.eql(u8, id, "LIST")) {
-                    limited = (try list(allocator, all, description, bytes, endian)) or limited;
-                } else if (is_id3) {
-                    limited = (compressed_metadata.readId3BytesWithCategory(allocator, all, description, ucs_id, bytes, remaining) catch true) or limited;
-                } else limited = (try encodedXml(allocator, all, description, ucs_id, bytes, cancel orelse reader.cancel)) or limited;
-                remaining -= wanted;
-            }
-        }
+        limited = (try metadataChunk(allocator, all, description, ucs_id, reader, id, payload, size, endian, &remaining, cancel)) or limited;
         position = next;
     }
     return limited or position < riff_end;
+}
+
+/// Same descriptive chunks as RIFF, addressed by Wave64 GUIDs.
+fn readWave64(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, reader: Reader, end: u64, budget: usize, cancel: ?*const std.atomic.Value(bool)) !bool {
+    if (end < wave64.HEADER_LEN) return error.MalformedMetadata;
+    if (end > reader.size) return error.TruncatedMetadata;
+    var remaining = budget;
+    var limited = false;
+    var position: u64 = wave64.HEADER_LEN;
+    var chunks: usize = 0;
+    while (position < end and chunks < MAX_CHUNKS) : (chunks += 1) {
+        try query.check();
+        if (cancel) |token| if (token.load(.acquire)) return error.Cancelled;
+        if (end - position < wave64.CHUNK_HEADER_LEN) return error.TruncatedMetadata;
+        var header: [wave64.CHUNK_HEADER_LEN]u8 = undefined;
+        if (try reader.readAll(&header, position) != header.len) return error.TruncatedMetadata;
+        const chunk = wave64.chunk(&header, position, end) catch return error.TruncatedMetadata;
+        if (chunk.id) |id| limited = (try metadataChunk(allocator, all, description, ucs_id, reader, &id, chunk.payload, chunk.size, .little, &remaining, cancel)) or limited;
+        position = chunk.next;
+    }
+    return limited or position < end;
+}
+
+/// Indexes one descriptive chunk within the shared payload budget; other
+/// chunk IDs are skipped. Returns whether the budget truncated it.
+fn metadataChunk(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, reader: Reader, id: *const [4]u8, payload: u64, size: u64, endian: std.builtin.Endian, remaining: *usize, cancel: ?*const std.atomic.Value(bool)) !bool {
+    const is_id3 = std.mem.eql(u8, id, "id3 ") or std.mem.eql(u8, id, "ID3 ");
+    if (!(std.mem.eql(u8, id, "bext") or std.mem.eql(u8, id, "iXML") or std.mem.eql(u8, id, "_PMX") or std.mem.eql(u8, id, "axml") or std.mem.eql(u8, id, "LIST") or is_id3)) return false;
+    const wanted: usize = @intCast(@min(size, remaining.*));
+    var limited = wanted < size;
+    if (wanted == 0) return limited;
+    const bytes = try allocator.alloc(u8, wanted);
+    defer allocator.free(bytes);
+    if (try reader.readAll(bytes, payload) != wanted) return error.TruncatedMetadata;
+    if (std.mem.eql(u8, id, "bext")) {
+        // Text fields stop before binary time-reference/version/UMID.
+        for ([_][2]usize{ .{ 0, 256 }, .{ 256, 288 }, .{ 288, 320 }, .{ 320, 330 }, .{ 330, 338 }, .{ 602, bytes.len } }, 0..) |bounds, index| {
+            if (bounds[0] >= bytes.len) continue;
+            const slice = bytes[bounds[0]..@min(bounds[1], bytes.len)];
+            const value = slice[0 .. std.mem.indexOfScalar(u8, slice, 0) orelse slice.len];
+            try clean(allocator, all, value);
+            if (index == 0) try clean(allocator, description, value);
+        }
+    } else if (std.mem.eql(u8, id, "LIST")) {
+        limited = (try list(allocator, all, description, bytes, endian)) or limited;
+    } else if (is_id3) {
+        limited = (compressed_metadata.readId3BytesWithCategory(allocator, all, description, ucs_id, bytes, remaining.*) catch true) or limited;
+    } else limited = (try encodedXml(allocator, all, description, ucs_id, bytes, cancel orelse reader.cancel)) or limited;
+    remaining.* -= wanted;
+    return limited;
 }
 
 fn list(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), bytes: []const u8, endian: std.builtin.Endian) !bool {

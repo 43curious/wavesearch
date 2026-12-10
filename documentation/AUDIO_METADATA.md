@@ -18,8 +18,10 @@ Cancellation is checked between chunks and source reads. Hash policy, complete
 move-proof reads, and atomic snapshot publication remain independent of these
 metadata budgets.
 
-The parser handles RIFF/RIFX WAV `bext`, `iXML`, `_PMX`, and `LIST/INFO` chunks
-before or after PCM. BWF text fields are read separately from binary
+The parser handles RIFF/RIFX/RF64 WAV `bext`, `iXML`, `_PMX`, and `LIST/INFO`
+chunks before or after PCM. Sony Wave64 (`.w64`) files use the same chunk
+readers: their GUID chunk IDs map back to the RIFF FOURCCs, with 64-bit sizes
+and 8-byte alignment (`core/src/wave64.zig`). BWF text fields are read separately from binary
 time-reference/version/UMID data; coding history is searchable when present.
 `iXML`/XMP character data preserves valid UTF-8, including numeric entities and
 CDATA. Tag names, namespace declarations, unrecognized attributes, comments,
@@ -65,7 +67,7 @@ limited result must not be represented as a complete description.
 
 ## Technical cache and lifecycle
 
-The core reuses canonical validated WAV/AIFF/AIFC headers for channel count,
+The core reuses canonical validated WAV/RF64/Wave64/AIFF/AIFC headers for channel count,
 sample rate, valid bit depth, PCM/float encoding and duration. It does not decode
 sample data to obtain these fields. Unsupported encodings, invalid headers and
 unknown values remain NULL; there are no invented sample rates or channel counts.

@@ -8,6 +8,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Sony Wave64 (`.w64`) files are indexed with their `bext`, `iXML`, `LIST` and
+  ID3 metadata, duration and technical headers, and decoded by the core for
+  fingerprints, semantic embeddings and search-by-example (#34).
 - Shared core refinement policy, throughput estimator, and unified queue-status
   C API (`WS_CAP_REFINEMENT_POLICY`: `ws_refinement_policy_evaluate_v1`,
   `ws_refinement_estimator_*`, `ws_refinement_status_v1`), with macOS
