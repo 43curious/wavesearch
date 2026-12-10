@@ -156,9 +156,10 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 
 - [ ] Cache stationary waveform geometry; update playhead/progress separately (`WaveformView`). Current playback updates every 40 ms rebuild envelope paths.
 - [x] Process portable waveform pushes as bucket-aligned runs rather than wide bucket division per frame; add appropriate vector reductions (`waveform.Analyzer.push`).
-- [ ] Reuse bounded resampler coefficient tables and buffers; precompute PCM scales; use incremental rational phase stepping. Preserve preprocessing identity and numerical parity.
+- [x] Reuse bounded resampler coefficient tables; precompute PCM scales. Up to 16 rate pairs share immutable process-lifetime tables (about 2 MiB); further pairs get owned tables, so header rates cannot grow memory.
+- [ ] Reuse resampler buffers and use incremental rational phase stepping. Preserve preprocessing identity and numerical parity.
 - [x] Reduce redundant peak scans and high-channel-count scratch buffers in Accelerate loudness. Superseded: the Swift analyzer was removed; Zig scratch is bounded to 1,024-frame blocks.
-- [ ] Reuse loudness workspaces/touched histogram bins where tiny-file setup dominates.
+- [x] Avoid per-file loudness histogram setup: files shorter than one 400 ms gating block allocate no bins, and longer ones zero only the touched bin range.
 - [ ] Address acoustic candidate generation separately under I; this is a library-scaling concern, not merely a small DSP optimization.
 - [ ] Replace or migrate legacy `ws_waveform` callers: it uses fingerprint preprocessing, materializes the resampled timeline, and inherits a five-minute limit. Preserve RMS semantics for compatibility; the modern extrema analyzer is not a drop-in numerical replacement.
 - [ ] Throttle temporary clip-export cleanup instead of scanning prior exports on every request.
@@ -211,7 +212,7 @@ The Zig analyzer is the only loudness implementation. Channel count/index is use
 - [ ] Preserve borrowed planar PCM buffers and bounded pushes; keep AVFoundation decoding/playback in the macOS adapter.
 - [x] Document backend selection. Superseded: the app always uses the portable Zig analyzer.
 
-**Memory opportunities:** the Zig analyzer's per-channel scratch is bounded to 1,024-frame blocks (about 3 MiB at 256 channels). Two 120,001-bin loudness histograms cost about 1.92 MB per analyzer. Reuse one filtered-channel workspace/shared energy accumulation where semantics permit, and measure setup cost on very short effects.
+**Memory opportunities:** the Zig analyzer's per-channel scratch is bounded to 1,024-frame blocks (about 3 MiB at 256 channels). Two 120,001-bin loudness histograms reserve about 1.92 MB per analyzer, but only the touched bin range is written, and files shorter than one gating block allocate none. Reuse one filtered-channel workspace/shared energy accumulation where semantics permit, and measure setup cost on very short effects.
 
 The resampler builds an approximately 128 KiB coefficient table per conversion; it already shares that table across windows. Cache it only with a bounded key space and preserve the existing Int16 round-trip and preprocessing-version identity.
 

@@ -71,9 +71,11 @@ explicitly assigned. Entries describe changes, not planned features.
   metadata/group hydration or duplicate edge deletes, fingerprint candidate
   queries skip joining `files` when unscoped and filter `folder_id` in SQL
   before consuming the posting budget, PCM decoding precomputes the integer
-  scale outside the sample loop, the polyphase resampler cache holds 8
-  sample-rate pairs instead of 2, and integrated LUFS scans only touched
-  histogram bins (#36).
+  scale outside the sample loop, up to 16 sample-rate pairs share immutable
+  resampler tables instead of copying 132 KiB from a 2-entry cache for every
+  file, and the 1.9 MB loudness histogram is skipped for one-shots shorter than
+  a 400 ms gating block and otherwise zeroed and scanned only over its touched
+  bins (#36).
 - Folder indexing inserts new files with their identity, UCS category and
   description in a single `INSERT` (avoiding double FTS5/trigram writes and
   redundant `catalog_stats` updates), skips per-row retained path updates when

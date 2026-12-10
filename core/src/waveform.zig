@@ -182,7 +182,7 @@ const Loudness = struct {
     total_energy: f64 = 0,
     total_frames: u64 = 0,
 
-    fn init(allocator: std.mem.Allocator, sample_rate: f64, channel_count: usize) !Loudness {
+    fn init(allocator: std.mem.Allocator, sample_rate: f64, channel_count: usize, total_frames: u64) !Loudness {
         const filters = try allocator.alloc(KFilter, channel_count);
         errdefer allocator.free(filters);
         const weights = try allocator.alloc(f64, channel_count);
@@ -196,19 +196,22 @@ const Loudness = struct {
             else
                 1;
         }
-        const power_sums = try allocator.alloc(f64, HISTOGRAM_BINS);
+        const segment_frames = @max(1, @as(u64, @intFromFloat(@round(sample_rate * 0.1))));
+        // A gating block needs four full 100 ms segments, so shorter one-shots
+        // never touch the histogram. Bins are zeroed lazily as the touched
+        // range grows instead of clearing all 1.9 MB per file.
+        const bins: usize = if (total_frames < segment_frames * 4) 0 else HISTOGRAM_BINS;
+        const power_sums = try allocator.alloc(f64, bins);
         errdefer allocator.free(power_sums);
-        @memset(power_sums, 0);
-        const counts = try allocator.alloc(u64, HISTOGRAM_BINS);
+        const counts = try allocator.alloc(u64, bins);
         errdefer allocator.free(counts);
-        @memset(counts, 0);
         return .{
             .allocator = allocator,
             .filters = filters,
             .weights = weights,
             .power_sums = power_sums,
             .counts = counts,
-            .segment_frames = @max(1, @as(u64, @intFromFloat(@round(sample_rate * 0.1)))),
+            .segment_frames = segment_frames,
         };
     }
 
@@ -296,10 +299,23 @@ const Loudness = struct {
         self.absolute_block_count += 1;
         const raw_index: i64 = @intFromFloat(@floor((loudness + 70) * 1000));
         const index: usize = @intCast(std.math.clamp(raw_index, 0, HISTOGRAM_BINS - 1));
+        if (self.counts.len == 0) return; // Defensive: init sized for no blocks.
+        if (self.min_bin > self.max_bin) {
+            self.min_bin = index;
+            self.max_bin = index;
+            self.power_sums[index] = 0;
+            self.counts[index] = 0;
+        } else if (index < self.min_bin) {
+            @memset(self.power_sums[index..self.min_bin], 0);
+            @memset(self.counts[index..self.min_bin], 0);
+            self.min_bin = index;
+        } else if (index > self.max_bin) {
+            @memset(self.power_sums[self.max_bin + 1 .. index + 1], 0);
+            @memset(self.counts[self.max_bin + 1 .. index + 1], 0);
+            self.max_bin = index;
+        }
         self.power_sums[index] += power;
         self.counts[index] += 1;
-        if (index < self.min_bin) self.min_bin = index;
-        if (index > self.max_bin) self.max_bin = index;
     }
 
     fn integrated(self: *const Loudness) ?f64 {
@@ -428,7 +444,7 @@ pub const Analyzer = struct {
         const block_planes = try allocator.alloc([]const f32, config.channel_count);
         errdefer allocator.free(block_planes);
         var loudness: ?Loudness = null;
-        if ((config.flags & FLAG_LOUDNESS) != 0) loudness = try Loudness.init(allocator, config.sample_rate, config.channel_count);
+        if ((config.flags & FLAG_LOUDNESS) != 0) loudness = try Loudness.init(allocator, config.sample_rate, config.channel_count, config.total_frames);
         analyzer.* = .{
             .allocator = allocator,
             .config = config,
@@ -1034,6 +1050,8 @@ test "integrated loudness matches EBU Tech 3341 reference signals" {
         .{ .segments = &.{.{ .dbfs = -23, .seconds = 20 }}, .expected = -23 },
         .{ .segments = &.{.{ .dbfs = -33, .seconds = 20 }}, .expected = -33 },
         .{ .segments = &.{ .{ .dbfs = -36, .seconds = 10 }, .{ .dbfs = -23, .seconds = 60 }, .{ .dbfs = -36, .seconds = 10 } }, .expected = -23 },
+        // Loud first, so the lazily zeroed histogram range grows downward.
+        .{ .segments = &.{ .{ .dbfs = -23, .seconds = 60 }, .{ .dbfs = -36, .seconds = 10 } }, .expected = -23 },
     };
     const chunk = 32_768;
     const buffer = try allocator.alloc(f32, chunk);
@@ -1066,4 +1084,18 @@ test "integrated loudness matches EBU Tech 3341 reference signals" {
         defer result.deinit();
         try std.testing.expectApproxEqAbs(case.expected, result.integrated_lufs.?, 0.1);
     }
+
+    // A 300 ms one-shot has no 400 ms gating block: it allocates no histogram
+    // and reads the ungated stream loudness.
+    const short = 14_400;
+    const analyzer = try Analyzer.create(allocator, testConfig(short, 2, PURPOSE_DETAILED, true));
+    defer analyzer.deinit();
+    try std.testing.expectEqual(@as(usize, 0), analyzer.loudness.?.counts.len);
+    const amplitude = std.math.pow(f64, 10, -23.0 / 20.0);
+    for (buffer[0..short], 0..) |*sample, index| sample.* = @floatCast(amplitude * @sin(2 * std.math.pi * 1000 * @as(f64, @floatFromInt(index)) / 48_000));
+    const planes = [_][]const f32{ buffer[0..short], buffer[0..short] };
+    try testPush(analyzer, &planes, 0, short);
+    const result = try analyzer.finish();
+    defer result.deinit();
+    try std.testing.expectApproxEqAbs(@as(f64, -23), result.integrated_lufs.?, 0.2);
 }

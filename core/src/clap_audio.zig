@@ -105,10 +105,10 @@ pub fn canonicalizeInterleavedPcm(allocator: std.mem.Allocator, samples: []const
         return output;
     }
     const table = try makePolyphaseTable(allocator, sample_rate, FINGERPRINT_SAMPLE_RATE);
-    defer allocator.free(table);
+    defer table.deinit(allocator);
     for (output, 0..) |*destination, index| {
         if (index % 1024 == 0) try query_cancel.check();
-        destination.* = int16CompatibilityRoundTrip(resampleOne(mono, 0, mono.len, index, sample_rate, FINGERPRINT_SAMPLE_RATE, false, table));
+        destination.* = int16CompatibilityRoundTrip(resampleOne(mono, 0, mono.len, index, sample_rate, FINGERPRINT_SAMPLE_RATE, false, table.weights()));
     }
     try query_cancel.check();
     return output;
@@ -168,7 +168,7 @@ pub const WindowReader = struct {
     destination_frames: usize,
     window_count: usize,
     next_window: usize = 0,
-    coefficients: ?[]f32,
+    coefficients: ?Polyphase,
 
     pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !WindowReader {
         try query_cancel.check();
@@ -195,7 +195,7 @@ pub const WindowReader = struct {
     }
 
     pub fn deinit(self: *WindowReader) void {
-        if (self.coefficients) |table| self.allocator.free(table);
+        if (self.coefficients) |table| table.deinit(self.allocator);
         self.file.close(self.io);
         self.* = undefined;
     }
@@ -221,7 +221,7 @@ pub const WindowReader = struct {
         if (output.len != WINDOW_SAMPLES) return error.InvalidWindowSize;
         if (start > self.destination_frames -| WINDOW_SAMPLES) return error.InvalidFrameRange;
         const input: Input = .{ .file = .{ .handle = &self.file, .io = self.io, .size = self.size } };
-        try renderWindow(self.allocator, input, self.parsed, self.destination_frames, start, output, self.coefficients);
+        try renderWindow(self.allocator, input, self.parsed, self.destination_frames, start, output, weightsOf(self.coefficients));
     }
 
     /// Whole-source mono energy for the opt-in coverage experiment. Callers
@@ -329,7 +329,7 @@ pub const FingerprintReader = struct {
     validated_until: usize = 0,
     mono: []f32,
     scratch: []u8,
-    coefficients: ?[]f32,
+    coefficients: ?Polyphase,
     pub const max_chunk = 8192;
 
     pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !FingerprintReader {
@@ -353,7 +353,7 @@ pub const FingerprintReader = struct {
     }
 
     pub fn deinit(self: *FingerprintReader) void {
-        if (self.coefficients) |table| self.allocator.free(table);
+        if (self.coefficients) |table| table.deinit(self.allocator);
         self.allocator.free(self.scratch);
         self.allocator.free(self.mono);
         self.allocator.free(self.path);
@@ -385,7 +385,7 @@ pub const FingerprintReader = struct {
         self.validated_until = last;
         for (output[0 .. end - self.output_start], self.output_start..) |*destination, index| {
             if (index % 1024 == 0) try query_cancel.check();
-            const value = if (self.coefficients) |table| resampleOne(mono, first, self.parsed.frames, index, rate, FINGERPRINT_SAMPLE_RATE, false, table) else mono[index - first];
+            const value = if (self.coefficients) |table| resampleOne(mono, first, self.parsed.frames, index, rate, FINGERPRINT_SAMPLE_RATE, false, table.weights()) else mono[index - first];
             if (!std.math.isFinite(value)) return error.NonFiniteSample;
             destination.* = int16CompatibilityRoundTrip(value);
         }
@@ -413,7 +413,7 @@ pub const PcmStream = struct {
         output_start: usize = 0,
         mono: std.ArrayList(f32) = .empty,
         mono_start: usize = 0,
-        coefficients: ?[]f32,
+        coefficients: ?Polyphase,
     };
 
     const WindowState = struct {
@@ -423,7 +423,7 @@ pub const PcmStream = struct {
         ranges: [MAX_AUDIO_WINDOWS]SourceRange = @splat(.{ .start = 0, .count = 0 }),
         sources: [MAX_AUDIO_WINDOWS]std.ArrayList(f32) = @splat(.empty),
         rendered: [MAX_AUDIO_WINDOWS]?[]f32 = @splat(null),
-        coefficients: ?[]f32,
+        coefficients: ?Polyphase,
     };
 
     /// Why `frames` at `sample_rate` cannot produce a v3 fingerprint, if so.
@@ -463,12 +463,12 @@ pub const PcmStream = struct {
     pub fn deinit(self: *PcmStream) void {
         if (self.fingerprint) |*state| {
             state.mono.deinit(self.allocator);
-            if (state.coefficients) |table| self.allocator.free(table);
+            if (state.coefficients) |table| table.deinit(self.allocator);
         }
         if (self.windows) |*state| {
             for (&state.sources) |*source| source.deinit(self.allocator);
             for (state.rendered) |window| if (window) |samples| self.allocator.free(samples);
-            if (state.coefficients) |table| self.allocator.free(table);
+            if (state.coefficients) |table| table.deinit(self.allocator);
         }
         self.* = undefined;
     }
@@ -506,7 +506,7 @@ pub const PcmStream = struct {
                 if (state.rendered[index] != null or state.sources[index].items.len != state.ranges[index].count) continue;
                 const output = try self.allocator.alloc(f32, WINDOW_SAMPLES);
                 errdefer self.allocator.free(output);
-                try renderWindowFromMono(state.sources[index].items, state.ranges[index].start, self.frames, self.sample_rate, state.destination_frames, state.starts[index], output, state.coefficients);
+                try renderWindowFromMono(state.sources[index].items, state.ranges[index].start, self.frames, self.sample_rate, state.destination_frames, state.starts[index], output, weightsOf(state.coefficients));
                 state.rendered[index] = output;
                 state.sources[index].clearAndFree(self.allocator);
             }
@@ -532,7 +532,7 @@ pub const PcmStream = struct {
         const mono = state.mono.items[first - state.mono_start .. last - state.mono_start];
         for (output[0 .. end - state.output_start], state.output_start..) |*destination, index| {
             if (index % 1024 == 0) try query_cancel.check();
-            const value = if (state.coefficients) |table| resampleOne(mono, first, self.frames, index, self.sample_rate, FINGERPRINT_SAMPLE_RATE, false, table) else mono[index - first];
+            const value = if (state.coefficients) |table| resampleOne(mono, first, self.frames, index, self.sample_rate, FINGERPRINT_SAMPLE_RATE, false, table.weights()) else mono[index - first];
             if (!std.math.isFinite(value)) return error.NonFiniteSample;
             destination.* = int16CompatibilityRoundTrip(value);
         }
@@ -630,7 +630,7 @@ fn preprocessInput(allocator: std.mem.Allocator, input: Input) ![]f32 {
     }
 
     const coefficients = try makePolyphaseTable(allocator, parsed.format.sample_rate, SAMPLE_RATE);
-    defer allocator.free(coefficients);
+    defer coefficients.deinit(allocator);
     const repeated_samples = if (is_short) (WINDOW_SAMPLES / dst_frames) * dst_frames else WINDOW_SAMPLES;
     for (output, 0..) |*sample, i| {
         if (i % 1024 == 0) try query_cancel.check();
@@ -647,7 +647,7 @@ fn preprocessInput(allocator: std.mem.Allocator, input: Input) ![]f32 {
             parsed.format.sample_rate,
             SAMPLE_RATE,
             is_short,
-            coefficients,
+            coefficients.weights(),
         );
         if (!std.math.isFinite(value)) return error.NonFiniteSample;
         sample.* = int16CompatibilityRoundTrip(value);
@@ -1038,28 +1038,54 @@ fn sourceBase(dst_index: usize, source_rate: u32, destination_rate: u32) usize {
     return @intCast((@as(u128, dst_index) * source_rate) / destination_rate);
 }
 
-const CachedTable = struct {
-    source_rate: u32 = 0,
-    destination_rate: u32 = 0,
-    weights: [(FILTER_PHASES + 1) * FILTER_TAPS]f32 = undefined,
-};
-var table_cache: [8]CachedTable = @splat(.{});
-var table_cache_next: usize = 0;
-var table_cache_mutex: @import("sync.zig").Mutex = .{};
+const POLYPHASE_TABLE_LEN = (FILTER_PHASES + 1) * FILTER_TAPS;
 
-fn makePolyphaseTable(allocator: std.mem.Allocator, source_rate: u32, destination_rate: u32) ![]f32 {
-    const table = try allocator.alloc(f32, (FILTER_PHASES + 1) * FILTER_TAPS);
-    errdefer allocator.free(table);
-    table_cache_mutex.lock();
-    for (&table_cache) |*entry| {
-        if (entry.source_rate == source_rate and entry.destination_rate == destination_rate) {
-            @memcpy(table, &entry.weights);
-            table_cache_mutex.unlock();
-            try query_cancel.check();
-            return table;
-        }
+/// Resampler weights. Common rate pairs share one immutable process-lifetime
+/// table; a table is owned only once the shared set is full, so arbitrary
+/// header rates cannot grow memory without bound.
+const Polyphase = union(enum) {
+    shared: *const [POLYPHASE_TABLE_LEN]f32,
+    owned: []f32,
+
+    fn weights(self: Polyphase) []const f32 {
+        return switch (self) {
+            .shared => |table| table,
+            .owned => |table| table,
+        };
     }
-    table_cache_mutex.unlock();
+
+    fn deinit(self: Polyphase, allocator: std.mem.Allocator) void {
+        if (self == .owned) allocator.free(self.owned);
+    }
+};
+
+fn weightsOf(table: ?Polyphase) ?[]const f32 {
+    return if (table) |value| value.weights() else null;
+}
+
+const SharedTable = struct { source_rate: u32, destination_rate: u32, weights: *const [POLYPHASE_TABLE_LEN]f32 };
+// Sixteen pairs (about 2 MiB) cover common SFX rates at both destinations.
+var shared_tables: [16]SharedTable = undefined;
+var shared_table_count: usize = 0;
+var shared_tables_mutex: @import("sync.zig").Mutex = .{};
+
+fn sharedTableLocked(source_rate: u32, destination_rate: u32) ?*const [POLYPHASE_TABLE_LEN]f32 {
+    for (shared_tables[0..shared_table_count]) |entry| {
+        if (entry.source_rate == source_rate and entry.destination_rate == destination_rate) return entry.weights;
+    }
+    return null;
+}
+
+fn makePolyphaseTable(allocator: std.mem.Allocator, source_rate: u32, destination_rate: u32) !Polyphase {
+    shared_tables_mutex.lock();
+    const cached = sharedTableLocked(source_rate, destination_rate);
+    shared_tables_mutex.unlock();
+    if (cached) |table| {
+        try query_cancel.check();
+        return .{ .shared = table };
+    }
+    const table = try allocator.alloc(f32, POLYPHASE_TABLE_LEN);
+    errdefer allocator.free(table);
     const cutoff: f64 = @min(1.0, @as(f64, @floatFromInt(destination_rate)) / @as(f64, @floatFromInt(source_rate))) * 0.94;
     for (0..FILTER_PHASES + 1) |phase| {
         if (phase % 32 == 0) try query_cancel.check();
@@ -1081,13 +1107,19 @@ fn makePolyphaseTable(allocator: std.mem.Allocator, source_rate: u32, destinatio
             weight.* = @floatCast(@as(f64, weight.*) / sum);
         }
     }
-    table_cache_mutex.lock();
-    table_cache[table_cache_next].source_rate = source_rate;
-    table_cache[table_cache_next].destination_rate = destination_rate;
-    @memcpy(&table_cache[table_cache_next].weights, table);
-    table_cache_next = (table_cache_next + 1) % table_cache.len;
-    table_cache_mutex.unlock();
-    return table;
+    shared_tables_mutex.lock();
+    defer shared_tables_mutex.unlock();
+    if (sharedTableLocked(source_rate, destination_rate)) |shared| {
+        allocator.free(table);
+        return .{ .shared = shared };
+    }
+    if (shared_table_count == shared_tables.len) return .{ .owned = table };
+    const stored = std.heap.page_allocator.create([POLYPHASE_TABLE_LEN]f32) catch return .{ .owned = table };
+    @memcpy(stored, table);
+    allocator.free(table);
+    shared_tables[shared_table_count] = .{ .source_rate = source_rate, .destination_rate = destination_rate, .weights = stored };
+    shared_table_count += 1;
+    return .{ .shared = stored };
 }
 
 fn resampleOne(
@@ -1590,4 +1622,23 @@ test "host PCM stream rejects invalid contracts before consuming frames" {
     defer allocator.free(output);
     try std.testing.expect(try windows.next(output));
     try std.testing.expect(!try windows.next(output));
+}
+
+test "resampler tables are shared per rate pair and owned once the shared set is full" {
+    const allocator = std.testing.allocator;
+    const first = try makePolyphaseTable(allocator, 44_100, SAMPLE_RATE);
+    defer first.deinit(allocator);
+    const again = try makePolyphaseTable(allocator, 44_100, SAMPLE_RATE);
+    defer again.deinit(allocator);
+    try std.testing.expect(first == .shared and again == .shared);
+    try std.testing.expectEqual(first.shared, again.shared);
+    // Distinct header rates eventually get owned tables that deinit frees.
+    var rate: u32 = 1_000;
+    const owned = while (rate < 1_000 + 2 * shared_tables.len) : (rate += 1) {
+        const table = try makePolyphaseTable(allocator, rate, SAMPLE_RATE);
+        if (table == .owned) break table;
+        table.deinit(allocator);
+    } else return error.TestUnexpectedResult;
+    defer owned.deinit(allocator);
+    try std.testing.expectEqual(POLYPHASE_TABLE_LEN, owned.weights().len);
 }
