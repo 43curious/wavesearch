@@ -220,7 +220,10 @@ FXNAME/ASWG_FXNAME/SM_DESCRIPTION as descriptive values.
 
 The bundled UCS 8.2.1 table is an exact allowlist. Only the filename's initial
 CatID, ending at `_` or the optional `-UserCategory` before `_`, establishes a
-structured category. Arbitrary CATEGORY/CATID tag text remains searchable and
+structured category. The prefix matches case-insensitively (`airblow_` and
+`AIRBLOW_` both mean `AIRBlow`), except bare all-caps IDs such as `TEST`, `MIX`
+or `RAIN`, which are common filename words and must match exactly. `cat:`
+filters ignore case. Arbitrary CATEGORY/CATID tag text remains searchable and
 does not override filename classification. Unknown/misspelled IDs stay NULL;
 filenames and source media are never rewritten. Recognized English category
 and subcategory text joins the descriptive search field with its existing
@@ -251,7 +254,9 @@ attributes and `LOGCOMMENT` values. This also retains IDs and existing analysis,
 without changing the schema or source audio. Extraction version 7 refreshes
 older rows once to recover whole-tag unsynchronised ID3v2.2/2.3 descriptions.
 Extraction version 8 refreshes older rows once to add compressed durations and
-technical headers and to drop XML machine values from search text.
+technical headers and to drop XML machine values from search text. Version 9
+refreshes them once more to classify lowercase or uppercase UCS filename
+prefixes.
 
 Fixtures cover 6 MiB artwork preceding text, duplicate/missing/malformed fields,
 Unicode/UTF-16, Ogg page continuation, cancellation, vendor keys, recognized and

@@ -134,8 +134,11 @@ explicitly assigned. Entries describe changes, not planned features.
   first letter of each split word during indexing, `cat:` search filters match
   UCS CatIDs case-insensitively and use `idx_files_ucs` for category-only
   semantic retrieval, BWF `bext` text fields stop at the first NUL byte, and
-  three-word Spanish CLAP prompt rules such as `"motor de coche"` are matched
-  (#32).
+  three-word Spanish CLAP prompt rules such as `"motor de coche"` are matched.
+  Filename prefixes such as `airblow_` or `AIRBLOW_` now classify as their UCS
+  category, while bare all-caps IDs that are ordinary words (`TEST`, `MIX`,
+  `RAIN`) still need their exact case; extraction version 9 reclassifies
+  existing rows once on their next scan (#32).
 - Selecting a sound, resizing the window or switching to the app no longer
   stalls for seconds: the seek slider had a 0.01-second step, and SwiftUI laid
   out one tick mark per step (about 157,000 for a 26-minute file) on the main
