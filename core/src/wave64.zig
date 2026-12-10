@@ -1,5 +1,5 @@
-//! Sony Wave64 (`.w64`) container layout shared by the PCM and metadata
-//! readers. Wave64 is RIFF/WAVE with 16-byte GUID chunk IDs and 64-bit
+//! Sony Wave64 (`.w64`) container layout used by the shared chunk walker
+//! (`wav_chunks.zig`). Wave64 is RIFF/WAVE with 16-byte GUID chunk IDs and 64-bit
 //! little-endian sizes that include the 24-byte chunk header; chunks start
 //! on 8-byte boundaries. The file starts with a 40-byte header: the `riff`
 //! GUID, the 64-bit file size, then the `wave` GUID.

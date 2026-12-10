@@ -1,5 +1,6 @@
 const std = @import("std");
 const audio_formats = @import("audio_formats.zig");
+const wav_chunks = @import("wav_chunks.zig");
 const db = @import("db.zig");
 const types = @import("types.zig");
 const compressed_metadata = @import("compressed_metadata.zig");
@@ -221,8 +222,9 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         var metadata = wav_metadata.Technical{};
         var embedded_ucs: ?u32 = null;
         const compressed_format: compressed_metadata.Format = if (format.metadata == .mp3) .mp3 else .sniff;
+        var wav_chunks_found: wav_chunks.AudioChunks = .{};
         if (format.metadata == .wav_chunks) {
-            metadata.limited = wav_metadata.readWithCategory(allocator, text, description, &embedded_ucs, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
+            metadata.limited = wav_metadata.readWithCategory(allocator, text, description, &embedded_ucs, &wav_chunks_found, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
                 error.TruncatedMetadata, error.MalformedMetadata => true,
                 else => return err,
             };
@@ -242,7 +244,8 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         }
         var duration_ms: i32 = 0;
         if (format.core_decoded) {
-            if (clap_audio.headerInfo(reader)) |info| {
+            const header = if (clap_audio.headerInfoFromChunks(reader, wav_chunks_found) catch null) |found| found else clap_audio.headerInfo(reader);
+            if (header) |info| {
                 duration_ms = info.duration_ms;
                 metadata.channels = info.channels;
                 metadata.sample_rate = info.sample_rate;

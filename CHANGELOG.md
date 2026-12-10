@@ -75,6 +75,9 @@ explicitly assigned. Entries describe changes, not planned features.
   and the core-decoded SQL filter derive from it. Hosts ask the new
   `ws_core_decodes_path` (`WS_CAP_CORE_FORMATS`) instead of keeping their own
   list (#42).
+- WAV, RF64 and Wave64 files are walked by one chunk walker shared by the PCM
+  decoder and the metadata reader, and scanning reuses the metadata walk for
+  the technical header instead of walking each file's chunks twice (#43).
 
 - BWF `bext` origination dates and times, and originator references that are
   only numeric/hex IDs, no longer enter search text, so queries such as `2031`

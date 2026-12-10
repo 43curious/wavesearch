@@ -2,6 +2,7 @@ const std = @import("std");
 const query_cancel = @import("query.zig");
 const audio_file = @import("audio_file.zig");
 const wave64 = @import("wave64.zig");
+const wav_chunks = @import("wav_chunks.zig");
 
 /// Audio contract for the selected CLAP ONNX model pack.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -57,7 +58,7 @@ const Input = union(enum) {
         };
     }
 
-    fn readExact(self: Input, offset: u64, dest: []u8) !void {
+    pub fn readExact(self: Input, offset: u64, dest: []u8) !void {
         try query_cancel.check();
         const end = std.math.add(u64, offset, dest.len) catch return error.TruncatedWav;
         if (end > self.len()) return error.TruncatedWav;
@@ -129,7 +130,10 @@ pub fn headerInfo(reader: audio_file.Reader) !HeaderInfo {
     var remaining: usize = 65_552;
     var bounded = reader;
     bounded.read_limit = &remaining;
-    const parsed = try parseAudioWithOptions(.{ .file = bounded }, true);
+    return headerInfoFromParsed(try parseAudioWithOptions(.{ .file = bounded }, true));
+}
+
+fn headerInfoFromParsed(parsed: Parsed) HeaderInfo {
     const milliseconds = (@as(u128, parsed.frames) * 1000) / parsed.format.sample_rate;
     return .{ .duration_ms = @intCast(@min(milliseconds, std.math.maxInt(i32))), .channels = parsed.format.channels, .sample_rate = parsed.format.sample_rate, .bit_depth = parsed.format.valid_bits, .encoding = if (parsed.format.encoding == .pcm) 1 else 3 };
 }
@@ -667,18 +671,13 @@ fn parseAudioWithOptions(input: Input, allow_large_header: bool) !Parsed {
         }
         return error.TruncatedAudio;
     }
-    if (input.len() >= wave64.HEADER_LEN) {
-        var guid_header: [wave64.HEADER_LEN]u8 = undefined;
-        try input.readExact(0, &guid_header);
-        if (wave64.isHeader(&guid_header)) return parseWave64(input, guid_header, allow_large_header);
-    }
     var header: [12]u8 = undefined;
     try input.readExact(0, &header);
-    if ((std.mem.eql(u8, header[0..4], "RIFF") or std.mem.eql(u8, header[0..4], "RIFX") or (allow_large_header and std.mem.eql(u8, header[0..4], "RF64"))) and std.mem.eql(u8, header[8..12], "WAVE")) {
-        return parseWavWithOptions(input, allow_large_header);
+    if (std.mem.eql(u8, header[0..4], "FORM")) {
+        if (std.mem.eql(u8, header[8..12], "AIFF") or std.mem.eql(u8, header[8..12], "AIFC")) return parseAiff(input, std.mem.eql(u8, header[8..12], "AIFC"));
+        return error.NotWav;
     }
-    if (std.mem.eql(u8, header[0..4], "FORM") and (std.mem.eql(u8, header[8..12], "AIFF") or std.mem.eql(u8, header[8..12], "AIFC"))) return parseAiff(input, std.mem.eql(u8, header[8..12], "AIFC"));
-    return error.NotWav;
+    return parseWave(input, allow_large_header);
 }
 
 fn parseAiff(input: Input, compressed: bool) !Parsed {
@@ -758,128 +757,67 @@ fn decodeExtendedRate(bytes: []const u8) !u32 {
     return @intFromFloat(rounded);
 }
 
-fn parseWavWithOptions(input: Input, allow_large_header: bool) !Parsed {
-    if (input.len() < 12) return error.TruncatedWav;
-    var header: [12]u8 = undefined;
-    try input.readExact(0, &header);
-    const is_rf64 = allow_large_header and std.mem.eql(u8, header[0..4], "RF64");
-    const endian: std.builtin.Endian = if (is_rf64 or std.mem.eql(u8, header[0..4], "RIFF"))
-        .little
-    else if (std.mem.eql(u8, header[0..4], "RIFX"))
-        .big
-    else
-        return error.NotWav;
-    if (!std.mem.eql(u8, header[8..12], "WAVE")) return error.NotWav;
-
-    const riff_size = readInt(u32, header[4..8], endian);
-    var riff_end = @as(u64, riff_size) + 8;
-    var rf64_data_size: ?u64 = null;
-    var pos: u64 = 12;
-    if (is_rf64) {
-        if (input.len() < 12 + 8 + 28) return error.TruncatedWav;
-        var ds64_hdr: [8]u8 = undefined;
-        try input.readExact(12, &ds64_hdr);
-        if (!std.mem.eql(u8, ds64_hdr[0..4], "ds64")) return error.MalformedRiff;
-        const ds64_size: u64 = readInt(u32, ds64_hdr[4..8], .little);
-        if (ds64_size < 28) return error.MalformedChunk;
-        var ds64_body: [28]u8 = undefined;
-        try input.readExact(20, &ds64_body);
-        const riff_size64 = readInt(u64, ds64_body[0..8], .little);
-        rf64_data_size = readInt(u64, ds64_body[8..16], .little);
-        if (riff_size == std.math.maxInt(u32)) {
-            riff_end = std.math.add(u64, riff_size64, 8) catch return error.MalformedRiff;
-        }
-        pos = std.math.add(u64, 20, ds64_size + (ds64_size & 1)) catch return error.MalformedChunk;
-    } else if (riff_size < 4) {
-        return error.MalformedRiff;
-    }
-    if (riff_end < pos) return error.MalformedRiff;
-    if (riff_end > input.len()) return error.TruncatedWav;
-    if (!allow_large_header and riff_end > MAX_WAV_BYTES) return error.FileTooLarge;
-
+/// RIFF/RIFX/RF64/Wave64 WAVE: walks the chunks, then validates `fmt `/`data`.
+fn parseWave(input: Input, allow_large_header: bool) !Parsed {
+    var walker = try waveWalker(input);
+    if (!allow_large_header and (walker.is_rf64 or walker.end > MAX_WAV_BYTES)) return if (walker.is_rf64) error.NotWav else error.FileTooLarge;
     var format: ?Format = null;
-    var data_offset: ?u64 = null;
-    var data_size: u64 = 0;
-    while (pos < riff_end) {
-        if (riff_end - pos < 8) return error.MalformedChunk;
-        var chunk_header: [8]u8 = undefined;
-        try input.readExact(pos, &chunk_header);
-        pos += 8;
-        const raw_size: u32 = readInt(u32, chunk_header[4..8], endian);
-        const is_data = std.mem.eql(u8, chunk_header[0..4], "data");
-        const chunk_size: u64 = if (is_rf64 and raw_size == std.math.maxInt(u32) and is_data)
-            (rf64_data_size orelse return error.MalformedChunk)
-        else
-            raw_size;
-        if (!allow_large_header and chunk_size > MAX_CHUNK_BYTES) return error.ChunkTooLarge;
-        const chunk_end = std.math.add(u64, pos, chunk_size) catch return error.MalformedChunk;
-        if (chunk_end > riff_end) return error.TruncatedChunk;
-        const padded_end = std.math.add(u64, chunk_end, chunk_size & 1) catch return error.MalformedChunk;
-        if (padded_end > riff_end) return error.TruncatedChunk;
-
-        if (std.mem.eql(u8, chunk_header[0..4], "fmt ")) {
+    var data: ?wav_chunks.Chunk = null;
+    while (try mapWalk(walker.next(input))) |chunk| {
+        if (!allow_large_header and chunk.size > MAX_CHUNK_BYTES) return error.ChunkTooLarge;
+        if (chunk.is("fmt ")) {
             if (format != null) return error.DuplicateFormatChunk;
-            format = try parseFormat(input, pos, chunk_size, endian);
-        } else if (is_data) {
-            if (data_offset != null) return error.MultipleDataChunks;
-            data_offset = pos;
-            data_size = chunk_size;
+            format = try parseFormat(input, chunk.payload, chunk.size, walker.endian);
+        } else if (chunk.is("data")) {
+            if (data != null) return error.MultipleDataChunks;
+            data = chunk;
         }
-        pos = padded_end;
     }
-    if (pos != riff_end) return error.MalformedRiff;
+    return finishWave(walker.endian, format orelse return error.MissingFormatChunk, data);
+}
 
-    const fmt = format orelse return error.MissingFormatChunk;
-    const offset = data_offset orelse return error.MissingDataChunk;
-    if (data_size == 0) return error.EmptyAudio;
-    if (data_size % fmt.block_align != 0) return error.PartialAudioFrame;
-    const frames_u64 = data_size / fmt.block_align;
-    if (frames_u64 == 0) return error.EmptyAudio;
-    if (frames_u64 > std.math.maxInt(usize)) return error.AudioTooLarge;
-    return .{
-        .endian = endian,
-        .format = fmt,
-        .data_offset = offset,
-        .data_size = data_size,
-        .frames = @intCast(frames_u64),
+fn waveWalker(input: Input) !wav_chunks.Walker {
+    var prefix: [wav_chunks.PREFIX_LEN]u8 = undefined;
+    const prefix_len: usize = @intCast(@min(input.len(), prefix.len));
+    try input.readExact(0, prefix[0..prefix_len]);
+    return wav_chunks.Walker.init(prefix[0..prefix_len], input.len()) catch |err| walkError(err);
+}
+
+fn mapWalk(result: anytype) !@typeInfo(@TypeOf(result)).error_union.payload {
+    return result catch |err| switch (err) {
+        error.NotWave, error.TruncatedHeader, error.MalformedHeader, error.TruncatedChunk, error.MalformedChunk => |walk| walkError(walk),
+        else => |other| other,
     };
 }
 
-/// Wave64 carries the same little-endian `fmt `/`data` payloads as WAV.
-fn parseWave64(input: Input, header: [wave64.HEADER_LEN]u8, allow_large_header: bool) !Parsed {
-    const end = std.mem.readInt(u64, header[16..24], .little);
-    if (end < wave64.HEADER_LEN) return error.MalformedRiff;
-    if (end > input.len()) return error.TruncatedWav;
-    if (!allow_large_header and end > MAX_WAV_BYTES) return error.FileTooLarge;
-    var format: ?Format = null;
-    var data_offset: ?u64 = null;
-    var data_size: u64 = 0;
-    var pos: u64 = wave64.HEADER_LEN;
-    while (pos < end) {
-        if (end - pos < wave64.CHUNK_HEADER_LEN) return error.MalformedChunk;
-        var chunk_header: [wave64.CHUNK_HEADER_LEN]u8 = undefined;
-        try input.readExact(pos, &chunk_header);
-        const chunk = wave64.chunk(&chunk_header, pos, end) catch return error.TruncatedChunk;
-        if (!allow_large_header and chunk.size > MAX_CHUNK_BYTES) return error.ChunkTooLarge;
-        if (chunk.id) |id| {
-            if (std.mem.eql(u8, &id, "fmt ")) {
-                if (format != null) return error.DuplicateFormatChunk;
-                format = try parseFormat(input, chunk.payload, chunk.size, .little);
-            } else if (std.mem.eql(u8, &id, "data")) {
-                if (data_offset != null) return error.MultipleDataChunks;
-                data_offset = chunk.payload;
-                data_size = chunk.size;
-            }
-        }
-        pos = chunk.next;
-    }
-    const fmt = format orelse return error.MissingFormatChunk;
-    const offset = data_offset orelse return error.MissingDataChunk;
-    if (data_size == 0) return error.EmptyAudio;
-    if (data_size % fmt.block_align != 0) return error.PartialAudioFrame;
-    const frames_u64 = data_size / fmt.block_align;
+fn walkError(err: wav_chunks.Error) error{ NotWav, TruncatedWav, MalformedRiff, TruncatedChunk, MalformedChunk } {
+    return switch (err) {
+        error.NotWave => error.NotWav,
+        error.TruncatedHeader => error.TruncatedWav,
+        error.MalformedHeader => error.MalformedRiff,
+        error.TruncatedChunk => error.TruncatedChunk,
+        error.MalformedChunk => error.MalformedChunk,
+    };
+}
+
+fn finishWave(endian: std.builtin.Endian, fmt: Format, data: ?wav_chunks.Chunk) !Parsed {
+    const chunk = data orelse return error.MissingDataChunk;
+    if (chunk.size == 0) return error.EmptyAudio;
+    if (chunk.size % fmt.block_align != 0) return error.PartialAudioFrame;
+    const frames_u64 = chunk.size / fmt.block_align;
     if (frames_u64 > std.math.maxInt(usize)) return error.AudioTooLarge;
-    return .{ .endian = .little, .format = fmt, .data_offset = offset, .data_size = data_size, .frames = @intCast(frames_u64) };
+    return .{ .endian = endian, .format = fmt, .data_offset = chunk.payload, .data_size = chunk.size, .frames = @intCast(frames_u64) };
+}
+
+/// `headerInfo` from the `fmt `/`data` chunks a metadata walk already found,
+/// so scanning walks each WAV's chunk list once. Null when the walk was
+/// incomplete or ambiguous; use `headerInfo` then.
+pub fn headerInfoFromChunks(reader: audio_file.Reader, chunks: wav_chunks.AudioChunks) !?HeaderInfo {
+    if (!chunks.complete or chunks.duplicate) return null;
+    const format_chunk = chunks.format orelse return null;
+    const input: Input = .{ .file = reader };
+    const parsed = try finishWave(chunks.endian, try parseFormat(input, format_chunk.payload, format_chunk.size, chunks.endian), chunks.data);
+    return headerInfoFromParsed(parsed);
 }
 
 fn parseFormat(input: Input, offset: u64, size: u64, endian: std.builtin.Endian) !Format {

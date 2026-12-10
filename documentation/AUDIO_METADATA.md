@@ -21,7 +21,11 @@ metadata budgets.
 The parser handles RIFF/RIFX/RF64 WAV `bext`, `iXML`, `_PMX`, and `LIST/INFO`
 chunks before or after PCM. Sony Wave64 (`.w64`) files use the same chunk
 readers: their GUID chunk IDs map back to the RIFF FOURCCs, with 64-bit sizes
-and 8-byte alignment (`core/src/wave64.zig`). BWF description, originator,
+and 8-byte alignment (`core/src/wave64.zig`). One chunk walker
+(`core/src/wav_chunks.zig`) serves both this parser and the PCM decoder; a scan
+walks each WAV's chunks once and reads the technical header from the `fmt `
+and `data` chunks that walk found, walking again only when it stopped early.
+BWF description, originator,
 originator reference and coding history are searchable; origination date/time
 and the binary time-reference/version/UMID data are not, and an originator
 reference that is only a machine value (the same rule as XML below) is skipped.

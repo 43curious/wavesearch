@@ -3,7 +3,7 @@ const Reader = @import("audio_file.zig").Reader;
 const query = @import("query.zig");
 const compressed_metadata = @import("compressed_metadata.zig");
 const ucs = @import("ucs.zig");
-const wave64 = @import("wave64.zig");
+const wav_chunks = @import("wav_chunks.zig");
 
 pub const MAX_CHUNKS = 65_536;
 pub const FAST_BUDGET = 256 * 1024;
@@ -20,87 +20,56 @@ pub const Technical = struct {
 /// Seek over PCM/unknown chunks. Payload and header ceilings are independent;
 /// limits are observable rather than pretending the description is complete.
 pub fn read(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), reader: Reader, budget: usize, cancel: ?*const std.atomic.Value(bool)) !bool {
-    return readWithCategory(allocator, all, description, null, reader, budget, cancel);
+    return readWithCategory(allocator, all, description, null, null, reader, budget, cancel);
 }
 
-pub fn readWithCategory(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, reader: Reader, budget: usize, cancel: ?*const std.atomic.Value(bool)) !bool {
-    if (reader.size >= wave64.HEADER_LEN) {
-        var header: [wave64.HEADER_LEN]u8 = undefined;
-        if (try reader.readAll(&header, 0) != header.len) return error.TruncatedMetadata;
-        if (wave64.isHeader(&header)) return readWave64(allocator, all, description, ucs_id, reader, std.mem.readInt(u64, header[16..24], .little), budget, cancel);
-    }
-    if (reader.size < 12) return false;
-    var riff: [12]u8 = undefined;
-    if (try reader.readAll(&riff, 0) != riff.len) return error.TruncatedMetadata;
-    const is_rf64 = std.mem.eql(u8, riff[0..4], "RF64");
-    const endian: std.builtin.Endian = if (is_rf64 or std.mem.eql(u8, riff[0..4], "RIFF")) .little else if (std.mem.eql(u8, riff[0..4], "RIFX")) .big else return false;
-    if (!std.mem.eql(u8, riff[8..12], "WAVE")) return false;
-    const riff_size32 = std.mem.readInt(u32, riff[4..8], endian);
-    var riff_end: u64 = @as(u64, riff_size32) + 8;
-    var rf64_data_size: ?u64 = null;
-    var position: u64 = 12;
-    if (is_rf64) {
-        if (reader.size < 12 + 8 + 28) return error.TruncatedMetadata;
-        var ds64_hdr: [8]u8 = undefined;
-        if (try reader.readAll(&ds64_hdr, 12) != 8) return error.TruncatedMetadata;
-        if (!std.mem.eql(u8, ds64_hdr[0..4], "ds64")) return error.MalformedMetadata;
-        const ds64_size: u64 = std.mem.readInt(u32, ds64_hdr[4..8], .little);
-        if (ds64_size < 28) return error.MalformedMetadata;
-        var ds64_body: [28]u8 = undefined;
-        if (try reader.readAll(&ds64_body, 20) != 28) return error.TruncatedMetadata;
-        const riff_size64 = std.mem.readInt(u64, ds64_body[0..8], .little);
-        rf64_data_size = std.mem.readInt(u64, ds64_body[8..16], .little);
-        if (riff_size32 == std.math.maxInt(u32)) {
-            riff_end = std.math.add(u64, riff_size64, 8) catch return error.MalformedMetadata;
-        }
-        position = std.math.add(u64, 20, ds64_size + (ds64_size & 1)) catch return error.MalformedMetadata;
-    }
-    if (riff_end < position) return error.MalformedMetadata;
-    if (riff_end > reader.size) return error.TruncatedMetadata;
+/// Also records the `fmt `/`data` chunks in `audio`, so decoders can read
+/// the technical header without walking the chunk list again.
+pub fn readWithCategory(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, audio: ?*wav_chunks.AudioChunks, reader: Reader, budget: usize, cancel: ?*const std.atomic.Value(bool)) !bool {
+    var prefix: [wav_chunks.PREFIX_LEN]u8 = undefined;
+    const prefix_len: usize = @intCast(@min(reader.size, prefix.len));
+    if (try reader.readAll(prefix[0..prefix_len], 0) != prefix_len) return error.TruncatedMetadata;
+    const source: ExactSource = .{ .reader = reader };
+    var walker = wav_chunks.Walker.init(prefix[0..prefix_len], reader.size) catch |err| switch (err) {
+        error.NotWave => return false,
+        else => |other| return walkError(other),
+    };
+    var found: wav_chunks.AudioChunks = .{ .endian = walker.endian };
     var remaining = budget;
     var chunks: usize = 0;
     var limited = false;
-    while (position < riff_end and chunks < MAX_CHUNKS) : (chunks += 1) {
+    while (chunks < MAX_CHUNKS) : (chunks += 1) {
         try query.check();
         if (cancel) |token| if (token.load(.acquire)) return error.Cancelled;
-        if (riff_end - position < 8) return error.TruncatedMetadata;
-        var header: [8]u8 = undefined;
-        if (try reader.readAll(&header, position) != header.len) return error.TruncatedMetadata;
-        const id = header[0..4];
-        const raw_size: u32 = std.mem.readInt(u32, header[4..8], endian);
-        const size: u64 = if (is_rf64 and raw_size == std.math.maxInt(u32) and std.mem.eql(u8, id, "data"))
-            (rf64_data_size orelse return error.MalformedMetadata)
-        else
-            raw_size;
-        const payload = position + 8;
-        const padded = std.math.add(u64, size, size & 1) catch return error.MalformedMetadata;
-        const next = std.math.add(u64, payload, padded) catch return error.MalformedMetadata;
-        if (next > riff_end) return error.TruncatedMetadata;
-        limited = (try metadataChunk(allocator, all, description, ucs_id, reader, id, payload, size, endian, &remaining, cancel)) or limited;
-        position = next;
+        const chunk = (try mapWalk(walker.next(source))) orelse break;
+        found.note(chunk);
+        const id = chunk.id orelse continue;
+        limited = (try metadataChunk(allocator, all, description, ucs_id, reader, &id, chunk.payload, chunk.size, walker.endian, &remaining, cancel)) or limited;
     }
-    return limited or position < riff_end;
+    found.complete = walker.done();
+    if (audio) |out| out.* = found;
+    return limited or !walker.done();
 }
 
-/// Same descriptive chunks as RIFF, addressed by Wave64 GUIDs.
-fn readWave64(allocator: std.mem.Allocator, all: *std.ArrayList(u8), description: *std.ArrayList(u8), ucs_id: ?*?u32, reader: Reader, end: u64, budget: usize, cancel: ?*const std.atomic.Value(bool)) !bool {
-    if (end < wave64.HEADER_LEN) return error.MalformedMetadata;
-    if (end > reader.size) return error.TruncatedMetadata;
-    var remaining = budget;
-    var limited = false;
-    var position: u64 = wave64.HEADER_LEN;
-    var chunks: usize = 0;
-    while (position < end and chunks < MAX_CHUNKS) : (chunks += 1) {
-        try query.check();
-        if (cancel) |token| if (token.load(.acquire)) return error.Cancelled;
-        if (end - position < wave64.CHUNK_HEADER_LEN) return error.TruncatedMetadata;
-        var header: [wave64.CHUNK_HEADER_LEN]u8 = undefined;
-        if (try reader.readAll(&header, position) != header.len) return error.TruncatedMetadata;
-        const chunk = wave64.chunk(&header, position, end) catch return error.TruncatedMetadata;
-        if (chunk.id) |id| limited = (try metadataChunk(allocator, all, description, ucs_id, reader, &id, chunk.payload, chunk.size, .little, &remaining, cancel)) or limited;
-        position = chunk.next;
+const ExactSource = struct {
+    reader: Reader,
+    pub fn readExact(self: ExactSource, offset: u64, dest: []u8) !void {
+        if (try self.reader.readAll(dest, offset) != dest.len) return error.TruncatedMetadata;
     }
-    return limited or position < end;
+};
+
+fn mapWalk(result: anytype) !@typeInfo(@TypeOf(result)).error_union.payload {
+    return result catch |err| switch (err) {
+        error.NotWave, error.TruncatedHeader, error.MalformedHeader, error.TruncatedChunk, error.MalformedChunk => |walk| walkError(walk),
+        else => |other| other,
+    };
+}
+
+fn walkError(err: wav_chunks.Error) error{ TruncatedMetadata, MalformedMetadata } {
+    return switch (err) {
+        error.TruncatedHeader, error.TruncatedChunk => error.TruncatedMetadata,
+        error.NotWave, error.MalformedHeader, error.MalformedChunk => error.MalformedMetadata,
+    };
 }
 
 /// Indexes one descriptive chunk within the shared payload budget; other
