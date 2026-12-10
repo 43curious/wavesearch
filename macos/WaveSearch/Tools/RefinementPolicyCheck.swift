@@ -71,7 +71,7 @@ enum RefinementPolicyCheck {
         }
         precondition(acousticTurns >= 3)
         precondition(schedule.next(waveform: false, acoustic: false, semantic: false) == nil)
-        var estimator = RefinementEstimator()
+        let estimator = RefinementEstimator()
         estimator.record(.waveform, items: 1, seconds: 2)
         estimator.record(.waveform, items: 1, seconds: 4)
         precondition(estimator.estimates[.waveform] == nil)

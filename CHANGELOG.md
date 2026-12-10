@@ -78,6 +78,10 @@ explicitly assigned. Entries describe changes, not planned features.
 - WAV, RF64 and Wave64 files are walked by one chunk walker shared by the PCM
   decoder and the metadata reader, and scanning reuses the metadata walk for
   the technical header instead of walking each file's chunks twice (#43).
+- The macOS refinement estimator wraps the core's `ws_refinement_estimator_*`
+  instead of keeping a Swift copy; the background refinement coordinator's
+  file is now `BackgroundRefinementCoordinator.swift`, without the old
+  `WaveformBackgroundCoordinator` alias (#46).
 
 - BWF `bext` origination dates and times, and originator references that are
   only numeric/hex IDs, no longer enter search text, so queries such as `2031`

@@ -17,7 +17,7 @@ once per queue. The source-read reduction was not measured.
 
 ### Problem
 Background refinement reads and decodes every file separately for each queue:
-- waveforms: Swift/AVFoundation (`WaveformBackgroundCoordinator`)
+- waveforms: Swift/AVFoundation (`BackgroundRefinementCoordinator`)
 - fingerprints: `fingerprint.fromFile` (core WAV/AIFF decoder)
 - semantic embeddings: `clap_audio.preprocessFile` (core WAV/AIFF decoder)
 

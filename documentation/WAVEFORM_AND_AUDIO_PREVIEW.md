@@ -545,7 +545,7 @@ checking and exercised with a runtime smoke launch.
 |---|---|
 | `macos/WaveSearch/WaveSearch/AudioAnalysis.swift` | Bounded sparse overview, exact PCM envelopes, level construction, K-weighting, LUFS, sample peak. |
 | `macos/WaveSearch/WaveSearch/AudioAnalysisRepository.swift` | Tier lookup, WVT3 codec, in-flight coalescing, atomic persistence. |
-| `macos/WaveSearch/WaveSearch/WaveformBackgroundCoordinator.swift` | Resumable one-file universal backfill and pause policy. |
+| `macos/WaveSearch/WaveSearch/BackgroundRefinementCoordinator.swift` | Resumable one-file universal backfill and pause policy. |
 | `macos/WaveSearch/WaveSearch/WaveformSignposts.swift` | Points-of-Interest latency and queue instrumentation. |
 | `macos/WaveSearch/WaveSearch/WaveformView.swift` | Canvas rendering, playhead, selection display, AppKit pointer and drag session. |
 | `macos/WaveSearch/WaveSearch/AudioClipExport.swift` | Original-file URLs, persistent whole-file copies, and selected-range PCM24 WAV rendering. |

@@ -33,6 +33,14 @@ nonisolated enum RefinementQueue: String, Sendable {
     case acoustic
     case semantic
 
+    var coreQueue: UInt32 {
+        switch self {
+        case .waveform: WS_REFINEMENT_QUEUE_WAVEFORM
+        case .acoustic: WS_REFINEMENT_QUEUE_ACOUSTIC
+        case .semantic: WS_REFINEMENT_QUEUE_SEMANTIC
+        }
+    }
+
     var title: String {
         switch self {
         case .waveform: String(localized: "waveforms")
@@ -47,9 +55,9 @@ nonisolated struct RefinementSchedule {
     private var folderOffsets: [RefinementQueue: Int] = [:]
 
     mutating func next(waveform: Bool, acoustic: Bool, semantic: Bool) -> RefinementQueue? {
-        let ready = (waveform ? WS_REFINEMENT_QUEUE_WAVEFORM : 0)
-            | (acoustic ? WS_REFINEMENT_QUEUE_ACOUSTIC : 0)
-            | (semantic ? WS_REFINEMENT_QUEUE_SEMANTIC : 0)
+        let ready = (waveform ? RefinementQueue.waveform.coreQueue : 0)
+            | (acoustic ? RefinementQueue.acoustic.coreQueue : 0)
+            | (semantic ? RefinementQueue.semantic.coreQueue : 0)
         switch ws_refinement_next_queue(&cursor, ready) {
         case WS_REFINEMENT_QUEUE_WAVEFORM: return .waveform
         case WS_REFINEMENT_QUEUE_ACOUSTIC: return .acoustic
@@ -119,8 +127,6 @@ nonisolated struct RefinementPolicyInput: Sendable {
 }
 
 nonisolated enum RefinementPolicy {
-    static let balancedIdleSeconds: TimeInterval = 30
-
     static func blocker(for input: RefinementPolicyInput) -> RefinementBlocker? {
         var rawInput = WSRefinementPolicyInput()
         rawInput.struct_size = UInt32(MemoryLayout<WSRefinementPolicyInput>.size)
@@ -230,25 +236,27 @@ nonisolated struct RefinementSnapshot: Sendable, Equatable {
     }
 }
 
-/// A bounded session-only window of completed steps. Pauses, cancelled work and
-/// empty polls never enter the sample; each producer learns its own cost.
-nonisolated struct RefinementEstimator {
-    private var samples: [RefinementQueue: [(items: Int64, seconds: Double)]] = [:]
+/// The core's bounded session-only window of completed steps. Pauses,
+/// cancelled work and empty polls never enter it; each producer learns its own
+/// cost. Not thread-safe: use it from one isolation domain.
+final class RefinementEstimator {
+    private let handle = ws_refinement_estimator_create()
 
-    mutating func record(_ queue: RefinementQueue, items: Int64, seconds: Double) {
-        guard items > 0, seconds.isFinite, seconds > 0 else { return }
-        var window = samples[queue, default: []]
-        window.append((items, seconds))
-        samples[queue] = Array(window.suffix(20))
+    deinit { ws_refinement_estimator_destroy(handle) }
+
+    func record(_ queue: RefinementQueue, items: Int64, seconds: Double) {
+        ws_refinement_estimator_record(handle, queue.coreQueue, items, seconds)
     }
 
     var estimates: [RefinementQueue: RefinementEstimate] {
-        samples.compactMapValues { window in
-            guard window.count >= 3 else { return nil }
-            let items = window.reduce(0.0) { $0 + Double($1.items) }
-            let seconds = window.reduce(0.0) { $0 + $1.seconds }
-            return RefinementEstimate(secondsPerItem: seconds / items)
+        var result: [RefinementQueue: RefinementEstimate] = [:]
+        for queue in [RefinementQueue.waveform, .acoustic, .semantic] {
+            var secondsPerItem = 0.0
+            if ws_refinement_estimator_seconds_per_item(handle, queue.coreQueue, &secondsPerItem) == 1 {
+                result[queue] = RefinementEstimate(secondsPerItem: secondsPerItem)
+            }
         }
+        return result
     }
 }
 

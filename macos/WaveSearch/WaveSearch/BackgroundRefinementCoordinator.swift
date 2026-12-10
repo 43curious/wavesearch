@@ -688,6 +688,3 @@ final class BackgroundRefinementCoordinator {
         return false
     }
 }
-
-// Preserve the old type name for source compatibility inside older project files.
-typealias WaveformBackgroundCoordinator = BackgroundRefinementCoordinator
