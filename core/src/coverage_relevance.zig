@@ -1,4 +1,5 @@
 const std = @import("std");
+const audio_formats = @import("audio_formats.zig");
 const audio = @import("clap_audio.zig");
 const segments = @import("semantic_segments.zig");
 const provider = @import("clap_provider.zig");
@@ -77,7 +78,7 @@ fn validate(corpus: Corpus) !void {
     if (corpus.files.len == 0 or corpus.files.len > 2048 or corpus.queries.len == 0 or corpus.queries.len > 4096) return error.InvalidCorpusSize;
     var held_out = false;
     for (corpus.files, 0..) |file, i| {
-        if (file.id.len == 0 or file.group.len == 0 or !manifest.isSafeRelativePath(file.path) or !audio.isBuiltInAudioPath(file.path)) return error.InvalidCorpusFile;
+        if (file.id.len == 0 or file.group.len == 0 or !manifest.isSafeRelativePath(file.path) or !audio_formats.isCoreDecodedPath(file.path)) return error.InvalidCorpusFile;
         for (corpus.files[0..i]) |prior| {
             if (std.mem.eql(u8, file.id, prior.id) or std.mem.eql(u8, file.path, prior.path)) return error.DuplicateCorpusFile;
             if (std.mem.eql(u8, file.group, prior.group) and file.split != prior.split) return error.SplitLeakage;

@@ -42,7 +42,10 @@ only given relative directories and publishes like `ws_index_folder_ex`; see
 [subtree rescans](LIBRARY_RECONCILIATION.md#subtree-rescans).
 `WS_CAP_REFINEMENT_POLICY` adds `ws_refinement_policy_evaluate_v1`,
 `ws_refinement_estimator_*` throughput tracking, and the unified
-`ws_refinement_status_v1` snapshot.
+`ws_refinement_status_v1` snapshot. `WS_CAP_CORE_FORMATS` adds
+`ws_core_decodes_path`, which tells hosts whether the core decodes a file
+itself or needs host-decoded PCM, from the core's single format table
+(`core/src/audio_formats.zig`).
 
 Additive functions and capability bits retain the ABI version. Existing function
 signatures, struct layouts, capability-bit assignments and ownership semantics

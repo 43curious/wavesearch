@@ -115,10 +115,6 @@ pub fn canonicalizeInterleavedPcm(allocator: std.mem.Allocator, samples: []const
     return output;
 }
 
-pub fn isBuiltInAudioPath(path: []const u8) bool {
-    return std.ascii.endsWithIgnoreCase(path, ".wav") or std.ascii.endsWithIgnoreCase(path, ".w64") or std.ascii.endsWithIgnoreCase(path, ".aif") or std.ascii.endsWithIgnoreCase(path, ".aiff") or std.ascii.endsWithIgnoreCase(path, ".aifc");
-}
-
 pub fn durationMsFile(io: std.Io, path: []const u8) !i32 {
     var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
     defer file.close(io);

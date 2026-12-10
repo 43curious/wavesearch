@@ -1,10 +1,11 @@
 const std = @import("std");
+const audio_formats = @import("audio_formats.zig");
 const clap_audio = @import("clap_audio.zig");
 const audio_file = @import("audio_file.zig");
 
 pub fn waveform(path: []const u8, out: [*]f32, num_points: usize) !void {
     if (num_points == 0) return;
-    if (clap_audio.isBuiltInAudioPath(path)) {
+    if (audio_formats.isCoreDecodedPath(path)) {
         try waveformFromWav(path, out, num_points);
     } else {
         placeholderWaveform(out, num_points);
@@ -122,12 +123,12 @@ pub fn durationMs(path: []const u8) !i32 {
 }
 
 pub fn durationMsIo(io: std.Io, path: []const u8) !i32 {
-    if (!clap_audio.isBuiltInAudioPath(path)) return 0;
+    if (!audio_formats.isCoreDecodedPath(path)) return 0;
     return clap_audio.durationMsFile(io, path);
 }
 
 pub fn durationMsFromFile(reader: audio_file.Reader, path: []const u8) !i32 {
-    if (!clap_audio.isBuiltInAudioPath(path)) return 0;
+    if (!audio_formats.isCoreDecodedPath(path)) return 0;
     return clap_audio.durationMsFromFile(reader);
 }
 

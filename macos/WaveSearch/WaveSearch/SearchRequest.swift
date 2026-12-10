@@ -119,7 +119,7 @@ nonisolated final class SearchRequest: @unchecked Sendable {
                 var raw = [WSExampleResult](repeating: WSExampleResult(), count: 200)
                 for index in raw.indices { raw[index].struct_size = UInt32(MemoryLayout<WSExampleResult>.size) }
                 let count: Int32
-                if ["wav", "w64", "aif", "aiff", "aifc"].contains(url.pathExtension.lowercased()) {
+                if url.path.withCString({ ws_core_decodes_path($0) }) != 0 {
                     count = url.path.withCString { path in
                         raw.withUnsafeMutableBufferPointer {
                             ws_search_by_example_v2(request.handle, path, request.folderID, $0.baseAddress, Int32($0.count))

@@ -1,4 +1,5 @@
 const std = @import("std");
+const audio_formats = @import("audio_formats.zig");
 const db = @import("db.zig");
 const types = @import("types.zig");
 const compressed_metadata = @import("compressed_metadata.zig");
@@ -16,7 +17,6 @@ const normalizeText = text_mod.normalize;
 const DirHandle = if (@import("builtin").os.tag == .windows) *anyopaque else c_int;
 extern fn ws_directory_identity(descriptor: DirHandle, identity: *[2]u64) c_int;
 
-const AUDIO_EXTENSIONS = [_][]const u8{ ".wav", ".w64", ".aiff", ".aif", ".aifc", ".mp3", ".flac", ".ogg", ".m4a" };
 pub const MAX_QUERY_LEN = 1024;
 const MAX_CANDIDATES = 256;
 
@@ -164,7 +164,8 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         // An incomplete walk must not become an authoritative snapshot: doing
         // so would delete previously indexed files from an inaccessible subtree.
         const entry = (try walker.next(io)) orelse break;
-        if (entry.kind != .file or !isAudioFile(entry.basename)) continue;
+        if (entry.kind != .file) continue;
+        const format = audio_formats.forPath(entry.basename) orelse continue;
 
         relative.clearRetainingCapacity();
         if (subtree.len != 0) {
@@ -211,8 +212,6 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
 
         text.clearRetainingCapacity();
         try appendNormalizedPathText(allocator, text, relative_path);
-        const extension = std.fs.path.extension(relative_path);
-        const wav = std.ascii.eqlIgnoreCase(extension, ".wav") or std.ascii.eqlIgnoreCase(extension, ".w64");
         const prefix_limit: u64 = FAST_HASH_BLOCK_SIZE;
         try prefix.resize(allocator, @intCast(@min(stat.size, prefix_limit)));
         if (try file.readPositionalAll(io, prefix.items, 0) != prefix.items.len) return error.FileChangedDuringScan;
@@ -221,8 +220,8 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         description.clearRetainingCapacity();
         var metadata = wav_metadata.Technical{};
         var embedded_ucs: ?u32 = null;
-        const compressed_format: compressed_metadata.Format = if (std.ascii.eqlIgnoreCase(std.fs.path.extension(relative_path), ".mp3")) .mp3 else .sniff;
-        if (wav) {
+        const compressed_format: compressed_metadata.Format = if (format.metadata == .mp3) .mp3 else .sniff;
+        if (format.metadata == .wav_chunks) {
             metadata.limited = wav_metadata.readWithCategory(allocator, text, description, &embedded_ucs, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
                 error.TruncatedMetadata, error.MalformedMetadata => true,
                 else => return err,
@@ -242,7 +241,7 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
             try wav_metadata.clean(allocator, description, category.subcategory);
         }
         var duration_ms: i32 = 0;
-        if (clap_audio.isBuiltInAudioPath(full_path.items)) {
+        if (format.core_decoded) {
             if (clap_audio.headerInfo(reader)) |info| {
                 duration_ms = info.duration_ms;
                 metadata.channels = info.channels;
@@ -671,12 +670,7 @@ fn parseBitDepthFilter(raw: []const u8) ?u32 {
 }
 
 fn parseFormatFilter(raw: []const u8) ?[]const u8 {
-    if (raw.len == 0) return null;
-    const stripped = if (raw[0] == '.') raw[1..] else raw;
-    for (AUDIO_EXTENSIONS) |ext| {
-        if (std.ascii.eqlIgnoreCase(stripped, ext[1..])) return ext;
-    }
-    return null;
+    return if (audio_formats.forName(raw)) |format| format.extension else null;
 }
 
 const DurationOp = enum { lt, gt, eq };
@@ -1229,8 +1223,3 @@ const file_identity = @import("file_identity.zig");
 pub const FAST_HASH_BLOCK_SIZE = file_identity.FAST_HASH_BLOCK_SIZE;
 pub const FAST_HASH_MAX_READ = file_identity.FAST_HASH_MAX_READ;
 pub const fastHashSampleOffsets = file_identity.fastHashSampleOffsets;
-
-fn isAudioFile(name: []const u8) bool {
-    for (AUDIO_EXTENSIONS) |ext| if (std.ascii.endsWithIgnoreCase(name, ext)) return true;
-    return false;
-}

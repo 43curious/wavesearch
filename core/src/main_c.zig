@@ -10,6 +10,7 @@ const acoustic = @import("acoustic.zig");
 const host_audio = @import("host_audio.zig");
 const fingerprint = @import("fingerprint.zig");
 const clap_audio = @import("clap_audio.zig");
+const audio_formats = @import("audio_formats.zig");
 const operations = @import("operations.zig");
 const waveform = @import("waveform.zig");
 const spectrum = @import("spectrum.zig");
@@ -55,7 +56,11 @@ pub export fn ws_capabilities() u64 {
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
         c.WS_CAP_EXTERNAL_SEMANTIC | c.WS_CAP_CLAP |
-        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY;
+        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS;
+}
+
+pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
+    return @intFromBool(audio_formats.isCoreDecodedPath(std.mem.span(path orelse return 0)));
 }
 
 fn lockMutations() void {

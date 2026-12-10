@@ -70,6 +70,12 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- The scanned audio formats, and which of them the core decodes itself, are
+  defined once in `core/src/audio_formats.zig`; scanning, refinement queries
+  and the core-decoded SQL filter derive from it. Hosts ask the new
+  `ws_core_decodes_path` (`WS_CAP_CORE_FORMATS`) instead of keeping their own
+  list (#42).
+
 - BWF `bext` origination dates and times, and originator references that are
   only numeric/hex IDs, no longer enter search text, so queries such as `2031`
   or a time no longer match every take recorded then. Metadata extraction

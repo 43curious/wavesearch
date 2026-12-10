@@ -28,6 +28,7 @@ extern "C" {
 #define WS_CAP_HOST_AUDIO        (UINT64_C(1) << 13)
 #define WS_CAP_SUBTREE_SCAN      (UINT64_C(1) << 14)
 #define WS_CAP_REFINEMENT_POLICY (UINT64_C(1) << 15)
+#define WS_CAP_CORE_FORMATS      (UINT64_C(1) << 16)
 // Allocation-free, thread-safe, valid before init and after deinit. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -42,6 +43,11 @@ uint32_t ws_abi_version(void);
 #define WS_SUPERSEDED(replacement)
 #endif
 uint64_t ws_capabilities(void);
+
+// WS_CAP_CORE_FORMATS: 1 when the core decodes path's format itself (by its
+// extension, ASCII case-insensitive); 0 when the host must supply decoded PCM
+// or the extension is not scanned. Pure, allocation-free, valid before ws_init.
+int ws_core_decodes_path(const char *path);
 
 // Host contract (full API-family details: documentation/C_API.md):
 // - Calls are synchronous; dispatch filesystem/DB/DSP/inference work off the UI

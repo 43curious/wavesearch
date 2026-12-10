@@ -1,5 +1,6 @@
 //! Catalog fingerprints: split from db.zig, sharing its connection, locks and helpers.
 const std = @import("std");
+const audio_formats = @import("audio_formats.zig");
 const builtin = @import("builtin");
 const fingerprint = @import("fingerprint.zig");
 const query_cancel = @import("query.zig");
@@ -169,8 +170,8 @@ fn publishFingerprint(algorithm_id: i64, file_id: i32, source_content_hash: i64,
 pub fn clearCoreCompressedFailures() !void {
     db.lock();
     defer db.mutex.unlock();
-    try db.execLocked("DELETE FROM embedding_failures WHERE error_code='unsupported' AND file_id IN (SELECT f.id FROM files f WHERE NOT " ++ db.embeddings.built_in_path_sql ++ ");" ++
-        "DELETE FROM fingerprint_failures WHERE error_code='decode' AND file_id IN (SELECT f.id FROM files f WHERE NOT " ++ db.embeddings.built_in_path_sql ++ ");");
+    try db.execLocked("DELETE FROM embedding_failures WHERE error_code='unsupported' AND file_id IN (SELECT f.id FROM files f WHERE NOT " ++ audio_formats.core_decoded_path_sql ++ ");" ++
+        "DELETE FROM fingerprint_failures WHERE error_code='decode' AND file_id IN (SELECT f.id FROM files f WHERE NOT " ++ audio_formats.core_decoded_path_sql ++ ");");
 }
 
 pub fn recordFingerprintFailure(algorithm_id: i64, file_id: i32, source_content_hash: i64, code: []const u8, detail: []const u8) !void {

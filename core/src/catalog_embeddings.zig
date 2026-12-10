@@ -1,5 +1,6 @@
 //! Catalog embeddings: split from db.zig, sharing its connection, locks and helpers.
 const std = @import("std");
+const audio_formats = @import("audio_formats.zig");
 const builtin = @import("builtin");
 const vector = @import("vector.zig");
 const sync = @import("sync.zig");
@@ -193,9 +194,6 @@ fn upsertSemanticEmbeddingLocked(allocator: std.mem.Allocator, model_id: i64, di
 /// core decodes WAV/AIFF/AIFC itself and the host decodes every other format.
 pub const PendingFormats = enum { all, built_in, host_decoded };
 
-// Matches clap_audio.isBuiltInAudioPath; SQLite lower() is ASCII-only too.
-pub const built_in_path_sql = "(lower(substr(f.path,-4)) IN ('.wav','.w64','.aif') OR lower(substr(f.path,-5)) IN ('.aiff','.aifc'))";
-
 fn pendingSql(comptime table: []const u8, comptime owner: []const u8, comptime folder: bool, comptime formats: PendingFormats) [:0]const u8 {
     return "SELECT f.id,f.path,f.content_hash FROM " ++ table ++ " p " ++
         (if (folder) "INDEXED BY idx_" ++ table ++ "_folder " else "") ++
@@ -203,8 +201,8 @@ fn pendingSql(comptime table: []const u8, comptime owner: []const u8, comptime f
         (if (folder) "AND p.folder_id=? " else "") ++ "AND p.file_id>? " ++
         switch (formats) {
             .all => "",
-            .built_in => "AND " ++ built_in_path_sql ++ " ",
-            .host_decoded => "AND NOT " ++ built_in_path_sql ++ " ",
+            .built_in => "AND " ++ audio_formats.core_decoded_path_sql ++ " ",
+            .host_decoded => "AND NOT " ++ audio_formats.core_decoded_path_sql ++ " ",
         } ++ "ORDER BY p.file_id LIMIT ?";
 }
 

@@ -28,6 +28,7 @@ const rawExec = support.rawExec;
 test "module tests are included" {
     std.testing.refAllDecls(tokenizer);
     std.testing.refAllDecls(@import("spectrum.zig"));
+    std.testing.refAllDecls(@import("audio_formats.zig"));
     std.testing.refAllDecls(clap_audio);
     std.testing.refAllDecls(@import("wave64.zig"));
     std.testing.refAllDecls(onnx_runtime);

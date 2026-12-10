@@ -1193,6 +1193,14 @@ test "compressed containers report duration and technical headers without decodi
         try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, noise, 1, &rows, rows.len));
 }
 
+test "hosts ask the core which formats it decodes" {
+    try std.testing.expect(main_c.ws_capabilities() & abi_c.WS_CAP_CORE_FORMATS != 0);
+    try std.testing.expectEqual(@as(c_int, 1), main_c.ws_core_decodes_path("/Library/Rain.W64"));
+    try std.testing.expectEqual(@as(c_int, 1), main_c.ws_core_decodes_path("take.aifc"));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_core_decodes_path("take.m4a"));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_core_decodes_path(null));
+}
+
 test "Wave64 files index descriptive chunks, duration and technical metadata" {
     var fixture = try Fixture.init();
     defer fixture.deinit();

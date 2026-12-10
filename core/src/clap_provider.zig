@@ -1,4 +1,5 @@
 const std = @import("std");
+const audio_formats = @import("audio_formats.zig");
 const manifest_mod = @import("model_manifest.zig");
 const tokenizer_mod = @import("tokenizer.zig");
 const clap_audio = @import("clap_audio.zig");
@@ -323,7 +324,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         for (pending) |file| {
             if (cancel.isCancelled()) return error.Cancelled;
             result.attempted += 1;
-            if (!clap_audio.isBuiltInAudioPath(file.path)) {
+            if (!audio_formats.isCoreDecodedPath(file.path)) {
                 try db.embeddings.recordEmbeddingFailureForModel(provider.model_id, file.id, file.source_content_hash, "unsupported", "built-in semantic indexing supports WAV and uncompressed AIFF/AIFC");
                 result.failed += 1;
                 continue;
