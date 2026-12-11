@@ -6,22 +6,12 @@ on:
     paths-ignore:
       - 'README.md'
       - 'CHANGELOG.md'
-      - 'ROADMAP.md'
-      - 'BENCHMARKS.md'
-      - 'OPERATIONS.md'
-      - 'ACOUSTIC_SEARCH.md'
-      - 'WAVEFORM.md'
       - 'EXPLICACION_SENCILLA.md'
       - 'documentation/**'
   pull_request:
     paths-ignore:
       - 'README.md'
       - 'CHANGELOG.md'
-      - 'ROADMAP.md'
-      - 'BENCHMARKS.md'
-      - 'OPERATIONS.md'
-      - 'ACOUSTIC_SEARCH.md'
-      - 'WAVEFORM.md'
       - 'EXPLICACION_SENCILLA.md'
       - 'documentation/**'
   workflow_dispatch:

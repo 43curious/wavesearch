@@ -270,14 +270,14 @@ environment variables, and limitations, and review
 Start with the [documentation index](documentation/README.md), or go directly to:
 
 - [Audio preview and editor imports](documentation/WAVEFORM_AND_AUDIO_PREVIEW.md).
-- [Waveform algorithm](documentation/WAVEFORM_ALGORITHM.md) and
-  [cache design](documentation/WAVEFORM_CACHE_V10.md).
-- [Acoustic search and duplicate families](ACOUSTIC_SEARCH.md), including
+- [Waveform algorithm and cache design](documentation/WAVEFORM_ALGORITHM.md).
+- [Acoustic search and duplicate families](documentation/ACOUSTIC_SEARCH.md), including
   [bounded extraction, lossless storage, and exact byte identity](documentation/INDEXING_STORAGE_IDENTITIES.md).
-- [Backup, recovery, and operations](OPERATIONS.md).
+- [Backup, recovery, and operations](documentation/OPERATIONS.md).
 - [Search optimizations](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md) and
-  [benchmarks](BENCHMARKS.md), including measured results and validation limits.
-- [Changelog](CHANGELOG.md) and [roadmap](ROADMAP.md).
+  [benchmarks](documentation/BENCHMARKS.md), including measured results and validation limits.
+- [Changelog](CHANGELOG.md). Planned work is tracked in
+  [GitHub issues](https://github.com/43curious/wavesearch/issues).
 
 ## Developing
 

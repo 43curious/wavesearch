@@ -65,11 +65,18 @@ explicitly assigned. Entries describe changes, not planned features.
 - Library watching rescans only the folders that changed instead of the whole
   library, through the new `ws_index_subtrees_v1` C API. Root-level changes,
   lost events, large bursts and failed scans still walk the whole library.
-- [Proposed issues](documentation/PROPOSED_ISSUES.md) record the December 2026
+- [Proposed issues](documentation/history/PROPOSED_ISSUES.md) record the December 2026
   efficiency and design review as GitHub-ready issue drafts.
 
 ### Changed
 
+- Open work is tracked only in GitHub issues: the completed `ROADMAP.md` and
+  the proposed-issue drafts moved to `documentation/history/`, and each open
+  item of the performance and portability plan links the issue that owns it.
+  `ACOUSTIC_SEARCH.md`, `BENCHMARKS.md` and `OPERATIONS.md` moved into
+  `documentation/`; the root `WAVEFORM.md` summary and
+  `WAVEFORM_CACHE_V10.md` merged into the audio preview and waveform
+  algorithm references (#47).
 - Superseded and legacy C API exports (`ws_search`, `ws_waveform`, the
   path-keyed waveform cache and the other ABI-1 forms) moved to
   `core/src/main_c_superseded.zig`, which forwards to the maintained

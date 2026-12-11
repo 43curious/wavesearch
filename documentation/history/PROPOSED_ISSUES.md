@@ -1,12 +1,13 @@
 # Proposed GitHub issues (2026-12-06)
 
-Prepared from a repository efficiency and design review. File each section as
-a GitHub issue when convenient; section numbers are local and are not GitHub
-issue numbers. Status lines record work done in this repository since drafting.
+Prepared from a repository efficiency and design review. Section numbers are
+local, not GitHub issue numbers, and the status lines stop at 2026-12-11.
+Remaining work is tracked in GitHub issues (#36, #39, #44); this draft list is
+kept as a record.
 
 ## 1. Decode each file once and give MP3/FLAC/Ogg files fingerprints and semantic embeddings
 
-**Status:** partly implemented. [Host-decoded refinement](C_API.md#host-decoded-refinement)
+**Status:** partly implemented. [Host-decoded refinement](../C_API.md#host-decoded-refinement)
 decodes each compressed file once with AVFoundation for both its fingerprint and
 its embedding, with byte-identical fingerprints and identical CLAP windows for
 the same PCM. With the real CLAP model (2026-12-06), an opt-in test confirmed
@@ -51,7 +52,7 @@ Results list and sidebar bodies are not re-evaluated by refinement progress that
 
 **Status:** evaluated and rejected. CoreML was slower than CPU in every
 configuration that compiled, and the Neural Engine changed embeddings beyond
-use; see [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md).
+use; see [CLAP inference experiments](CLAP_INFERENCE_EXPERIMENTS.md).
 
 ### Problem
 `onnx_runtime.zig` creates CPU-only sessions. CLAP audio embedding is the slowest refinement queue.
@@ -65,7 +66,7 @@ Measured throughput/power change on the relevance set; recall/MRR in `core/model
 ## 4. Pack SQ8 semantic codes into blocks to remove per-row SQLite overhead
 
 **Status:** implemented in schema 19 for unfiltered queries; see
-[packed SQ8 blocks](history/SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06).
+[packed SQ8 blocks](SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06).
 Filtered queries keep the indexed row paths; the 1-bit prefilter was not needed.
 
 ### Problem
@@ -81,7 +82,7 @@ Store a derived, trigger-maintained block table (e.g. ~1,024 codes per row) and 
 
 **Status:** measured and not adopted. Batches of 4–8 windows gained at most
 about 6% per window; intra-op threads matter far more. See
-[CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md#batching-and-threads).
+[CLAP inference experiments](CLAP_INFERENCE_EXPERIMENTS.md#batching-and-threads).
 
 ### Problem
 Refinement runs one file per step for fairness. Each CLAP call evaluates a single file's windows.
@@ -139,7 +140,7 @@ A linear `[from_version] -> step` table applied in order inside one transaction.
 
 **Status:** partly implemented. Superseded functions carry compiler deprecation
 warnings naming their replacements, and the Swift checks use only the current
-forms; see [superseded entry points](C_API.md#superseded-entry-points). Removal
+forms; see [superseded entry points](../C_API.md#superseded-entry-points). Removal
 still needs an ABI-version decision and would retire `legacy_abi_test.c`.
 
 ### Problem
@@ -150,7 +151,7 @@ Before a second frontend exists, migrate Swift to the newest forms and remove su
 
 ## 10. Separate historical measurement records from current reference docs
 
-**Status:** partly implemented. [`history/`](history/README.md) holds the search
+**Status:** partly implemented. [`history/`](README.md) holds the search
 optimization results, semantic retrieval benchmark, repository audit and library
 watching validation records. Other references still mix in shorter dated
 results (for example the waveform and metadata references).
@@ -165,7 +166,7 @@ Move superseded measurements to `documentation/history/` and keep each active re
 
 **Status:** implemented. Spanish queries become English CLAP prompts; on a
 held-out 50-category ESC-50 set, Spanish nDCG@10 rose from 0.440 to 0.845
-(English 0.890). See [bilingual queries](../core/models/RELEVANCE.md#bilingual-queries-2026-12-06).
+(English 0.890). See [bilingual queries](../../core/models/RELEVANCE.md#bilingual-queries-2026-12-06).
 
 ### Problem
 Lexical vocabulary is bilingual, but the CLAP text encoder is English-only. Spanish queries get lexical results but weak semantic results, while the interface is localized in Spanish.
@@ -177,7 +178,7 @@ Map Spanish queries to English prompts before text inference (starting from `sou
 
 **Status:** implemented. Watch events rescan their directories through
 `ws_index_subtrees_v1`, with complete walks for root-level, overflow and
-recovery cases; see [subtree rescans](LIBRARY_RECONCILIATION.md#subtree-rescans).
+recovery cases; see [subtree rescans](../LIBRARY_RECONCILIATION.md#subtree-rescans).
 Catalog staging still visits every indexed row.
 
 ### Problem

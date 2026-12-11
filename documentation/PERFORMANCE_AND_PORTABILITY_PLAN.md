@@ -23,7 +23,7 @@ Keep Zig, SQLite, and native frontends. The largest opportunities are eliminatin
 
 WaveSearch is a sound-effects indexing application with a Zig core and SwiftUI macOS frontend. The goal is responsive interaction, bounded CPU/RAM/disk use, and a reusable core for macOS, Linux, and Windows—not a rewrite.
 
-**Status:** P0 A and P0 B are implemented and validated. Unchecked items are still an issue inventory, not a claim that the fixes are complete. The findings below describe the reviewed baseline.
+**Status:** P0 A and P0 B are implemented and validated. Open work is tracked only in GitHub issues: each unchecked item links the issue that owns it, and plain bullets are standing guidance rather than tasks. The findings below describe the reviewed baseline.
 
 ### Priorities
 
@@ -104,7 +104,7 @@ OS file operations and native runtime calls may be uninterruptible while inside 
 
 **Evidence:** The exact baseline processes about **2.048 GB of Float32 payload** per unrestricted million-vector, 512-dimensional query, excluding SQLite overhead. Schema 11 now scans 520-byte SQ8 codes and reads original vectors selectively using exact reranking and conservative error-bound refinement. Measured million-row synthetic retrieval improved **2.08–5.61×**, with 1.000 recall@20/@256, approximately 83 MiB query-process peak RSS, and 558 MiB added disk storage. See [measurements, tradeoffs, and reproduction](history/SEMANTIC_RETRIEVAL_BENCHMARK.md); these are not real-audio or end-to-end UI latency claims.
 
-- [ ] Avoid invalidating coherent snapshot results for unrelated embedding insertions. Connection/model/generation validation is implemented, but every generation change still rejects a completed scan.
+- [x] Avoid invalidating coherent snapshot results for unrelated embedding insertions. Connection/model/generation validation is implemented, but every generation change still rejects a completed scan. Done: a completed scan now checks only the connection and active model; embedding inserts no longer reject it.
 - [x] Reuse one bounded read-only connection for semantic scans; cancellation rolls back the read transaction and the next scan reuses the connection safely.
 - [x] Avoid an unnecessary vector-row sort and hydrate semantic result metadata in one bounded `IN` query instead of one SQLite query per result.
 - [x] Use selective vector retrieval for large collections. Evaluated SQ8 plus exact reranking against the exact baseline at up to one million vectors, measuring recall, latency, process RSS, disk overhead, and build time. Small matching sets remain exact; broad folder/duration filters now select SQ8 using a bounded population probe. Ambiguous candidates receive additional exact scoring rather than sacrificing near-duplicate recall. See [filtered measurements](history/SEMANTIC_RETRIEVAL_BENCHMARK.md#filtered-population-selection-2026-10-11).
@@ -117,7 +117,7 @@ Compact scans still do O(N×dimension) work and may need a second pass; selectiv
 
 - [x] Use operation-local resumable ID cursors for semantic and acoustic queues; existing source/model identity checks still re-enqueue changed rows.
 - [x] Persist pending work across bounded calls and process restarts, with re-enqueueing for changed files/model revisions and cleared failures. Schema 13 uses indexed derived queues; see [publication, recovery, and measured discovery work](REFINEMENT_QUEUES.md).
-- [ ] Maintain cheap progress counters and periodically reconcile them instead of recounting the entire catalog per item.
+- [x] Maintain cheap progress counters and periodically reconcile them instead of recounting the entire catalog per item. Done: schema-12 trigger-maintained `catalog_stats`, `embedding_models` and `fingerprint_algorithms` counters, reconciled by integrity checks.
 - [x] Use one-file host refinement steps so foreground admission and queue selection occur between files. Caller-selected bounded batches remain available in the core; never hold a write transaction while decoding/inferencing.
 - [x] Interleave available queues with portable 2:1:1 weighted turns and independent per-producer folder rotation. See [the step bound, cancellation limits, and checks](REFINEMENT_QUEUES.md#fair-background-scheduling); storage-sensitive tuning remains a profiling task.
 
@@ -129,7 +129,7 @@ Compact scans still do O(N×dimension) work and may need a second pass; selectiv
 - [x] Retain unchanged identities in the copied old manifest and stage full records only for new/changed files; reuse old observation flags for deletion reconciliation instead of a second seen-path table. See [space, timing, and cancellation checks](history/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
 - [x] Reuse open descriptors and cached header bytes across metadata/duration/identity extraction, retaining the existing duration parser and path identity checks.
 - [x] Extend bounded sparse discovery to every WAV scan mode, with Unicode character data, descriptive weighting and persisted technical headers. Compressed descriptive metadata remains separate work.
-- [ ] Introduce only measured, storage-sensitive concurrency: SSD, HDD, removable, and network storage have different optimal access patterns.
+- [ ] Introduce only measured, storage-sensitive concurrency: SSD, HDD, removable, and network storage have different optimal access patterns. ([#33](https://github.com/43curious/wavesearch/issues/33))
 
 Keep fast/deep indexing and unchanged-file reuse. Fast sampling reduces per-file bytes but total I/O still scales with file count.
 
@@ -139,7 +139,7 @@ Keep fast/deep indexing and unchanged-file reuse. Fast sampling reduces per-file
 
 - [x] Persist sample rate, channel count, bit depth and encoding during indexing, with an additive catalog lookup and explicit unknown fields.
 - [x] Use a bounded, source-signature-keyed host fallback cache for formats needing AVFoundation.
-- [ ] Bound metadata inspection concurrency and stop obsolete work after rows disappear.
+- [ ] Bound metadata inspection concurrency and stop obsolete work after rows disappear. ([#37](https://github.com/43curious/wavesearch/issues/37))
 - [x] Narrow observation to relevant values rather than publishing a global dictionary on every insertion.
 
 Opening source audio during scrolling should be a fallback, not the normal path.
@@ -148,22 +148,22 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 
 **Evidence:** `clap_audio.WindowReader.initFile` validates the entire float payload before selected-window reads. `decodeFingerprintFile` performs validation before rejecting unsupported long recordings. `validateFiniteFloatData` originally had no cancellation checks.
 
-- [ ] Move cheap duration/format eligibility checks before validation.
-- [ ] Fuse finiteness validation into full-timeline decoding.
-- [ ] Decide explicitly whether invalid samples outside sparse semantic windows must reject the file before removing whole-file validation.
-- [ ] Keep cancellation checks throughout validation, decoding, and resampling. Cancellation coverage overlaps B; pass elimination remains G.
+- [ ] Move cheap duration/format eligibility checks before validation. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [ ] Fuse finiteness validation into full-timeline decoding. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [ ] Decide explicitly whether invalid samples outside sparse semantic windows must reject the file before removing whole-file validation. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [ ] Keep cancellation checks throughout validation, decoding, and resampling. Cancellation coverage overlaps B; pass elimination remains G. ([#36](https://github.com/43curious/wavesearch/issues/36))
 
 ## H. Profile smaller audio/rendering improvements
 
 - [x] Cache stationary waveform geometry; update playhead/progress separately (`WaveformView`). Envelopes are equatable layers, and only the playhead line, played mask, time labels and accessibility value observe the 40 ms tick.
 - [x] Process portable waveform pushes as bucket-aligned runs rather than wide bucket division per frame; add appropriate vector reductions (`waveform.Analyzer.push`).
 - [x] Reuse bounded resampler coefficient tables; precompute PCM scales. Up to 16 rate pairs share immutable process-lifetime tables (about 2 MiB); further pairs get owned tables, so header rates cannot grow memory.
-- [ ] Reuse resampler buffers and use incremental rational phase stepping. Preserve preprocessing identity and numerical parity.
+- [ ] Reuse resampler buffers and use incremental rational phase stepping. Preserve preprocessing identity and numerical parity. ([#36](https://github.com/43curious/wavesearch/issues/36))
 - [x] Reduce redundant peak scans and high-channel-count scratch buffers in Accelerate loudness. Superseded: the Swift analyzer was removed; Zig scratch is bounded to 1,024-frame blocks.
 - [x] Avoid per-file loudness histogram setup: files shorter than one 400 ms gating block allocate no bins, and longer ones zero only the touched bin range.
-- [ ] Address acoustic candidate generation separately under I; this is a library-scaling concern, not merely a small DSP optimization.
-- [ ] Replace or migrate legacy `ws_waveform` callers: it uses fingerprint preprocessing, materializes the resampled timeline, and inherits a five-minute limit. Preserve RMS semantics for compatibility; the modern extrema analyzer is not a drop-in numerical replacement.
-- [ ] Throttle temporary clip-export cleanup instead of scanning prior exports on every request.
+- Address acoustic candidate generation separately under I; this is a library-scaling concern, not merely a small DSP optimization.
+- [ ] Replace or migrate legacy `ws_waveform` callers: it uses fingerprint preprocessing, materializes the resampled timeline, and inherits a five-minute limit. Preserve RMS semantics for compatibility; the modern extrema analyzer is not a drop-in numerical replacement. ([#44](https://github.com/43curious/wavesearch/issues/44))
+- [x] Throttle temporary clip-export cleanup instead of scanning prior exports on every request. Obsolete: selected-range exports are persistent media now, so no prior-export scan runs per request.
 
 ## I. Bound acoustic candidate generation and refinement
 
@@ -171,13 +171,13 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 
 A cap of 128 full query verifications does **not** bound posting enumeration, candidate-map memory, or refinement reference reads.
 
-- [ ] Maintain selector frequencies rather than repeatedly deriving corpus statistics.
-- [ ] Probe rare selectors first, with explicit limits on postings visited, unique candidates retained, and total work per request.
-- [ ] Maintain bounded top-K candidates before expensive verification; measure recall against the existing algorithm.
-- [ ] Fetch reference fingerprints in batches and reuse statements.
+- [x] Maintain selector frequencies rather than repeatedly deriving corpus statistics. Done: `fingerprint_df` is maintained with postings.
+- [x] Probe rare selectors first, with explicit limits on postings visited, unique candidates retained, and total work per request. Done: rare-first selectors with 32K posting and 8K candidate ceilings.
+- [ ] Maintain bounded top-K candidates before expensive verification; measure recall against the existing algorithm. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [x] Fetch reference fingerprints in batches and reuse statements. Done: `loadFingerprintBatch`.
 - [x] Bound main-connection lock hold during candidate lookup: the lock is released between selectors (at most 27 posting probes per hold), and a catalog close or reopen in the gap aborts the lookup.
-- [ ] Measure whether `ORDER BY file_id LIMIT remaining` posting reads bias recall toward older files once the posting budget runs low, before changing their order or per-probe share.
-- [ ] Review fingerprint/edge publication, currently separate transactions, for safe bounded batching and recovery. Keep decoding and comparisons outside write transactions.
+- [ ] Measure whether `ORDER BY file_id LIMIT remaining` posting reads bias recall toward older files once the posting budget runs low, before changing their order or per-probe share. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [ ] Review fingerprint/edge publication, currently separate transactions, for safe bounded batching and recovery. Keep decoding and comparisons outside write transactions. ([#36](https://github.com/43curious/wavesearch/issues/36))
 
 ## J. Treat model and database resources as explicit budgets
 
@@ -186,34 +186,34 @@ A cap of 128 full query verifications does **not** bound posting enumeration, ca
 `clap_provider.zig` has a bounded **32-entry LRU query-embedding cache** keyed by normalized text. Cache misses run under one text-inference mutex and recheck the cache inside it, so concurrent misses for the same query share one inference.
 
 - [x] Add single-flight inference: concurrent callers share one in-progress computation, with independent cancellation/lifetime rules.
-- [ ] Do not propose an unbounded or simply larger embedding cache as the primary fix.
-- [ ] Benchmark uncached inference separately from lexical retrieval and vector scanning.
+- Do not propose an unbounded or simply larger embedding cache as the primary fix.
+- [ ] Benchmark uncached inference separately from lexical retrieval and vector scanning. ([#36](https://github.com/43curious/wavesearch/issues/36))
 
 ### Session memory and threading
 
 ONNX already uses configured intra-op threads, one inter-op thread, graph optimizations, and the CPU arena. No platform execution provider is currently appended.
 
-- [ ] Measure idle, text-only, audio-only, combined-session, and post-unload resident memory.
+- [ ] Measure idle, text-only, audio-only, combined-session, and post-unload resident memory. ([#36](https://github.com/43curious/wavesearch/issues/36))
 - [x] Separate text/audio session lifetimes: the provider opens the text session at load and the audio session on first audio inference, so a search-only provider (for example on a fully refined library) never holds the audio encoder. Both close together at unload.
 - [x] Release an idle audio session without load/unload churn: a refinement step that finds no pending embedding for the model in any folder or format (host-decoded files included) closes it, at most once per refinement run; the next audio inference reopens it.
-- [ ] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering.
-- [ ] Evaluate accelerated execution providers only with latency, memory, numerical, and packaging tests—not as an assumed improvement.
+- [ ] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [ ] Evaluate accelerated execution providers only with latency, memory, numerical, and packaging tests—not as an assumed improvement. ([#36](https://github.com/43curious/wavesearch/issues/36))
 
 ### SQLite memory and contention
 
 SQLite is built with a 64 MiB default page-cache setting and uses `temp_store=MEMORY`. Actual memory depends on workload and connections. The main connection uses SQLite `FULLMUTEX` plus an application mutex; WAL does not make calls sharing that connection run in parallel. The lexical and semantic read-only readers, scan staging, index publication, duplicate verification and backup connections each have one owner or their own mutex and open with `NOMUTEX`.
 
-- [ ] Set explicit connection/cache/temp-work budgets, including independent semantic readers.
-- [ ] Measure lock hold time and busy waits before removing any synchronization.
-- [ ] Preserve WAL, foreign-key checks, source validation, and atomic publication. `synchronous=NORMAL` means per-file transactions do not necessarily imply a filesystem sync per file.
+- [ ] Set explicit connection/cache/temp-work budgets, including independent semantic readers. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [ ] Measure lock hold time and busy waits before removing any synchronization. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- Preserve WAL, foreign-key checks, source validation, and atomic publication. `synchronous=NORMAL` means per-file transactions do not necessarily imply a filesystem sync per file.
 
 ## K. Make audio semantics an explicit portable contract
 
 The Zig analyzer is the only loudness implementation. Channel count/index is used to infer LFE and surround weighting; this is not a general channel-layout contract, especially for unusual multichannel files.
 
-- [ ] Define channel layout, LFE exclusion, surround weighting, sample format, and numerical tolerances at the PCM boundary.
-- [ ] Extend differential tests across mono, stereo, unusual channel layouts, sample rates, silence, clipped/non-finite input, and chunk boundaries.
-- [ ] Preserve borrowed planar PCM buffers and bounded pushes; keep AVFoundation decoding/playback in the macOS adapter.
+- [ ] Define channel layout, LFE exclusion, surround weighting, sample format, and numerical tolerances at the PCM boundary. ([#40](https://github.com/43curious/wavesearch/issues/40))
+- [ ] Extend differential tests across mono, stereo, unusual channel layouts, sample rates, silence, clipped/non-finite input, and chunk boundaries. ([#40](https://github.com/43curious/wavesearch/issues/40))
+- Preserve borrowed planar PCM buffers and bounded pushes; keep AVFoundation decoding/playback in the macOS adapter.
 - [x] Document backend selection. Superseded: the app always uses the portable Zig analyzer.
 
 **Memory opportunities:** the Zig analyzer's per-channel scratch is bounded to 1,024-frame blocks (about 3 MiB at 256 channels). Two 120,001-bin loudness histograms reserve about 1.92 MB per analyzer, but only the touched bin range is written, and files shorter than one gating block allocate none. Reuse one filtered-channel workspace/shared energy accumulation where semantics permit, and measure setup cost on very short effects.
@@ -260,30 +260,30 @@ Keep the library in-process; no daemon, RPC protocol, web frontend, or shared GP
 
 ### Shared responsibilities
 
-- [ ] Core owns catalog/schema/migrations, indexing, query interpretation, ranking, pagination, cache identity, analysis semantics, fingerprints, embeddings, and resource budgets.
-- [ ] Extract a core request/refinement module owning priorities, cancellation, draining, retry/backoff, and cheap progress snapshots. Moving DSP alone leaves substantial behavior duplicated in every frontend.
-- [ ] Native hosts own windowing, menus, accessibility, permissions/bookmarks, file dialogs, OS mount/watch signals, playback-device integration, and native codec/acceleration adapters.
-- [ ] Hosts report power/idle/thermal/memory/availability facts; shared policy decides what work is admissible.
+- Core owns catalog/schema/migrations, indexing, query interpretation, ranking, pagination, cache identity, analysis semantics, fingerprints, embeddings, and resource budgets.
+- [ ] Extract a core request/refinement module owning priorities, cancellation, draining, retry/backoff, and cheap progress snapshots. Moving DSP alone leaves substantial behavior duplicated in every frontend. ([#39](https://github.com/43curious/wavesearch/issues/39))
+- Native hosts own windowing, menus, accessibility, permissions/bookmarks, file dialogs, OS mount/watch signals, playback-device integration, and native codec/acceleration adapters.
+- [ ] Hosts report power/idle/thermal/memory/availability facts; shared policy decides what work is admissible. ([#39](https://github.com/43curious/wavesearch/issues/39))
 
 ### Engine ownership and C interface
 
-- [ ] Replace singleton DB/provider/job state with an opaque engine handle. `db.zig` (shared by the `catalog_*.zig` modules), `clap_provider.zig`, `operations.zig`, and `cancellation.zig` hold shared process-global state today. Normally one engine serves the application, not one per window; independent engines should not cancel or close each other's work.
+- [ ] Replace singleton DB/provider/job state with an opaque engine handle. `db.zig` (shared by the `catalog_*.zig` modules), `clap_provider.zig`, `operations.zig`, and `cancellation.zig` hold shared process-global state today. Normally one engine serves the application, not one per window; independent engines should not cancel or close each other's work. ([#39](https://github.com/43curious/wavesearch/issues/39))
 - [x] Document current blocking behavior, cancellation/draining, ownership, buffer lifetimes, ABI negotiation and compiled capabilities in the [C API contract](C_API.md). Calls are synchronous and invoke no host callbacks.
-- [ ] Prefer submit/result/progress operations over exposing internal scheduler bookkeeping.
-- [ ] Replace fixed path buffers in new interfaces with length-bearing strings or immutable result handles. Existing `WSResult.path[1024]` and `name[256]` are limiting; `db.copyText` and waveform work-item/claim copies in `main_c.zig` can silently truncate paths. Define UTF-8 byte lengths, embedded-NUL rejection, and explicit insufficient-buffer errors.
-- [ ] Introduce explicitly sized IDs and operation-local errors in future interfaces. Current layouts and ABI negotiation are covered by the C API contract; thread-local errors must be copied immediately on the thread that made the failing call.
-- [ ] Add pagination/bulk metadata, C++ linkage guards and shared-library export macros.
-- [ ] Retain bounded PCM interfaces with portable WAV/AIFF and optional host/shared compressed decoders; preserve canonical semantics with platform acceleration.
+- [ ] Prefer submit/result/progress operations over exposing internal scheduler bookkeeping. ([#39](https://github.com/43curious/wavesearch/issues/39))
+- [ ] Replace fixed path buffers in new interfaces with length-bearing strings or immutable result handles. Existing `WSResult.path[1024]` and `name[256]` are limiting; `db.copyText` and waveform work-item/claim copies in `main_c.zig` can silently truncate paths. Define UTF-8 byte lengths, embedded-NUL rejection, and explicit insufficient-buffer errors. ([#44](https://github.com/43curious/wavesearch/issues/44))
+- [ ] Introduce explicitly sized IDs and operation-local errors in future interfaces. Current layouts and ABI negotiation are covered by the C API contract; thread-local errors must be copied immediately on the thread that made the failing call. ([#44](https://github.com/43curious/wavesearch/issues/44))
+- [ ] Add pagination/bulk metadata, C++ linkage guards and shared-library export macros. ([#44](https://github.com/43curious/wavesearch/issues/44))
+- Retain bounded PCM interfaces with portable WAV/AIFF and optional host/shared compressed decoders; preserve canonical semantics with platform acceleration.
 
 ### Windows and packaging
 
-- [ ] Make CLAP optional at build time. `onnx_bridge.c` currently rejects non-macOS/Linux platforms and is always compiled by `core/build.zig`.
-- [ ] First make metadata/search/waveform functionality run on Windows without CLAP.
-- [ ] Add Windows dynamic loading, synchronization, Unicode/ONNX path handling, and verified runtime installation support. `onnx_bridge.c` unconditionally includes `pthread.h`, uses `dlopen`/`dlsym`/`dlclose`, and passes a narrow `char` model path to `CreateSession`; Windows needs platform-appropriate equivalents.
-- [ ] Port benchmark tooling too: `perf.zig` unconditionally imports `sys/resource.h`, which is a separate Windows obstacle from the library.
-- [ ] Define runtime distribution per platform. The macOS App Store build must bundle/sign executable runtime code rather than download it; optional model data installation is a separate concern.
-- [ ] Package static/shared libraries and headers independently of the macOS XCFramework.
-- [ ] Run public C-interface tests on each OS, including lifecycle, cancellation, Unicode/long paths and codec behavior; cross-compilation alone is insufficient.
+- [ ] Make CLAP optional at build time. `onnx_bridge.c` currently rejects non-macOS/Linux platforms and is always compiled by `core/build.zig`. ([#38](https://github.com/43curious/wavesearch/issues/38))
+- [ ] First make metadata/search/waveform functionality run on Windows without CLAP. ([#38](https://github.com/43curious/wavesearch/issues/38))
+- [ ] Add Windows dynamic loading, synchronization, Unicode/ONNX path handling, and verified runtime installation support. `onnx_bridge.c` unconditionally includes `pthread.h`, uses `dlopen`/`dlsym`/`dlclose`, and passes a narrow `char` model path to `CreateSession`; Windows needs platform-appropriate equivalents. ([#38](https://github.com/43curious/wavesearch/issues/38))
+- [ ] Port benchmark tooling too: `perf.zig` unconditionally imports `sys/resource.h`, which is a separate Windows obstacle from the library. ([#38](https://github.com/43curious/wavesearch/issues/38))
+- [ ] Define runtime distribution per platform. The macOS App Store build must bundle/sign executable runtime code rather than download it; optional model data installation is a separate concern. ([#40](https://github.com/43curious/wavesearch/issues/40))
+- [ ] Package static/shared libraries and headers independently of the macOS XCFramework. ([#40](https://github.com/43curious/wavesearch/issues/40))
+- [ ] Run public C-interface tests on each OS, including lifecycle, cancellation, Unicode/long paths and codec behavior; cross-compilation alone is insufficient. ([#38](https://github.com/43curious/wavesearch/issues/38))
 
 ## Recommended sequence and measurement gates
 

@@ -29,7 +29,7 @@ current WaveSearch application.
   — bounded extraction, lossless repacking, exact duplicates, migration, and measurements.
 - [Durable refinement queues](REFINEMENT_QUEUES.md) — indexed semantic/acoustic
   work, publication, retries, migration, recovery, and discovery measurements.
-- [Performance and portability plan](PERFORMANCE_AND_PORTABILITY_PLAN.md) — prioritized issue inventory, responsiveness and resource recommendations, portable `libwavesearch` architecture, implementation status, and validation checklist.
+- [Performance and portability plan](PERFORMANCE_AND_PORTABILITY_PLAN.md) — review findings linked to the GitHub issues that own them, responsiveness and resource recommendations, portable `libwavesearch` architecture, implementation status, and validation checklist.
 
 - [Portable selects](PORTABLE_SELECTS.md) — catalog tags, collections, saved
   ranges, favourites migration, JSON merge and missing-reference identity rules.
@@ -41,15 +41,13 @@ current WaveSearch application.
 - [Keyboard and accessibility workflows](ACCESSIBILITY.md) — focus scopes,
   shortcut help, VoiceOver semantics, keyboard editor copies and acceptance limits.
 - [Waveform and audio preview system](WAVEFORM_AND_AUDIO_PREVIEW.md) — user
-  behavior, architecture, cache, rendering, export, failures, and validation.
+  behavior, architecture, rendering, export, failures, and validation.
 - [Native editor import acceptance](EDITOR_IMPORT_ACCEPTANCE.md) — disposable
   fixture matrix, actual timeline/media/persistence checks and clip-reference assessment.
-- [Waveform algorithm reference](WAVEFORM_ALGORITHM.md) — formulas, sparse and
-  exact stages, pseudocode-level behavior, complexity, invariants, tuning
-  constants, and extension guidance.
-- [Waveform performance and cache v10](WAVEFORM_CACHE_V10.md) — two-tier Int8
-  μ-law storage, additive ABI, resumable background generation, LRU policy,
-  signposts, migration, and benchmark gates.
+- [Waveform algorithm and cache reference](WAVEFORM_ALGORITHM.md) — formulas,
+  sparse and exact stages, Int8 μ-law tiers, complexity, invariants, storage
+  schema, C API, resumable background generation, signposts, recovery, and
+  performance gates.
 
 ## Related repository documents
 
@@ -61,8 +59,11 @@ current WaveSearch application.
 - [Signed macOS distribution](RELEASING.md) — explicit release inputs, signing,
   notarization, DMG verification, credentials and pending real-release acceptance.
 
-- [Proposed issues](PROPOSED_ISSUES.md) — GitHub-ready drafts from the
-  December 2026 efficiency and design review, with implementation status.
+- [Acoustic search](ACOUSTIC_SEARCH.md) — acoustic similarity and
+  duplicate-family behavior.
+- [Operations](OPERATIONS.md) — index recovery, backup, restore, and
+  operational behavior.
+- [Benchmarks](BENCHMARKS.md) — indexing and search performance.
 
 ## Historical records
 
@@ -77,10 +78,3 @@ The following top-level documents cover other parts of WaveSearch:
   and subsequent unreleased changes.
 - [`../AGENTS.md`](../AGENTS.md) — repository workflows and documentation
   maintenance instructions for agents.
-- [`../ACOUSTIC_SEARCH.md`](../ACOUSTIC_SEARCH.md) — acoustic similarity and
-  duplicate-family behavior.
-- [`../OPERATIONS.md`](../OPERATIONS.md) — index recovery, backup, restore, and
-  operational behavior.
-- [`../BENCHMARKS.md`](../BENCHMARKS.md) — indexing and search performance.
-- [`../WAVEFORM.md`](../WAVEFORM.md) — concise waveform design summary. The
-  document in this directory is the detailed reference.

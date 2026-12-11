@@ -1,5 +1,8 @@
 # Roadmap
 
+The original phase roadmap, complete as of 2026-12. Open work is tracked in
+GitHub issues.
+
 ## Phase 2 — Semantic hybrid search
 
 ### Dependency-free core

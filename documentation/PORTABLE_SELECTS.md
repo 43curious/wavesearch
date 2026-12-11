@@ -136,7 +136,7 @@ includes `fstat` in the file-timestamp category even when used for type/size.
 `WS_CAP_PORTABLE_SELECTS` adds owned JSON snapshots/freeing, versioned merge
 reports, one-time legacy seeding, single-file edits, explicit relinking and
 cancellable paginated catalog queries. Existing structs/signatures remain fixed.
-See [the C contract](C_API.md) and [operations](../OPERATIONS.md).
+See [the C contract](C_API.md) and [operations](OPERATIONS.md).
 `WS_CAP_SELECTS_REMOVE` additionally advertises explicit reference removal by ID.
 `WS_CAP_SELECTS_RENAME` advertises global tag/collection renaming and merging.
 

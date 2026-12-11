@@ -17,13 +17,13 @@ All scan modes discover WAV metadata with sparse chunk traversal and a shared
 fast discovery allows 256 KiB. Limit/truncation state is explicit, descriptive
 text has its own FTS field, and technical WAV/AIFF headers persist for browsing.
 Schema 16 preserves old analysis/search text and refreshes missing metadata on
-the next scan. See [metadata parsing, source checks and measurements](documentation/AUDIO_METADATA.md).
+the next scan. See [metadata parsing, source checks and measurements](AUDIO_METADATA.md).
 
 The sampling limits above describe the public content hash. A new path with
 the size of a proven old source can additionally require a complete-byte
 SHA-256 read for conservative move verification. Background analysis and native
 waveform-tier storage can establish missing proofs with one complete source
-read. See [move identities and live watching](documentation/LIBRARY_RECONCILIATION.md)
+read. See [move identities and live watching](LIBRARY_RECONCILIATION.md)
 for costs, ambiguity rules and validation limits.
 
 `ws_cancel_indexing` is lock-free and may be called from a UI thread. The scan
@@ -33,7 +33,7 @@ snapshot; semantic and acoustic derived indexes independently resume from their
 persisted pending rows. The macOS app uses `WS_INDEX_FAST`, refreshes lexical
 results immediately after publication, then refines acoustic and semantic work
 in bounded one-file steps on a single background worker, subject to the modes
-below. Schema 13 reads [durable pending indexes](documentation/REFINEMENT_QUEUES.md)
+below. Schema 13 reads [durable pending indexes](REFINEMENT_QUEUES.md)
 so new calls and reopen avoid rescanning completed files. The worker yields
 while interactive search is active and pauses under serious thermal pressure. Accuracy algorithms
 remain unchanged: full-timeline acoustic fingerprints and up to five CLAP
@@ -45,8 +45,8 @@ updates moved paths and removes missing captured IDs in the same transaction.
 The revision guard rejects competing catalog publication or reopen. Per-file
 open/stat checks remain necessary within each walk. The macOS FSEvents
 coordinator coalesces signals and walks only the changed directories, falling
-back to full-root scans; see [subtree rescans](documentation/LIBRARY_RECONCILIATION.md#subtree-rescans).
-See [staging measurements](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
+back to full-root scans; see [subtree rescans](LIBRARY_RECONCILIATION.md#subtree-rescans).
+See [staging measurements](history/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
 
 `ws_operation_status` reports active/deep/cancel state, discovered files, and
 completed/cancelled/failed operation counters. The macOS app exposes Cancel and
@@ -76,7 +76,7 @@ restore one, or run a full integrity check. Backup folders contain
 (library IDs, locations, bookmarks, and the legacy favourites mirror). Schema-18
 catalogs also retain tags, collections, saved ranges and missing source references
 in SQLite. For independent JSON import/export and identity rules, see
-[portable selects](documentation/PORTABLE_SELECTS.md). The app pauses admission and
+[portable selects](PORTABLE_SELECTS.md). The app pauses admission and
 drains playback, search, analysis, and refinement before recovery work; disk and
 core operations run off the UI thread. Restore validates the manifest and the
 core's schema contract, and saves the current catalog under
@@ -154,15 +154,15 @@ unknown. Successful rescans upgrade metadata; changed sampled-hash signs invalid
 affected analysis normally. Explicit fingerprint repacking resumes per row, and
 restore/compaction validate both blob formats before publishing. Legacy duplicate
 counts may read whole files: keep them off-main. See
-[storage/identity contracts and costs](documentation/INDEXING_STORAGE_IDENTITIES.md).
+[storage/identity contracts and costs](INDEXING_STORAGE_IDENTITIES.md).
 
 Schema 15 adds optional complete-byte move proofs. Migration retains analysis
 and leaves historical proofs unknown until a complete read establishes them.
 Schema 19 adds derived
-[packed semantic search blocks](documentation/history/SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06).
+[packed semantic search blocks](history/SEMANTIC_RETRIEVAL_BENCHMARK.md#packed-sq8-blocks-schema-19-2026-12-06).
 The current catalog uses schema 20, which drops a duplicate detailed-waveform
-LRU index; older binaries reject unsupported future schemas. See [metadata](documentation/AUDIO_METADATA.md) and
-[portable selects](documentation/PORTABLE_SELECTS.md) for later migrations. The native host persists volume UUIDs when
+LRU index; older binaries reject unsupported future schemas. See [metadata](AUDIO_METADATA.md) and
+[portable selects](PORTABLE_SELECTS.md) for later migrations. The native host persists volume UUIDs when
 available and refuses to scan a mountpoint on a different volume; explicit
 Reconnect adopts the selected volume. The core rejects root replacement during
 enumeration before publishing removals.
@@ -173,7 +173,7 @@ Install optional semantic search through **Settings → General → Optional sem
 search**, or use the CLI installer. Downloads require an explicit terms action;
 startup never starts one. Verify/repair and provider retry are separate controls,
 and lexical search remains available. Repairs retain the previous model bundle;
-see [installation, cleanup and signed-release limits](core/models/README.md).
+see [installation, cleanup and signed-release limits](../core/models/README.md).
 
 WaveSearch persists one of three producer policies under
 `ws_refinement_mode_v1`; an absent or invalid preference defaults to **Balanced**.
@@ -194,7 +194,7 @@ ready producer receives a turn within four selections. Acoustic and semantic
 producers rotate folders independently, so interleaving cannot partition
 libraries between them. This bounds queue opportunities, not wall-clock latency:
 an OS read, decoder, or model call may still finish before cancellation is
-observed. See [fair scheduling and validation](documentation/REFINEMENT_QUEUES.md#fair-background-scheduling).
+observed. See [fair scheduling and validation](REFINEMENT_QUEUES.md#fair-background-scheduling).
 
 Balanced and Complete both pause for explicit user pause, metadata scans,
 search, playback, selected waveform analysis, serious/critical thermal state,
@@ -222,4 +222,4 @@ Settings.
   full fingerprints per query.
 - Folder publication remains atomic; the filesystem manifest is staged in
   disk-backed SQLite tables until publication. The published million-row metadata benchmark in
-  `BENCHMARKS.md` is the regression gate for current scaling behavior.
+  [Benchmarks](BENCHMARKS.md) is the regression gate for current scaling behavior.

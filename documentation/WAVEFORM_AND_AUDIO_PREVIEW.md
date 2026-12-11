@@ -274,7 +274,7 @@ universal view is visible. In each 32,768-frame chunk it:
 The libwavesearch streaming analyzer performs exact bucket-run extrema, sample
 peak, cascaded Double-precision K-weighting, and segment energy with vectorized
 loops, as fast as the former Swift/vDSP analyzer it replaced (see
-[benchmarks](../BENCHMARKS.md#macos-waveform-latency-gate)). Compatible
+[benchmarks](BENCHMARKS.md#macos-waveform-latency-gate)). Compatible
 selected callers join one task. A selected request cancels an incompatible 512-only background
 pass instead of running two decoders concurrently.
 
@@ -431,7 +431,7 @@ does not store absolute source paths or redundant lower levels. Provisional or
 loudness-incomplete values cannot encode.
 
 The additive schema-v10 C ABI is documented in
-[`WAVEFORM_CACHE_V10.md`](WAVEFORM_CACHE_V10.md). Legacy waveform APIs remain
+[`WAVEFORM_CACHE_V10.md`](WAVEFORM_ALGORITHM.md). Legacy waveform APIs remain
 unchanged for binary compatibility but are not used by the product preview.
 
 ## 10. Concurrency and cancellation

@@ -43,16 +43,16 @@ Read these references when touching the corresponding behavior:
 | --- | --- |
 | Public C API, ownership, or host lifecycle | [C API contract](documentation/C_API.md) |
 | CI or build/check entry points | [Continuous integration](documentation/CI.md) |
-| Playback, waveforms, selected-range imports | [Audio preview](documentation/WAVEFORM_AND_AUDIO_PREVIEW.md); [algorithm](documentation/WAVEFORM_ALGORITHM.md); [cache](documentation/WAVEFORM_CACHE_V10.md) |
+| Playback, waveforms, selected-range imports | [Audio preview](documentation/WAVEFORM_AND_AUDIO_PREVIEW.md); [algorithm and cache](documentation/WAVEFORM_ALGORITHM.md) |
 | Native editor acceptance or import-fixture preparation | [Editor import acceptance](documentation/EDITOR_IMPORT_ACCEPTANCE.md) (opt-in helpers create persistent fixture exports) |
-| Search ranking, storage, or performance | [Search optimization records](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md); [lexical vocabulary](documentation/LEXICAL_SEARCH.md); [benchmarks](BENCHMARKS.md) |
+| Search ranking, storage, or performance | [Search optimization records](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md); [lexical vocabulary](documentation/LEXICAL_SEARCH.md); [benchmarks](documentation/BENCHMARKS.md) |
 | Audio metadata parsing or browsing headers | [Sparse metadata and cache identity](documentation/AUDIO_METADATA.md) |
-| Filesystem scans, watching, or file moves | [Reconciliation and move proofs](documentation/LIBRARY_RECONCILIATION.md); [Operations](OPERATIONS.md) |
+| Filesystem scans, watching, or file moves | [Reconciliation and move proofs](documentation/LIBRARY_RECONCILIATION.md); [Operations](documentation/OPERATIONS.md) |
 | Refinement queues, retries, or queue migration | [Durable refinement](documentation/REFINEMENT_QUEUES.md) |
 | CLAP loading, installation, preprocessing, or semantic coverage | [Model contract](core/models/README.md); [relevance acceptance](core/models/RELEVANCE.md); [coverage experiment](documentation/SEMANTIC_COVERAGE_EXPERIMENT.md) |
-| Fingerprints, duplicate families, or example search | [Acoustic search](ACOUSTIC_SEARCH.md) |
+| Fingerprints, duplicate families, or example search | [Acoustic search](documentation/ACOUSTIC_SEARCH.md) |
 | Fingerprint storage, decoding, or source hash strength | [Storage and identity](documentation/INDEXING_STORAGE_IDENTITIES.md) |
-| Database lifecycle, backups, recovery, or library moves | [Operations](OPERATIONS.md) |
+| Database lifecycle, backups, recovery, or library moves | [Operations](documentation/OPERATIONS.md) |
 | Tags, collections, favourites, or selects JSON | [Portable selects](documentation/PORTABLE_SELECTS.md) |
 | Platform boundaries, concurrency, or resource scheduling | [Performance and portability plan](documentation/PERFORMANCE_AND_PORTABILITY_PLAN.md); [fair scheduling](documentation/REFINEMENT_QUEUES.md#fair-background-scheduling) |
 | Global search activation or macOS discovery integration | [macOS integration](documentation/MACOS_INTEGRATION.md) |
@@ -60,8 +60,9 @@ Read these references when touching the corresponding behavior:
 | Release signing, notarization, DMG packaging, or hardened runtime | [Release workflow](documentation/RELEASING.md) |
 
 Use [documentation/README.md](documentation/README.md) to find further references.
-Treat unchecked roadmap/plan items as proposals, and verify historical notes
-against the implementation before relying on them.
+GitHub issues are the only tracker for open work; reference documents link the
+issue that owns an open item rather than keeping their own checklists. Verify
+historical notes against the implementation before relying on them.
 
 ## Implementation boundaries
 

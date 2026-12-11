@@ -14,13 +14,13 @@ the end of an indexing operation rather than after every file batch.
 Extraction streams bounded canonical PCM into the same v3 algorithm. Schema 14
 adds lossless grouped storage and resumable legacy repacking, plus explicit
 source strength and complete-byte duplicate verification. See
-[contracts, measurements, and compatibility](documentation/INDEXING_STORAGE_IDENTITIES.md).
+[contracts, measurements, and compatibility](INDEXING_STORAGE_IDENTITIES.md).
 
 ## Behavior
 
 - `ws_acoustic_index_pending` is resumable and invalidates changed files while
   preserving unchanged and relocated files. Schema 13 uses
-  [durable pending queues](documentation/REFINEMENT_QUEUES.md) across bounded
+  [durable pending queues](REFINEMENT_QUEUES.md) across bounded
   calls and reopen; refinement publishes fingerprints, postings, and edges in
   one transaction.
 - `ws_search_by_example` uses versioned integer confidence calibration to weight
@@ -36,7 +36,7 @@ source strength and complete-byte duplicate verification. See
   `ws_search_by_example_pcm` ABI supports finite host-decoded PCM from optional
   MP3/FLAC/AAC decoders without making codecs core dependencies. The macOS app
   also fingerprints compressed library files by decoding them once with
-  AVFoundation through [host-decoded refinement](documentation/C_API.md#host-decoded-refinement);
+  AVFoundation through [host-decoded refinement](C_API.md#host-decoded-refinement);
   the same PCM yields the same fingerprint as a WAV of it.
 
 The macOS app accepts one external audio file through the chooser or a drop

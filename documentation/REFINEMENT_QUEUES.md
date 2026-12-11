@@ -110,7 +110,7 @@ Restore rebuilds derived queues from canonical backup data before publishing the
 restored catalog. Full integrity checks verify queue completeness and identity;
 compaction also checks consistency. The current schema is 14; older binaries reject it. Use a
 compatible backup when returning to an older binary. See
-[operations and recovery](../OPERATIONS.md).
+[operations and recovery](OPERATIONS.md).
 
 ## Validation and performance scope
 
