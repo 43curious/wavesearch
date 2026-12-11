@@ -177,7 +177,7 @@ A cap of 128 full query verifications does **not** bound posting enumeration, ca
 - [x] Fetch reference fingerprints in batches and reuse statements. Done: `loadFingerprintBatch`.
 - [x] Bound main-connection lock hold during candidate lookup: the lock is released between selectors (at most 27 posting probes per hold), and a catalog close or reopen in the gap aborts the lookup.
 - [x] Measure whether `ORDER BY file_id LIMIT remaining` posting reads bias recall toward older files once the posting budget runs low, before changing their order or per-probe share. Resolved by analysis: only the one probe that reaches the posting or candidate ceiling is truncated in `file_id` order; every later probe is skipped or adds no new IDs regardless of file ID.
-- [ ] Review fingerprint/edge publication, currently separate transactions, for safe bounded batching and recovery. Keep decoding and comparisons outside write transactions. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [x] Review fingerprint/edge publication for safe bounded batching and recovery. Reviewed: `upsertFingerprintWithEdges` publishes a file's fingerprint, postings and edges in one transaction after decoding and scoring finish; batching across files would only delay publication, since host refinement already runs one file per step.
 
 ## J. Treat model and database resources as explicit budgets
 
