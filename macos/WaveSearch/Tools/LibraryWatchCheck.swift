@@ -356,6 +356,12 @@ struct LibraryWatchCheck {
         bytes[24] = 128; bytes[25] = 62
         bytes[28] = 0; bytes[29] = 125
         try bytes.write(to: new)
+        // A row that disappears before its inspection starts must not start one.
+        let hidden = Task { await metadata.loadWhileVisible(movedFile) }
+        hidden.cancel()
+        await hidden.value
+        precondition(inspections.calls == 0 && metadata.metadata(for: movedFile)?.sampleRate == 8000,
+                     "A cancelled row inspection must keep cached metadata without native work")
         metadata.load(movedFile)
         await until { metadata.metadata(for: movedFile)?.sampleRate == 16000 }
         precondition(inspections.calls == 1, "Changed source stats require native fallback until re-indexing")

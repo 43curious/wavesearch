@@ -721,7 +721,7 @@ private struct ResultRow: View {
         .padding(.vertical, 7)
         .background(isSelected ? AppTheme.accent.opacity(0.16) : Color.clear)
         .contentShape(Rectangle())
-        .task(id: file) { metadataStore.load(file) }
+        .task(id: file) { await metadataStore.loadWhileVisible(file) }
     }
 
     var body: some View {

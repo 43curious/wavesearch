@@ -139,7 +139,7 @@ Keep fast/deep indexing and unchanged-file reuse. Fast sampling reduces per-file
 
 - [x] Persist sample rate, channel count, bit depth and encoding during indexing, with an additive catalog lookup and explicit unknown fields.
 - [x] Use a bounded, source-signature-keyed host fallback cache for formats needing AVFoundation.
-- [ ] Bound metadata inspection concurrency and stop obsolete work after rows disappear. ([#37](https://github.com/43curious/wavesearch/issues/37))
+- [x] Bound metadata inspection concurrency and stop obsolete work after rows disappear. Rows run at most 32 inspections, and a row that disappears cancels its inspection before native work starts.
 - [x] Narrow observation to relevant values rather than publishing a global dictionary on every insertion.
 
 Opening source audio during scrolling should be a fallback, not the normal path.
@@ -173,7 +173,7 @@ A cap of 128 full query verifications does **not** bound posting enumeration, ca
 
 - [x] Maintain selector frequencies rather than repeatedly deriving corpus statistics. Done: `fingerprint_df` is maintained with postings.
 - [x] Probe rare selectors first, with explicit limits on postings visited, unique candidates retained, and total work per request. Done: rare-first selectors with 32K posting and 8K candidate ceilings.
-- [ ] Maintain bounded top-K candidates before expensive verification; measure recall against the existing algorithm. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [x] Maintain bounded top-K candidates before expensive verification; measure recall against the existing algorithm. Candidate IDs pass through a bounded heap before verification; the [acoustic acceptance set](ACOUSTIC_SEARCH.md) enforces precision ≥ 0.99 and source-family recall@5 ≥ 0.90.
 - [x] Fetch reference fingerprints in batches and reuse statements. Done: `loadFingerprintBatch`.
 - [x] Bound main-connection lock hold during candidate lookup: the lock is released between selectors (at most 27 posting probes per hold), and a catalog close or reopen in the gap aborts the lookup.
 - [x] Measure whether `ORDER BY file_id LIMIT remaining` posting reads bias recall toward older files once the posting budget runs low, before changing their order or per-probe share. Resolved by analysis: only the one probe that reaches the posting or candidate ceiling is truncated in `file_id` order; every later probe is skipped or adds no new IDs regardless of file ID.
@@ -196,8 +196,8 @@ ONNX already uses configured intra-op threads, one inter-op thread, graph optimi
 - [ ] Measure idle, text-only, audio-only, combined-session, and post-unload resident memory. ([#36](https://github.com/43curious/wavesearch/issues/36))
 - [x] Separate text/audio session lifetimes: the provider opens the text session at load and the audio session on first audio inference, so a search-only provider (for example on a fully refined library) never holds the audio encoder. Both close together at unload.
 - [x] Release an idle audio session without load/unload churn: a refinement step that finds no pending embedding for the model in any folder or format (host-decoded files included) closes it, at most once per refinement run; the next audio inference reopens it.
-- [ ] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering. ([#36](https://github.com/43curious/wavesearch/issues/36))
-- [ ] Evaluate accelerated execution providers only with latency, memory, numerical, and packaging tests—not as an assumed improvement. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [x] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering. Measured in [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md#batching-and-threads); the app keeps two refinement threads.
+- [x] Evaluate accelerated execution providers only with latency, memory, numerical, and packaging tests—not as an assumed improvement. CoreML was evaluated in [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md) and not adopted.
 
 ### SQLite memory and contention
 

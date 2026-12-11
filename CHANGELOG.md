@@ -76,6 +76,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- A result row that scrolls out of view cancels its metadata inspection
+  before an AVFoundation fallback starts, keeping previously cached values,
+  instead of finishing work for a row nobody sees (#37).
 - CLAP window preprocessing reuses one decode buffer per file instead of
   allocating about 2 MB per window, and resampling steps source positions
   exactly instead of dividing 128-bit integers per output sample. Output is
