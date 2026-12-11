@@ -203,7 +203,7 @@ ONNX already uses configured intra-op threads, one inter-op thread, graph optimi
 
 SQLite is built with a 64 MiB default page-cache setting and uses `temp_store=MEMORY`. Actual memory depends on workload and connections. The main connection uses SQLite `FULLMUTEX` plus an application mutex; WAL does not make calls sharing that connection run in parallel. The lexical and semantic read-only readers, scan staging, index publication, duplicate verification and backup connections each have one owner or their own mutex and open with `NOMUTEX`.
 
-- [ ] Set explicit connection/cache/temp-work budgets, including independent semantic readers. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [x] Set explicit connection/cache/temp-work budgets, including independent semantic readers. Each connection sets its own: 8 MiB for the main and stage catalogs, 16 MiB for semantic and lexical readers, 2 MiB for scan manifests and short-lived readers, plus 2 MiB temp caches.
 - [ ] Measure lock hold time and busy waits before removing any synchronization. ([#36](https://github.com/43curious/wavesearch/issues/36))
 - Preserve WAL, foreign-key checks, source validation, and atomic publication. `synchronous=NORMAL` means per-file transactions do not necessarily imply a filesystem sync per file.
 
