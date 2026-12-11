@@ -55,6 +55,18 @@ nonisolated struct LibraryBackend: Sendable {
         scanLive(id: $0, path: $1, deep: $2, rescan: $3, favourites: $4, selectedID: $5)
     }
 
+    /// Parallel inspection helps SSDs and hurts hard drives, which seek between
+    /// the concurrent reads. An Apple silicon Mac's internal storage is always
+    /// solid state; external, network and Intel internal volumes stay serial.
+    private static func servesParallelReads(_ path: String) -> Bool {
+        #if arch(arm64)
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeIsInternalKey, .volumeIsLocalKey])
+        return values?.volumeIsInternal == true && values?.volumeIsLocal == true
+        #else
+        return false
+        #endif
+    }
+
     private static func scanLive(id: Int32, path: String, deep: Bool, rescan: LibraryRescan, favourites: [String], selectedID: Int?) -> LibraryScanResult {
         var references: [String: Int32] = [:]
         let prefix = path.hasSuffix("/") ? path : path + "/"
@@ -64,7 +76,8 @@ nonisolated struct LibraryBackend: Sendable {
                 references[favourite] = row.file_id
             }
         }
-        let flags = deep ? UInt32(WS_INDEX_DEEP) : UInt32(WS_INDEX_FAST)
+        var flags = deep ? UInt32(WS_INDEX_DEEP) : UInt32(WS_INDEX_FAST)
+        if servesParallelReads(path) { flags |= UInt32(WS_INDEX_PARALLEL) }
         guard !Task.isCancelled else { return .init(result: -1, count: 0, error: "Cancelled") }
         let code: Int32
         if case .subtrees(let subtrees) = rescan, !deep {

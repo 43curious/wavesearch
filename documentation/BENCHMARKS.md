@@ -23,6 +23,15 @@ UI publication and controlled cold/removable storage as separate acceptance gate
 The opt-in script accepts a fourth distribution argument (`all`, `uniform`,
 `clustered` or `dense`) and honors `ZIG`; normal checks only compile the harness.
 
+## Parallel scan inspection
+
+`WS_INDEX_PARALLEL` cut a 10,000-file first scan from 9.2–22.0 s to 2.6–2.8 s
+with four workers on one host whose per-open cost was unusually high; unchanged
+rescans stayed at 55–59 ms. See the
+[dated record and its limits](history/SEARCH_OPTIMIZATION_RESULTS.md#parallel-scan-inspection-2026-12-11).
+Reproduce with `zig build optimization-bench -Doptimize=safe -- scan /tmp/ws-scan.sqlite 10000 4`
+from `core/`; the last argument is the worker count.
+
 ## Audio metadata (schema 16)
 
 The [schema-16 metadata follow-up](AUDIO_METADATA.md#validation-and-measurements)

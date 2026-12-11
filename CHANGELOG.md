@@ -8,6 +8,12 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Scans of libraries on internal Apple silicon storage open, read metadata from
+  and hash changed files on four worker threads (`WS_INDEX_PARALLEL`,
+  `WS_CAP_PARALLEL_SCAN`). A 10,000-file first scan fell from 9–22 s to about
+  2.7 s on a host with slow file opens. The walk and staging stay on one
+  thread, publication is unchanged, and external, network and Intel volumes
+  scan serially as before (#33).
 - Sony Wave64 (`.w64`) files are indexed with their `bext`, `iXML`, `LIST` and
   ID3 metadata, duration and technical headers, and decoded by the core for
   fingerprints, semantic embeddings and search-by-example (#34).
@@ -217,6 +223,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- The `stage` optimization benchmark gives its synthetic rows a current
+  identity and metadata row again, so unchanged rows are retained instead of
+  failing with `StageRegression`.
 - The header status button no longer disappears when a search defers an
   automatic library rescan. The rescan's message now returns to the refinement
   status after it expires instead of being blanked (#37).

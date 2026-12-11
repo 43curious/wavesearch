@@ -15,7 +15,9 @@ pub fn main(init: std.process.Init) !void {
     const mode = args.next() orelse return error.MissingMode;
     const path = args.next() orelse return error.MissingPath;
     const count = try std.fmt.parseInt(usize, args.next() orelse "10000", 10);
-    if (args.next() != null or count == 0 or count > std.math.maxInt(i32)) return error.InvalidArguments;
+    // Only `scan` reads the optional worker count.
+    const workers = try std.fmt.parseInt(u8, args.next() orelse "1", 10);
+    if (args.next() != null or count == 0 or count > std.math.maxInt(i32) or workers == 0) return error.InvalidArguments;
     var threaded: std.Io.Threaded = .init(allocator, .{});
     defer threaded.deinit();
     const io = threaded.io();
@@ -51,7 +53,7 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, mode, "trigram-detail")) return trigramDetailBench(path, count);
     if (std.mem.eql(u8, mode, "fingerprint-file")) return fingerprintFileBench(io, path, count);
     if (std.mem.eql(u8, mode, "metadata-scan")) return metadataScanBench(io, path, count);
-    if (std.mem.eql(u8, mode, "scan")) return scanBench(io, path, count);
+    if (std.mem.eql(u8, mode, "scan")) return scanBench(io, path, count, workers);
     if (std.mem.eql(u8, mode, "stage")) return stageBench(io, path, count);
     if (std.mem.eql(u8, mode, "index-contention")) return indexContentionBench(io, count);
     if (std.mem.eql(u8, mode, "quality")) {
@@ -375,7 +377,7 @@ fn trigramDetailBench(path: []const u8, count: usize) !void {
     std.debug.print("full_phrase_matches={d} reduced_detail_error={s}\n", .{ full, db.c.sqlite3_errmsg(h) });
 }
 
-fn scanBench(io: std.Io, path: []const u8, count: usize) !void {
+fn scanBench(io: std.Io, path: []const u8, count: usize, workers: u8) !void {
     const directory = try std.fmt.allocPrint(allocator, "{s}.audio", .{path});
     defer allocator.free(directory);
     try std.Io.Dir.cwd().createDir(io, directory, .default_dir);
@@ -400,10 +402,10 @@ fn scanBench(io: std.Io, path: []const u8, count: usize) !void {
     const absolute = try std.Io.Dir.cwd().realPathFileAlloc(io, directory, allocator);
     defer allocator.free(absolute);
     var start = std.Io.Clock.awake.now(io);
-    try search.indexFolderWithOptions(allocator, 1, absolute, .{ .fast = true });
-    std.debug.print("scan_count={d} first_scan_ms={d:.3}\n", .{ count, perf.milliseconds(elapsed(io, start)) });
+    try search.indexFolderWithOptions(allocator, 1, absolute, .{ .fast = true, .workers = workers });
+    std.debug.print("scan_count={d} workers={d} first_scan_ms={d:.3}\n", .{ count, workers, perf.milliseconds(elapsed(io, start)) });
     start = std.Io.Clock.awake.now(io);
-    try search.indexFolderWithOptions(allocator, 1, absolute, .{ .fast = true });
+    try search.indexFolderWithOptions(allocator, 1, absolute, .{ .fast = true, .workers = workers });
     if (try db.countForFolder(1) != count) return error.ScanRegression;
     std.debug.print("unchanged_scan_ms={d:.3} peak_rss_bytes={d}\n", .{ perf.milliseconds(elapsed(io, start)), perf.peakRssBytes() });
 }
@@ -422,7 +424,8 @@ fn stageBench(io: std.Io, path: []const u8, count: usize) !void {
         const relative = try std.fmt.allocPrint(allocator, "Ambiences and Impacts/Session-{d:0>8}/impact-{d:0>8}.wav", .{ i, i });
         errdefer allocator.free(relative);
         const full = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, relative });
-        row.* = .{ .path = full, .relative_path = relative, .name = std.fs.path.basename(relative), .search_text = "impact field recording", .duration_ms = 1000, .content_hash = @intCast(i + 1), .file_size = 2000, .mtime_ns = 1 };
+        // Retention needs a current identity and metadata row, as real scans record.
+        row.* = .{ .path = full, .relative_path = relative, .name = std.fs.path.basename(relative), .search_text = "impact field recording", .duration_ms = 1000, .content_hash = @intCast(i + 1), .file_size = 2000, .mtime_ns = 1, .identity_kind = .sampled, .hash_algorithm = .wyhash_size_le64_v1, .metadata = .{} };
         initialized += 1;
     }
     try db.applyFolderIndex(1, rows);

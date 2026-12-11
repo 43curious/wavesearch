@@ -8,6 +8,7 @@ const ucs = @import("ucs.zig");
 const wav_metadata = @import("wav_metadata.zig");
 const clap_audio = @import("clap_audio.zig");
 const audio_file = @import("audio_file.zig");
+const scan_inspect = @import("scan_inspect.zig");
 const semantic = @import("semantic.zig");
 const vector = @import("vector.zig");
 const ranking = @import("ranking.zig");
@@ -30,6 +31,10 @@ pub const IndexOptions = struct {
     /// elsewhere keep their indexed rows, as if a full walk found them
     /// unchanged. Validate with `normalizeSubtrees`.
     subtrees: []const []const u8 = &.{},
+    /// Threads inspecting changed files concurrently; 1 keeps the scan on
+    /// the calling thread. Raise only for storage that serves parallel reads
+    /// well (SSDs); it multiplies concurrent random reads on a hard drive.
+    workers: u8 = 1,
 };
 
 /// Sorts relative directories and drops those nested in another. Rejects
@@ -114,12 +119,11 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
 const ScanBuffers = struct {
     full_path: std.ArrayList(u8) = .empty,
     relative: std.ArrayList(u8) = .empty,
-    text: std.ArrayList(u8) = .empty,
-    description: std.ArrayList(u8) = .empty,
-    prefix: std.ArrayList(u8) = .empty,
+    inspect: scan_inspect.Buffers = .{},
 
     fn deinit(self: *ScanBuffers, allocator: std.mem.Allocator) void {
-        inline for (.{ &self.full_path, &self.relative, &self.text, &self.description, &self.prefix }) |list| list.deinit(allocator);
+        inline for (.{ &self.full_path, &self.relative }) |list| list.deinit(allocator);
+        self.inspect.deinit(allocator);
     }
 };
 
@@ -155,10 +159,14 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
     var walker = try dir.walk(allocator);
     defer walker.deinit();
     const full_path = &buffers.full_path;
-    const text = &buffers.text;
-    const description = &buffers.description;
-    const prefix = &buffers.prefix;
     const relative = &buffers.relative;
+    // Byte counters are per thread, so measured scans stay on this thread.
+    var pool_storage: scan_inspect.Pool = undefined;
+    const pool: ?*scan_inspect.Pool = if (options.workers > 1 and audio_file.bytes_read == null) blk: {
+        try pool_storage.start(allocator, io, options, options.workers);
+        break :blk &pool_storage;
+    } else null;
+    defer if (pool) |workers| workers.deinit();
 
     while (true) {
         if (options.cancel) |token| if (token.load(.acquire)) return error.Cancelled;
@@ -199,101 +207,21 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
             if (try stage.retainIfUnchanged(relative_path, pre_size, pre_mtime)) continue;
             break :blk st;
         } else null;
-
-        var file = try std.Io.Dir.openFileAbsolute(io, full_path.items, .{});
-        defer file.close(io);
-        const stat = try file.stat(io);
-        const file_size: i64 = @intCast(@min(stat.size, @as(u64, std.math.maxInt(i64))));
-        const mtime_ns: i64 = @intCast(stat.mtime.nanoseconds);
-        if (pre_stat == null) {
-            if (options.discovered) |counter| _ = counter.fetchAdd(1, .monotonic);
-        } else if (stat.inode != pre_stat.?.inode or stat.size != pre_stat.?.size or stat.mtime.nanoseconds != pre_stat.?.mtime.nanoseconds) {
-            return error.FileChangedDuringScan;
-        }
-
-        text.clearRetainingCapacity();
-        try appendNormalizedPathText(allocator, text, relative_path);
-        const prefix_limit: u64 = FAST_HASH_BLOCK_SIZE;
-        try prefix.resize(allocator, @intCast(@min(stat.size, prefix_limit)));
-        if (try file.readPositionalAll(io, prefix.items, 0) != prefix.items.len) return error.FileChangedDuringScan;
-        if (audio_file.bytes_read) |counter| counter.* += prefix.items.len;
-        const reader = audio_file.Reader{ .handle = &file, .io = io, .size = stat.size, .prefix = prefix.items, .cancel = options.cancel };
-        description.clearRetainingCapacity();
-        var metadata = wav_metadata.Technical{};
-        var embedded_ucs: ?u32 = null;
-        const compressed_format: compressed_metadata.Format = if (format.metadata == .mp3) .mp3 else .sniff;
-        var wav_chunks_found: wav_chunks.AudioChunks = .{};
-        if (format.metadata == .wav_chunks) {
-            metadata.limited = wav_metadata.readWithCategory(allocator, text, description, &embedded_ucs, &wav_chunks_found, reader, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET, options.cancel) catch |err| switch (err) {
-                error.TruncatedMetadata, error.MalformedMetadata => true,
-                else => return err,
-            };
-        } else {
-            metadata.limited = compressed_metadata.readWithCategory(allocator, text, description, &embedded_ucs, reader, compressed_format, if (options.fast) wav_metadata.FAST_BUDGET else wav_metadata.NORMAL_BUDGET) catch |err| switch (err) {
-                error.TruncatedMetadata, error.MalformedMetadata => true,
-                else => return err,
-            };
-        }
-        const resolved_ucs = ucs.fromFilename(entry.basename) orelse embedded_ucs;
-        if (resolved_ucs) |index| {
-            const category = ucs.entries[index];
-            try wav_metadata.clean(allocator, text, category.category);
-            try wav_metadata.clean(allocator, text, category.subcategory);
-            try wav_metadata.clean(allocator, description, category.category);
-            try wav_metadata.clean(allocator, description, category.subcategory);
-        }
-        var duration_ms: i32 = 0;
-        if (format.core_decoded) {
-            const header = if (clap_audio.headerInfoFromChunks(reader, wav_chunks_found) catch null) |found| found else clap_audio.headerInfo(reader);
-            if (header) |info| {
-                duration_ms = info.duration_ms;
-                metadata.channels = info.channels;
-                metadata.sample_rate = info.sample_rate;
-                metadata.bit_depth = info.bit_depth;
-                metadata.encoding = info.encoding;
-            } else |err| {
-                if (err == error.Cancelled) return err;
-                if (err == error.MetadataReadLimit) metadata.limited = true;
-            }
-        } else if (compressed_metadata.headerInfo(reader, compressed_format) catch |err| switch (err) {
-            error.Cancelled => return err,
-            else => null,
-        }) |info| {
-            duration_ms = info.duration_ms;
-            metadata.channels = info.channels;
-            metadata.sample_rate = info.sample_rate;
-            metadata.bit_depth = info.bit_depth;
-            metadata.encoding = info.encoding;
-        }
-        var identity = try file_identity.compute(reader, if (options.deep) .deep else if (options.fast) .fast else .normal, file_size, mtime_ns, options.cancel);
-        if (identity.sha256 == null and try stage.hasMoveCandidate(relative_path, file_size)) {
-            const complete = try file_identity.compute(reader, .deep, file_size, mtime_ns, options.cancel);
-            identity.sha256 = complete.sha256;
-        }
-        // Reusing a descriptor must not hide a file replaced at its path
-        // while we inspected it, even if its size and mtime were preserved.
-        const current = std.Io.Dir.cwd().statFile(io, full_path.items, .{}) catch return error.FileChangedDuringScan;
-        if (current.inode != stat.inode or current.size != stat.size or
-            current.mtime.nanoseconds != stat.mtime.nanoseconds or
-            current.ctime.nanoseconds != stat.ctime.nanoseconds) return error.FileChangedDuringScan;
-
-        try stage.append(.{
-            .path = full_path.items,
+        const job: scan_inspect.Job = .{
+            .full_path = full_path.items,
             .relative_path = relative_path,
-            .name = entry.basename,
-            .search_text = text.items,
-            .description = description.items,
-            .metadata = metadata,
-            .ucs_id = resolved_ucs,
-            .duration_ms = duration_ms,
-            .content_hash = identity.value,
-            .identity_kind = identity.kind,
-            .hash_algorithm = identity.algorithm,
-            .sha256 = identity.sha256,
-            .file_size = file_size,
-            .mtime_ns = mtime_ns,
-        });
+            .format = format,
+            .pre_stat = pre_stat,
+            // A deep identity always carries its complete-byte digest.
+            .move_proof = if (pre_stat) |st| try stage.hasMoveCandidate(relative_path, @intCast(@min(st.size, @as(u64, std.math.maxInt(i64))))) else false,
+        };
+        if (pool) |workers| {
+            try workers.submit(stage, job);
+        } else {
+            try stage.append(try scan_inspect.inspect(allocator, io, job, options, &buffers.inspect));
+        }
     }
+    if (pool) |workers| try workers.finish(stage);
 }
 
 pub const QueryBuf = text_mod.QueryBuf;
@@ -1201,7 +1129,7 @@ fn zSlice(buf: []const u8) []const u8 {
     return buf[0..(std.mem.indexOfScalar(u8, buf, 0) orelse buf.len)];
 }
 
-fn appendNormalizedPathText(allocator: std.mem.Allocator, out: *std.ArrayList(u8), path: []const u8) !void {
+pub fn appendNormalizedPathText(allocator: std.mem.Allocator, out: *std.ArrayList(u8), path: []const u8) !void {
     var prev: u8 = 0;
     var last_was_space = true;
     for (path) |raw| {

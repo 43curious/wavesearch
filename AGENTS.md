@@ -87,6 +87,9 @@ historical notes against the implementation before relying on them.
   walks on lost, root-level or ambiguous events. Transfer
   individual file identity only with unambiguous complete-byte proof. Stop/drain
   native watches before library teardown and keep missing-volume scans safe.
+  Parallel scans (`WS_INDEX_PARALLEL`) only inspect files on workers
+  (`core/src/scan_inspect.zig`); the walk thread alone touches `IndexStage`.
+  Enable them only for storage that serves concurrent reads well.
 - Native host workers can have small stacks. Use heap sort for large records
   containing paths or inline probe arrays, and allow for Linux pthread TLS. See the
   [stack budget](documentation/INDEXING_STORAGE_IDENTITIES.md#small-worker-stacks).

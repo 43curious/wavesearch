@@ -129,7 +129,7 @@ Compact scans still do O(N×dimension) work and may need a second pass; selectiv
 - [x] Retain unchanged identities in the copied old manifest and stage full records only for new/changed files; reuse old observation flags for deletion reconciliation instead of a second seen-path table. See [space, timing, and cancellation checks](history/SEARCH_OPTIMIZATION_RESULTS.md#compact-scan-staging-and-filtered-retrieval-2026-10-11).
 - [x] Reuse open descriptors and cached header bytes across metadata/duration/identity extraction, retaining the existing duration parser and path identity checks.
 - [x] Extend bounded sparse discovery to every WAV scan mode, with Unicode character data, descriptive weighting and persisted technical headers. Compressed descriptive metadata remains separate work.
-- [ ] Introduce only measured, storage-sensitive concurrency: SSD, HDD, removable, and network storage have different optimal access patterns. ([#33](https://github.com/43curious/wavesearch/issues/33))
+- [x] Introduce only measured, storage-sensitive concurrency: SSD, HDD, removable, and network storage have different optimal access patterns. `WS_INDEX_PARALLEL` inspects changed files on four workers; the macOS app sets it only for internal Apple silicon volumes. See [the measurement](history/SEARCH_OPTIMIZATION_RESULTS.md#parallel-scan-inspection-2026-12-11).
 
 Keep fast/deep indexing and unchanged-file reuse. Fast sampling reduces per-file bytes but total I/O still scales with file count.
 

@@ -45,7 +45,12 @@ only given relative directories and publishes like `ws_index_folder_ex`; see
 `ws_refinement_status_v1` snapshot. `WS_CAP_CORE_FORMATS` adds
 `ws_core_decodes_path`, which tells hosts whether the core decodes a file
 itself or needs host-decoded PCM, from the core's single format table
-(`core/src/audio_formats.zig`).
+(`core/src/audio_formats.zig`). `WS_CAP_PARALLEL_SCAN` adds the
+`WS_INDEX_PARALLEL` flag for `ws_index_folder_ex` and `ws_index_subtrees_v1`:
+four worker threads open, read metadata from and hash changed files while the
+calling thread walks and stages, and publication is unchanged. Hosts set it
+only for storage that serves concurrent reads well; the macOS app uses it for
+internal volumes on Apple silicon.
 
 Additive functions and capability bits retain the ABI version. Existing function
 signatures, struct layouts, capability-bit assignments and ownership semantics

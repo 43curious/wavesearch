@@ -15,6 +15,7 @@ const writeWav = support.writeWav;
 const openFixture = support.openFixture;
 const rawScalar = support.rawScalar;
 const rawExec = support.rawExec;
+const rawText = support.rawText;
 
 test "fast sparse WAV metadata finds LIST chunks after audio data" {
     var fixture = try Fixture.init();
@@ -1257,4 +1258,61 @@ test "BWF origination date, time and numeric references stay out of search text"
     try std.testing.expectEqualStrings("worded.wav", std.mem.sliceTo(&rows[0].name, 0));
     for ([_][]const u8{ "2031", "05:42", "0123456789ABCDEF42" }) |noise|
         try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, noise, 1, &rows, rows.len));
+}
+
+test "parallel scan inspection publishes the same catalog as a serial scan" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    for (0..7) |folder| {
+        const name = try std.fmt.allocPrint(allocator, "reel {d}", .{folder});
+        defer allocator.free(name);
+        try fixture.tmp.dir.createDir(io, name, .default_dir);
+    }
+    for (0..6) |folder| for (0..8) |take| {
+        const name = try std.fmt.allocPrint(allocator, "reel {d}/take {d}.wav", .{ folder, take });
+        defer allocator.free(name);
+        try writeWav(fixture.tmp.dir, name, @intCast(50 + folder * 10 + take), @intCast(folder * 8 + take));
+    };
+    const serial_db = try fixture.path("serial.sqlite");
+    defer allocator.free(serial_db);
+    const parallel_db = try fixture.path("parallel.sqlite");
+    defer allocator.free(parallel_db);
+    // IDs, identities, technical metadata and search text must all match.
+    const catalog =
+        "SELECT group_concat(row, char(10)) FROM (SELECT f.id||'|'||f.relative_path||'|'||f.content_hash||'|'||f.identity_kind||'|'||f.duration_ms||'|'||f.search_text||'|'||coalesce(f.description,'')||'|'||coalesce(m.sample_rate,'')||'|'||coalesce(m.channels,'') AS row " ++
+        "FROM files f LEFT JOIN file_audio_metadata m ON m.file_id=f.id ORDER BY f.id)";
+    for (0..2) |round| {
+        if (round == 1) {
+            // Changed, removed and added files exercise retention beside inspection.
+            try writeWav(fixture.tmp.dir, "reel 0/take 0.wav", 400, 99);
+            try writeWav(fixture.tmp.dir, "reel 3/take 5.wav", 300, 98);
+            try fixture.tmp.dir.deleteFile(io, "reel 1/take 2.wav");
+            try fixture.tmp.dir.deleteFile(io, "reel 5/take 7.wav");
+            try writeWav(fixture.tmp.dir, "reel 6/new take.wav", 120, 97);
+        }
+        for ([_][]const u8{ serial_db, parallel_db }, [_]u8{ 1, 4 }) |path, workers| {
+            try db.open(allocator, path);
+            defer db.close();
+            try search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .workers = workers });
+        }
+        const serial = try rawText(serial_db, catalog);
+        defer allocator.free(serial);
+        const parallel = try rawText(parallel_db, catalog);
+        defer allocator.free(parallel);
+        try std.testing.expectEqual(@as(usize, if (round == 0) 48 else 47), std.mem.count(u8, serial, "\n") + 1);
+        try std.testing.expectEqualStrings(serial, parallel);
+    }
+    // A worker's failure aborts the scan and leaves the published catalog.
+    if (@import("builtin").os.tag == .windows) return;
+    try writeWav(fixture.tmp.dir, "reel 2/locked.wav", 90, 7);
+    const locked = try fixture.path("reel 2/locked.wav");
+    defer allocator.free(locked);
+    const locked_z = try allocator.dupeSentinel(u8, locked, 0);
+    defer allocator.free(locked_z);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chmod(locked_z.ptr, 0));
+    defer _ = std.c.chmod(locked_z.ptr, 0o644);
+    try db.open(allocator, parallel_db);
+    defer db.close();
+    try std.testing.expectError(error.AccessDenied, search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .workers = 4 }));
+    try std.testing.expectEqual(47, try db.countForFolder(1));
 }

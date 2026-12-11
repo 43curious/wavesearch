@@ -61,7 +61,7 @@ pub export fn ws_capabilities() u64 {
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
         c.WS_CAP_EXTERNAL_SEMANTIC | c.WS_CAP_CLAP |
-        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS;
+        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -222,9 +222,12 @@ pub export fn ws_refinement_status_v1(out: ?*@import("c").WSRefinementStatus) c_
 
 pub const WS_INDEX_DEEP: u32 = 1;
 pub const WS_INDEX_FAST: u32 = 2;
+pub const WS_INDEX_PARALLEL: u32 = 4;
+/// Workers behind `WS_INDEX_PARALLEL`; measured in BENCHMARKS.md.
+const PARALLEL_SCAN_WORKERS = 4;
 
 pub export fn ws_index_folder_ex(folder_id: c_int, path: ?[*:0]const u8, flags: u32) c_int {
-    if (flags & ~(WS_INDEX_DEEP | WS_INDEX_FAST) != 0 or flags & (WS_INDEX_DEEP | WS_INDEX_FAST) == (WS_INDEX_DEEP | WS_INDEX_FAST)) {
+    if (flags & ~(WS_INDEX_DEEP | WS_INDEX_FAST | WS_INDEX_PARALLEL) != 0 or flags & (WS_INDEX_DEEP | WS_INDEX_FAST) == (WS_INDEX_DEEP | WS_INDEX_FAST)) {
         setLastErrorMessage("InvalidIndexFlags");
         return -1;
     }
@@ -233,7 +236,7 @@ pub export fn ws_index_folder_ex(folder_id: c_int, path: ?[*:0]const u8, flags: 
 
 /// Rescans only `relative_dirs` below `path`; see `WS_CAP_SUBTREE_SCAN`.
 pub export fn ws_index_subtrees_v1(folder_id: c_int, path: ?[*:0]const u8, relative_dirs: ?[*]const ?[*:0]const u8, count: u32, flags: u32) c_int {
-    if (flags & ~WS_INDEX_FAST != 0) {
+    if (flags & ~(WS_INDEX_FAST | WS_INDEX_PARALLEL) != 0) {
         setLastErrorMessage("InvalidIndexFlags");
         return -1;
     }
@@ -283,6 +286,7 @@ fn indexFolderWithSubtrees(folder_id: c_int, path: ?[*:0]const u8, flags: u32, s
         .cancel = operations.cancelToken(),
         .discovered = operations.discoveredCounter(),
         .subtrees = subtrees,
+        .workers = if (flags & WS_INDEX_PARALLEL != 0) PARALLEL_SCAN_WORKERS else 1,
     });
     operations.finish(operation_result);
     operation_result catch |err| {

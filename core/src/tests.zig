@@ -666,7 +666,9 @@ test "fast index mode uses deterministic bounded sample regions and rejects conf
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_index_folder_ex(61, root_z.ptr, main_c.WS_INDEX_DEEP));
     try std.testing.expect((try db.inspectFile("instant-impact.wav")).?.content_hash > 0);
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_index_folder_ex(61, root_z.ptr, main_c.WS_INDEX_FAST | main_c.WS_INDEX_DEEP));
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_index_folder_ex(61, root_z.ptr, 4));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_index_folder_ex(61, root_z.ptr, main_c.WS_INDEX_FAST | main_c.WS_INDEX_PARALLEL));
+    try std.testing.expect(main_c.ws_capabilities() & abi_c.WS_CAP_PARALLEL_SCAN != 0);
+    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_index_folder_ex(61, root_z.ptr, 8));
 }
 
 test "removing a folder cascades FTS embeddings and failures atomically" {

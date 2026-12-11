@@ -155,6 +155,21 @@ pub fn rawScalar(path: []const u8, sql: [*:0]const u8) !i64 {
     return c.sqlite3_column_int64(stmt, 0);
 }
 
+/// The first column of the first row as owned text.
+pub fn rawText(path: []const u8, sql: [*:0]const u8) ![]u8 {
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(path_z);
+    var handle: ?*c.sqlite3 = null;
+    if (c.sqlite3_open(path_z.ptr, &handle) != c.SQLITE_OK) return error.RawOpenFailed;
+    defer _ = c.sqlite3_close(handle);
+    var stmt: ?*c.sqlite3_stmt = null;
+    if (c.sqlite3_prepare_v2(handle, sql, -1, &stmt, null) != c.SQLITE_OK) return error.RawPrepareFailed;
+    defer _ = c.sqlite3_finalize(stmt);
+    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.RawStepFailed;
+    const text = c.sqlite3_column_text(stmt, 0) orelse return allocator.alloc(u8, 0);
+    return allocator.dupe(u8, std.mem.span(text));
+}
+
 pub fn rawExec(path: []const u8, sql: [*:0]const u8) !void {
     const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);

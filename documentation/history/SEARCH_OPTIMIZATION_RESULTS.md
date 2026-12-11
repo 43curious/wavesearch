@@ -228,3 +228,26 @@ dense near-duplicates, exact scores/order, cancellation, compact retained
 analysis, mixed additions/changes/removals, root relocation, duplicate
 observations, and rollback during retained path publication. Optional real-CLAP
 and storage-dependent acceptance remain separate from these synthetic checks.
+
+## Parallel scan inspection (2026-12-11)
+
+Issue [#33](https://github.com/43curious/wavesearch/issues/33). Apple silicon,
+18 cores, macOS 27.2, internal SSD, Zig 0.17.0 ReleaseSafe. The `scan` mode of
+`optimization-bench` writes 10,000 fresh 46-byte WAV files and scans them in
+fast mode, then rescans them unchanged.
+
+| Workers | First scan | Unchanged rescan |
+| ---: | ---: | ---: |
+| 1 | 9,218 ms; 21,956 ms on a repeat | 55 ms |
+| 2 | 8,838 ms | 57 ms |
+| 4 | 2,762 ms; 2,621 ms on a repeat | 56–57 ms |
+| 8 | 1,817 ms | 59 ms |
+
+A sampled serial scan spent 1,242 of 1,251 samples in `openat`. Opening an
+existing file cost 190–660 µs on this host, far above an ordinary macOS open,
+which points to on-access file inspection by other software. With four threads
+a raw open loop fell to 88 µs per file. The speedup here therefore mostly
+measures open latency hidden by concurrency. On a host with cheap opens, the
+gain comes from overlapping metadata parsing and hashing of larger files,
+which this synthetic corpus does not exercise. Hard drives, network and
+removable storage were not measured; they stay serial in the macOS app.

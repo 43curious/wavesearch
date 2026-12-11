@@ -29,6 +29,7 @@ extern "C" {
 #define WS_CAP_SUBTREE_SCAN      (UINT64_C(1) << 14)
 #define WS_CAP_REFINEMENT_POLICY (UINT64_C(1) << 15)
 #define WS_CAP_CORE_FORMATS      (UINT64_C(1) << 16)
+#define WS_CAP_PARALLEL_SCAN     (UINT64_C(1) << 17)
 // Allocation-free, thread-safe, valid before init and after deinit. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -214,6 +215,10 @@ typedef struct {
 // Fast searchable snapshot: bounded content sampling instead of full reads for
 // ordinary sound-effect files. Acoustic and semantic refinement remain exact.
 #define WS_INDEX_FAST 2u
+// WS_CAP_PARALLEL_SCAN: inspect changed files (open, metadata, hashing) on four
+// worker threads. Use it for storage that serves concurrent reads well, such as
+// SSDs; it multiplies random reads on a hard drive. Publication is unchanged.
+#define WS_INDEX_PARALLEL 4u
 
 // Initialize the library. db_path is the path to the SQLite file (created if missing).
 int  ws_init(const char *db_path);
@@ -233,7 +238,8 @@ int ws_index_folder_ex(int folder_id, const char *path, uint32_t flags);
 // ws_index_folder_ex. Indexed files elsewhere are kept as if unchanged; moves
 // are proven within the rescanned directories. A missing directory removes its
 // files. A library with no indexed files is walked whole. flags: 0 or
-// WS_INDEX_FAST. Use a full scan after lost events or for root-level changes.
+// WS_INDEX_FAST, optionally with WS_INDEX_PARALLEL. Use a full scan after lost
+// events or for root-level changes.
 int ws_index_subtrees_v1(int folder_id, const char *path,
                          const char *const *relative_dirs, uint32_t count,
                          uint32_t flags);
