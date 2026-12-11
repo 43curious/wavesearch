@@ -148,10 +148,10 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 
 **Evidence:** `clap_audio.WindowReader.initFile` validates the entire float payload before selected-window reads. `decodeFingerprintFile` performs validation before rejecting unsupported long recordings. `validateFiniteFloatData` originally had no cancellation checks.
 
-- [ ] Move cheap duration/format eligibility checks before validation. ([#36](https://github.com/43curious/wavesearch/issues/36))
-- [ ] Fuse finiteness validation into full-timeline decoding. ([#36](https://github.com/43curious/wavesearch/issues/36))
-- [ ] Decide explicitly whether invalid samples outside sparse semantic windows must reject the file before removing whole-file validation. ([#36](https://github.com/43curious/wavesearch/issues/36))
-- [ ] Keep cancellation checks throughout validation, decoding, and resampling. Cancellation coverage overlaps B; pass elimination remains G. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [x] Move cheap duration/format eligibility checks before validation. Header, frame-count and resampler-table checks now precede the float scan.
+- [x] Fuse finiteness validation into full-timeline decoding. Fingerprint and host-decoded `PcmStream` decoding check samples inline; only sparse semantic windows keep the separate float scan.
+- [x] Decide explicitly whether invalid samples outside sparse semantic windows must reject the file before removing whole-file validation. Decided: they still reject it, so the same PCM gets the same outcome as fingerprints and host-decoded `PcmStream` input; the float scan stays.
+- [x] Keep cancellation checks throughout validation, decoding, and resampling. Cancellation coverage overlaps B; pass elimination remains G.
 
 ## H. Profile smaller audio/rendering improvements
 
@@ -176,7 +176,7 @@ A cap of 128 full query verifications does **not** bound posting enumeration, ca
 - [ ] Maintain bounded top-K candidates before expensive verification; measure recall against the existing algorithm. ([#36](https://github.com/43curious/wavesearch/issues/36))
 - [x] Fetch reference fingerprints in batches and reuse statements. Done: `loadFingerprintBatch`.
 - [x] Bound main-connection lock hold during candidate lookup: the lock is released between selectors (at most 27 posting probes per hold), and a catalog close or reopen in the gap aborts the lookup.
-- [ ] Measure whether `ORDER BY file_id LIMIT remaining` posting reads bias recall toward older files once the posting budget runs low, before changing their order or per-probe share. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [x] Measure whether `ORDER BY file_id LIMIT remaining` posting reads bias recall toward older files once the posting budget runs low, before changing their order or per-probe share. Resolved by analysis: only the one probe that reaches the posting or candidate ceiling is truncated in `file_id` order; every later probe is skipped or adds no new IDs regardless of file ID.
 - [ ] Review fingerprint/edge publication, currently separate transactions, for safe bounded batching and recovery. Keep decoding and comparisons outside write transactions. ([#36](https://github.com/43curious/wavesearch/issues/36))
 
 ## J. Treat model and database resources as explicit budgets

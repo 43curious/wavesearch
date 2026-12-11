@@ -318,6 +318,9 @@ pub fn fingerprintCandidateIdsWithStats(allocator: std.mem.Allocator, algorithm_
     defer visited.deinit();
     // ponytail: rare-first approximate candidates, hard 32K posting / 8K ID
     // ceilings. Increase only with measured acoustic recall; verification stays exact.
+    // `ORDER BY file_id` favours older files only within the single probe that
+    // reaches either ceiling; later probes are skipped (postings) or add no new
+    // IDs (candidates) whatever their file IDs, so selector rarity decides the rest.
     for (0..2) |pass| {
         if (pass == 1 and scores.count() > 0) break;
         for (selectors[0..selector_count], 0..) |selector, index| {

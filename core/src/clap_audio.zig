@@ -179,10 +179,13 @@ pub const WindowReader = struct {
         if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
         const input: Input = .{ .file = .{ .handle = &file, .io = io, .size = stat.size } };
         const parsed = try parseAudio(input);
-        if (parsed.format.encoding == .float) try validateFiniteFloatData(allocator, input, parsed);
         const destination_frames = try resampledFrameCount(parsed.frames, parsed.format.sample_rate, SAMPLE_RATE);
         const planned_windows = audioWindowCount(destination_frames);
         const coefficients = if (parsed.format.sample_rate == SAMPLE_RATE) null else try makePolyphaseTable(allocator, parsed.format.sample_rate, SAMPLE_RATE);
+        errdefer if (coefficients) |table| table.deinit(allocator);
+        // Cheap rejections come first. See validateFiniteFloatData for why the
+        // whole timeline is checked although windows read only part of it.
+        if (parsed.format.encoding == .float) try validateFiniteFloatData(allocator, input, parsed);
         return .{
             .allocator = allocator,
             .io = io,
@@ -593,9 +596,9 @@ pub fn decodeFingerprintFile(allocator: std.mem.Allocator, io: std.Io, path: []c
 
 fn preprocessInput(allocator: std.mem.Allocator, input: Input) ![]f32 {
     const parsed = try parseAudio(input);
+    const dst_frames = try resampledFrameCount(parsed.frames, parsed.format.sample_rate, SAMPLE_RATE);
     if (parsed.format.encoding == .float) try validateFiniteFloatData(allocator, input, parsed);
 
-    const dst_frames = try resampledFrameCount(parsed.frames, parsed.format.sample_rate, SAMPLE_RATE);
     const is_short = dst_frames < WINDOW_SAMPLES;
     const dst_start: usize = if (dst_frames > WINDOW_SAMPLES) (dst_frames - WINDOW_SAMPLES) / 2 else 0;
 
@@ -901,6 +904,10 @@ fn subFormatIs(guid: []const u8, endian: std.builtin.Endian, tag: u32) bool {
     return readInt(u32, guid[0..4], endian) == tag and std.mem.eql(u8, guid[4..16], &tail);
 }
 
+/// Semantic windows decode only part of a long file, but a non-finite sample
+/// anywhere still rejects it: fingerprints and host-decoded `PcmStream` input
+/// see the whole timeline and reject it, and the same PCM must give the same
+/// outcome on every path. This is the one extra full read, for float files only.
 fn validateFiniteFloatData(allocator: std.mem.Allocator, input: Input, parsed: Parsed) !void {
     const scratch = try allocator.alloc(u8, SCRATCH_BYTES);
     defer allocator.free(scratch);

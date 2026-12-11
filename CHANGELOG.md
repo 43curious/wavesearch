@@ -70,6 +70,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Semantic preprocessing of float WAV/AIFF files checks the header, frame
+  count and resampler table before scanning the whole file for non-finite
+  samples, so files rejected by those checks skip the extra read. The scan
+  stays: a non-finite sample outside the sparse semantic windows still rejects
+  the file, matching fingerprints and host-decoded PCM (#36).
 - Open work is tracked only in GitHub issues: the completed `ROADMAP.md` and
   the proposed-issue drafts moved to `documentation/history/`, and each open
   item of the performance and portability plan links the issue that owns it.
