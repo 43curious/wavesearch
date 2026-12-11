@@ -18,6 +18,11 @@ const cancellation = @import("cancellation.zig");
 const sync = @import("sync.zig");
 const query_cancel = @import("query.zig");
 const refinement_schedule = @import("refinement_schedule.zig");
+/// Superseded and legacy exports; see that file before adding to it.
+pub const superseded = @import("main_c_superseded.zig");
+comptime {
+    _ = superseded;
+}
 
 pub const WSResult = types.WSResult;
 pub const WSSelectsImportReport = types.WSSelectsImportReport;
@@ -66,10 +71,10 @@ pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
 fn lockMutations() void {
     mutation_mutex.lock();
 }
-fn setLastError(err: anyerror) void {
+pub fn setLastError(err: anyerror) void {
     setLastErrorMessage(@errorName(err));
 }
-fn setLastErrorMessage(message: []const u8) void {
+pub fn setLastErrorMessage(message: []const u8) void {
     @memset(last_error_buf[0..], 0);
     const len = @min(message.len, last_error_buf.len - 1);
     @memcpy(last_error_buf[0..len], message[0..len]);
@@ -215,10 +220,6 @@ pub export fn ws_refinement_status_v1(out: ?*@import("c").WSRefinementStatus) c_
     return 0;
 }
 
-pub export fn ws_index_folder(folder_id: c_int, path: ?[*:0]const u8) c_int {
-    return indexFolderExtended(folder_id, path, 0);
-}
-
 pub const WS_INDEX_DEEP: u32 = 1;
 pub const WS_INDEX_FAST: u32 = 2;
 
@@ -257,7 +258,7 @@ pub export fn ws_index_subtrees_v1(folder_id: c_int, path: ?[*:0]const u8, relat
 
 const MAX_SUBTREES = 256;
 
-fn indexFolderExtended(folder_id: c_int, path: ?[*:0]const u8, flags: u32) c_int {
+pub fn indexFolderExtended(folder_id: c_int, path: ?[*:0]const u8, flags: u32) c_int {
     return indexFolderWithSubtrees(folder_id, path, flags, &.{});
 }
 
@@ -736,7 +737,7 @@ pub export fn ws_search_v2(request: ?*query_cancel.Request, query: ?[*:0]const u
         setLastErrorMessage("InvalidSearchFlags");
         return -1;
     }
-    if (flags == 0) return queryResult(ws_search(query, folder_id, out, max_results));
+    if (flags == 0) return queryResult(searchV1(query, folder_id, out, max_results));
     const text = query orelse {
         setLastErrorMessage("NullQuery");
         return -1;
@@ -761,7 +762,7 @@ pub export fn ws_list_folder_v2(request: ?*query_cancel.Request, folder_id: c_in
     };
     defer query_cancel.current = previous;
     if (query_cancel.isCancelled()) return queryResult(0);
-    return queryResult(ws_list_folder(folder_id, out, max_results));
+    return queryResult(listFolderV1(folder_id, out, max_results));
 }
 
 pub export fn ws_list_folder_page_v2(request: ?*query_cancel.Request, folder_id: c_int, after_name: ?[*:0]const u8, after_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
@@ -797,7 +798,7 @@ pub export fn ws_search_by_example_v2(request: ?*query_cancel.Request, path: ?[*
     };
     defer query_cancel.current = previous;
     if (query_cancel.isCancelled()) return queryResult(0);
-    return queryResult(ws_search_by_example(path, folder_id, out, max_results));
+    return queryResult(searchByExampleV1(path, folder_id, out, max_results));
 }
 
 pub export fn ws_search_by_example_pcm_v2(request: ?*query_cancel.Request, samples: ?[*]const f32, frames: u64, channels: u32, sample_rate: u32, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
@@ -808,10 +809,10 @@ pub export fn ws_search_by_example_pcm_v2(request: ?*query_cancel.Request, sampl
     };
     defer query_cancel.current = previous;
     if (query_cancel.isCancelled()) return queryResult(0);
-    return queryResult(ws_search_by_example_pcm(samples, frames, channels, sample_rate, folder_id, out, max_results));
+    return queryResult(searchByExamplePcmV1(samples, frames, channels, sample_rate, folder_id, out, max_results));
 }
 
-pub export fn ws_search(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
+pub fn searchV1(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
     const query_ptr = query orelse {
         setLastErrorMessage("NullQuery");
         return -1;
@@ -904,15 +905,11 @@ pub export fn ws_refinement_generation() u64 {
     return cancellation.currentGeneration();
 }
 
-pub export fn ws_clap_index_pending(folder_id: c_int, max_files: c_int) c_int {
-    return clapIndexPending(folder_id, max_files, null);
-}
-
 pub export fn ws_clap_index_pending_v2(folder_id: c_int, max_files: c_int, expected_generation: u64) c_int {
     return clapIndexPending(folder_id, max_files, expected_generation);
 }
 
-fn clapIndexPending(folder_id: c_int, max_files: c_int, expected_generation: ?u64) c_int {
+pub fn clapIndexPending(folder_id: c_int, max_files: c_int, expected_generation: ?u64) c_int {
     if (folder_id < -1 or max_files < 0) {
         setLastErrorMessage("InvalidIndexArguments");
         return -1;
@@ -1042,7 +1039,7 @@ pub export fn ws_semantic_status(out: ?*WSSemanticStatus) c_int {
     return 0;
 }
 
-pub export fn ws_list_folder(folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
+pub fn listFolderV1(folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
     if (max_results < 0 or folder_id < 0) {
         setLastErrorMessage("InvalidListArguments");
         return -1;
@@ -1059,15 +1056,11 @@ pub export fn ws_list_folder(folder_id: c_int, out: ?[*]WSResult, max_results: c
     return @intCast(n);
 }
 
-pub export fn ws_acoustic_index_pending(folder_id: c_int, max_files: c_int) c_int {
-    return acousticIndexPending(folder_id, max_files, null);
-}
-
 pub export fn ws_acoustic_index_pending_v2(folder_id: c_int, max_files: c_int, expected_generation: u64) c_int {
     return acousticIndexPending(folder_id, max_files, expected_generation);
 }
 
-fn acousticIndexPending(folder_id: c_int, max_files: c_int, expected_generation: ?u64) c_int {
+pub fn acousticIndexPending(folder_id: c_int, max_files: c_int, expected_generation: ?u64) c_int {
     if (folder_id < -1 or max_files < 0) {
         setLastErrorMessage("InvalidIndexArguments");
         return -1;
@@ -1112,7 +1105,7 @@ pub export fn ws_acoustic_status(out: ?*WSAcousticStatus) c_int {
     return 0;
 }
 
-pub export fn ws_search_by_example(path: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
+pub fn searchByExampleV1(path: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
     const path_ptr = path orelse {
         setLastErrorMessage("NullAudioPath");
         return -1;
@@ -1144,7 +1137,7 @@ pub export fn ws_search_by_example(path: ?[*:0]const u8, folder_id: c_int, out: 
     return @intCast(matches.len);
 }
 
-pub export fn ws_search_by_example_pcm(samples: ?[*]const f32, frames: u64, channels: u32, sample_rate: u32, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
+pub fn searchByExamplePcmV1(samples: ?[*]const f32, frames: u64, channels: u32, sample_rate: u32, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
     const pcm = samples orelse {
         setLastErrorMessage("NullPcm");
         return -1;
@@ -1235,61 +1228,6 @@ fn candidateResult(candidate: *const db.Candidate) WSResult {
         .duration_ms = candidate.duration_ms,
         .content_hash = candidate.content_hash,
     };
-}
-
-const LegacySourceIdentity = struct { file_size: i64, mtime_ns: i64 };
-
-fn legacySourceIdentity(path: []const u8) !LegacySourceIdentity {
-    var threaded: std.Io.Threaded = .init(allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
-    var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
-    defer file.close(io);
-    const stat = try file.stat(io);
-    return .{
-        .file_size = std.math.cast(i64, stat.size) orelse return error.FileTooLarge,
-        .mtime_ns = std.math.cast(i64, stat.mtime.nanoseconds) orelse return error.InvalidModificationTime,
-    };
-}
-
-pub export fn ws_waveform(path: ?[*:0]const u8, out_samples: ?[*]f32, num_points: c_int) c_int {
-    const path_ptr = path orelse {
-        setLastErrorMessage("NullAudioPath");
-        return -1;
-    };
-    if (num_points < 0) {
-        setLastErrorMessage("NegativeSampleCount");
-        return -1;
-    }
-    if (num_points == 0) return 0;
-    const samples_ptr = out_samples orelse {
-        setLastErrorMessage("NullSamples");
-        return -1;
-    };
-    const path_slice = std.mem.span(path_ptr);
-    const n: usize = @intCast(num_points);
-    if (db.waveforms.getWaveform(allocator, path_slice) catch null) |cached| {
-        defer allocator.free(cached);
-        // The cache stores the requested resolution. A different resolution
-        // must be regenerated rather than truncated or padded with fake data.
-        if (cached.len == n) {
-            @memcpy(samples_ptr[0..n], cached);
-            return 0;
-        }
-    }
-    const catalog_identity = db.waveforms.legacyWaveformIdentity(path_slice) catch null;
-    const source_before = legacySourceIdentity(path_slice) catch null;
-    audio.waveform(path_slice, samples_ptr, n) catch |err| {
-        setLastError(err);
-        return -1;
-    };
-    if (catalog_identity) |catalog| if (source_before) |before| {
-        const after = legacySourceIdentity(path_slice) catch return 0;
-        if (catalog.file_size == before.file_size and catalog.mtime_ns == before.mtime_ns and
-            before.file_size == after.file_size and before.mtime_ns == after.mtime_ns)
-            _ = db.waveforms.saveWaveformIfIdentity(path_slice, catalog, samples_ptr[0..n]) catch false;
-    };
-    return 0;
 }
 
 fn waveformStatus(err: anyerror) c_int {
@@ -1423,60 +1361,6 @@ pub export fn ws_waveform_result_destroy(handle: ?*anyopaque) void {
     }
 }
 
-const MAX_WAVEFORM_CACHE_BYTES: usize = 64 * 1024 * 1024;
-
-pub export fn ws_waveform_cache_size(path: ?[*:0]const u8) i64 {
-    const path_ptr = path orelse {
-        setLastErrorMessage("NullAudioPath");
-        return -1;
-    };
-    const size = db.waveforms.waveformCacheBlobSize(std.mem.span(path_ptr), MAX_WAVEFORM_CACHE_BYTES) catch |err| {
-        setLastError(err);
-        return -1;
-    } orelse return 0;
-    return @intCast(size);
-}
-
-pub export fn ws_waveform_cache_load(path: ?[*:0]const u8, out_bytes: ?[*]u8, capacity: u64) c_int {
-    const path_ptr = path orelse {
-        setLastErrorMessage("NullAudioPath");
-        return -1;
-    };
-    if (capacity > MAX_WAVEFORM_CACHE_BYTES or capacity > std.math.maxInt(usize)) {
-        setLastErrorMessage("WaveformCacheBufferTooLarge");
-        return -1;
-    }
-    const output = out_bytes orelse {
-        setLastErrorMessage("NullWaveformCacheBuffer");
-        return -1;
-    };
-    const loaded = db.waveforms.loadWaveformCacheBlob(std.mem.span(path_ptr), output[0..@intCast(capacity)]) catch |err| {
-        setLastError(err);
-        return -1;
-    } orelse return 0;
-    return @intCast(loaded);
-}
-
-pub export fn ws_waveform_cache_store(path: ?[*:0]const u8, bytes: ?[*]const u8, size: u64) c_int {
-    const path_ptr = path orelse {
-        setLastErrorMessage("NullAudioPath");
-        return -1;
-    };
-    if (size == 0 or size > MAX_WAVEFORM_CACHE_BYTES or size > std.math.maxInt(usize)) {
-        setLastErrorMessage("InvalidWaveformCacheSize");
-        return -1;
-    }
-    const input = bytes orelse {
-        setLastErrorMessage("NullWaveformCacheBytes");
-        return -1;
-    };
-    db.waveforms.saveWaveformCacheBlob(std.mem.span(path_ptr), input[0..@intCast(size)]) catch |err| {
-        setLastError(err);
-        return -1;
-    };
-    return 0;
-}
-
 const MAX_WAVEFORM_TIER_BYTES: usize = 4 * 1024 * 1024;
 pub const WS_WAVEFORM_TIER_UNIVERSAL: u32 = 1;
 pub const WS_WAVEFORM_TIER_DETAILED: u32 = 2;
@@ -1590,32 +1474,6 @@ pub export fn ws_waveform_tier_touch(file_id: c_int, tier: u32) c_int {
         return -1;
     };
     return 0;
-}
-
-pub export fn ws_waveform_work_claim(out: ?*WSWaveformWorkItem) c_int {
-    const result = out orelse {
-        setLastErrorMessage("NullWaveformWorkItem");
-        return -1;
-    };
-    if (result.struct_size < @sizeOf(WSWaveformWorkItem)) {
-        setLastErrorMessage("WaveformWorkBufferTooSmall");
-        return -1;
-    }
-    var item = db.waveforms.nextWaveformWork(allocator) catch |err| {
-        setLastError(err);
-        return -1;
-    } orelse return 0;
-    defer item.deinit(allocator);
-    result.* = std.mem.zeroes(WSWaveformWorkItem);
-    result.struct_size = @sizeOf(WSWaveformWorkItem);
-    result.version = types.WS_WAVEFORM_WORK_VERSION;
-    result.file_id = item.file_id;
-    result.content_hash = item.content_hash;
-    result.file_size = item.file_size;
-    result.mtime_ns = item.mtime_ns;
-    const length = @min(item.path.len, result.path.len - 1);
-    @memcpy(result.path[0..length], item.path[0..length]);
-    return 1;
 }
 
 pub export fn ws_host_audio_set_enabled(enabled: c_int) c_int {
@@ -1793,18 +1651,6 @@ pub export fn ws_waveform_work_pending() c_int {
         setLastError(err);
         return -1;
     }) 1 else 0;
-}
-
-pub export fn ws_waveform_work_fail(file_id: c_int, content_hash: i64, file_size: i64, mtime_ns: i64, permanent: c_int, detail: ?[*:0]const u8) c_int {
-    const detail_ptr = detail orelse {
-        setLastErrorMessage("NullWaveformFailureDetail");
-        return -1;
-    };
-    db.waveforms.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, null, permanent != 0, std.mem.span(detail_ptr)) catch |err| {
-        setLastError(err);
-        return -1;
-    };
-    return 0;
 }
 
 pub export fn ws_waveform_work_fail_v2(file_id: c_int, content_hash: i64, file_size: i64, mtime_ns: i64, claim_token: u64, permanent: c_int, detail: ?[*:0]const u8) c_int {

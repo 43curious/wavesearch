@@ -84,6 +84,22 @@ marked. The app no longer calls them, but they have no exact replacement:
 `ws_waveform` returns RMS values, while the streaming analyzer produces
 extrema tiers.
 
+These superseded and legacy exports live in `core/src/main_c_superseded.zig`,
+which forwards to the maintained implementations in `main_c.zig`. The next
+`WS_ABI_VERSION` removes that file, `legacy_abi_test.c`, and code only they use:
+the legacy waveform identity in `catalog_waveforms.zig`, and `audio.waveform`
+once the perf tool stops timing it.
+
+Other exports the macOS app does not call are kept deliberately for other
+hosts and tools: `ws_abi_version`/`ws_capabilities` (negotiation for dynamic
+loaders), `ws_refinement_status_v1`, the external-embedding family
+(`ws_semantic_model_set`, `ws_semantic_embedding_upsert`,
+`ws_search_with_embedding`), duplicate and identity lookups
+(`ws_duplicate_count`, `ws_duplicate_verify_v1`, `ws_file_identity_v1`,
+`ws_file_category_v1`, `ws_acoustic_group`), and maintenance
+(`ws_backup_compact`, `ws_fingerprint_storage_repack_v1`,
+`ws_waveform_cache_set_detailed_budget`).
+
 ## Buffers, strings and errors
 
 All input strings, vectors, PCM, serialized bytes and configuration structs are

@@ -63,7 +63,7 @@ test "waveform cache is regenerated when requested resolution changes" {
     const path_z = try allocator.dupeSentinel(u8, file_path, 0);
     defer allocator.free(path_z);
     var output: [3]f32 = undefined;
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform(path_z, &output, output.len));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.superseded.ws_waveform(path_z, &output, output.len));
     const cached = (try db.waveforms.getWaveform(allocator, file_path)).?;
     defer allocator.free(cached);
     try std.testing.expectEqual(@as(usize, output.len), cached.len);
@@ -102,14 +102,14 @@ test "opaque waveform analysis cache is bounded and round trips through C ABI" {
     const path_z = try allocator.dupeSentinel(u8, files[0].path, 0);
     defer allocator.free(path_z);
     const blob = "WSW2-min-max-pyramid";
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_cache_store(path_z.ptr, blob.ptr, blob.len));
-    try std.testing.expectEqual(@as(i64, blob.len), main_c.ws_waveform_cache_size(path_z.ptr));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.superseded.ws_waveform_cache_store(path_z.ptr, blob.ptr, blob.len));
+    try std.testing.expectEqual(@as(i64, blob.len), main_c.superseded.ws_waveform_cache_size(path_z.ptr));
     var output: [64]u8 = undefined;
-    const loaded = main_c.ws_waveform_cache_load(path_z.ptr, &output, output.len);
+    const loaded = main_c.superseded.ws_waveform_cache_load(path_z.ptr, &output, output.len);
     try std.testing.expectEqual(@as(c_int, blob.len), loaded);
     try std.testing.expectEqualSlices(u8, blob, output[0..@intCast(loaded)]);
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_waveform_cache_load(path_z.ptr, &output, 2));
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_waveform_cache_store(path_z.ptr, null, 1));
+    try std.testing.expectEqual(@as(c_int, -1), main_c.superseded.ws_waveform_cache_load(path_z.ptr, &output, 2));
+    try std.testing.expectEqual(@as(c_int, -1), main_c.superseded.ws_waveform_cache_store(path_z.ptr, null, 1));
     const changed = [_]db.ScannedFile{.{
         .path = files[0].path,
         .relative_path = files[0].relative_path,
@@ -121,7 +121,7 @@ test "opaque waveform analysis cache is bounded and round trips through C ABI" {
         .mtime_ns = 12,
     }};
     try db.applyFolderIndex(12, &changed);
-    try std.testing.expectEqual(@as(i64, 0), main_c.ws_waveform_cache_size(path_z.ptr));
+    try std.testing.expectEqual(@as(i64, 0), main_c.superseded.ws_waveform_cache_size(path_z.ptr));
 }
 
 test "portable streaming waveform analyzer is chunk and layout invariant" {
@@ -324,7 +324,7 @@ test "clearing waveform cache preserves the index and reopens pending work" {
     try std.testing.expectEqual(@as(c_int, 1), main_c.ws_waveform_work_claim_v2(&claim));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_release(claim.file_id, claim.claim_token));
     var results: [4]main_c.WSResult = undefined;
-    try std.testing.expectEqual(@as(c_int, 1), main_c.ws_search("clear", 2, &results, 4));
+    try std.testing.expectEqual(@as(c_int, 1), main_c.superseded.ws_search("clear", 2, &results, 4));
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
 }
 
@@ -351,7 +351,7 @@ test "schema v10 waveform tiers store atomically enforce identity and evict deta
     try std.testing.expect(claim.claim_token != 0);
     var work = std.mem.zeroes(main_c.WSWaveformWorkItem);
     work.struct_size = @sizeOf(main_c.WSWaveformWorkItem);
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_claim(&work));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.superseded.ws_waveform_work_claim(&work));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_renew(file_id, claim.claim_token));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_release(file_id, claim.claim_token));
     const first_token = claim.claim_token;
@@ -359,7 +359,7 @@ test "schema v10 waveform tiers store atomically enforce identity and evict deta
     try std.testing.expectEqual(@as(c_int, 1), main_c.ws_waveform_work_claim_v2(&claim));
     try std.testing.expect(claim.claim_token != first_token);
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_waveform_work_release(file_id, first_token));
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_claim(&work));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.superseded.ws_waveform_work_claim(&work));
 
     const universal = "mu8-universal";
     const detailed = "mu8-detailed-4096";
@@ -378,7 +378,7 @@ test "schema v10 waveform tiers store atomically enforce identity and evict deta
     try std.testing.expectEqual(@as(i64, 1), status.universal_count);
     try std.testing.expectEqual(@as(i64, 1), status.detailed_count);
     try std.testing.expectEqual(@as(i64, 0), status.failed_count);
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_claim(&work));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.superseded.ws_waveform_work_claim(&work));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_pending());
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_waveform_cache_set_detailed_budget(512 * 1024 * 1024 + 1));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_cache_set_detailed_budget(0));

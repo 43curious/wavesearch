@@ -70,6 +70,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Superseded and legacy C API exports (`ws_search`, `ws_waveform`, the
+  path-keyed waveform cache and the other ABI-1 forms) moved to
+  `core/src/main_c_superseded.zig`, which forwards to the maintained
+  implementations; exports and behavior are unchanged. The C API reference
+  lists the host-unused exports kept deliberately for other hosts (#44).
 - The scanned audio formats, and which of them the core decodes itself, are
   defined once in `core/src/audio_formats.zig`; scanning, refinement queries
   and the core-decoded SQL filter derive from it. Hosts ask the new

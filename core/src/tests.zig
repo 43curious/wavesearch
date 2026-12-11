@@ -436,7 +436,7 @@ test "query cancellation is sticky and isolated from legacy calls and refinement
     try std.testing.expectEqual(@as(c_int, -2), main_c.ws_search_by_example_v2(request, "/missing.wav", -1, null, 0));
     try std.testing.expectEqual(@as(c_int, -2), main_c.ws_search_by_example_pcm_v2(request, null, 0, 0, 0, -1, null, 0));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_search_v2(other, "click", -1, &out, 2, 0));
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_search("click", -1, &out, 2));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.superseded.ws_search("click", -1, &out, 2));
     try std.testing.expectEqual(refinement_generation, main_c.ws_refinement_generation());
     _ = main_c.ws_cancel_indexing();
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_list_folder_v2(other, 1, &out, 2));
@@ -662,7 +662,7 @@ test "fast index mode uses deterministic bounded sample regions and rejects conf
     const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     try std.testing.expectEqual(@as(i64, 1), (try db.fingerprints.fingerprintStatus(algorithm_id)).pending);
     var lexical = [_]main_c.WSResult{std.mem.zeroes(main_c.WSResult)};
-    try std.testing.expectEqual(@as(c_int, 1), main_c.ws_search("instant", 61, &lexical, lexical.len));
+    try std.testing.expectEqual(@as(c_int, 1), main_c.superseded.ws_search("instant", 61, &lexical, lexical.len));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_index_folder_ex(61, root_z.ptr, main_c.WS_INDEX_DEEP));
     try std.testing.expect((try db.inspectFile("instant-impact.wav")).?.content_hash > 0);
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_index_folder_ex(61, root_z.ptr, main_c.WS_INDEX_FAST | main_c.WS_INDEX_DEEP));
@@ -1046,9 +1046,9 @@ test "WSResult C ABI layout remains stable and negative counts are rejected" {
     try std.testing.expectEqual(@sizeOf(abi_c.WSResult), @sizeOf(main_c.WSResult));
     try std.testing.expectEqual(@alignOf(abi_c.WSResult), @alignOf(main_c.WSResult));
     var out: [1]main_c.WSResult = undefined;
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_search("x", -1, &out, -1));
+    try std.testing.expectEqual(@as(c_int, -1), main_c.superseded.ws_search("x", -1, &out, -1));
     var samples: [1]f32 = undefined;
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_waveform("/none", &samples, -1));
+    try std.testing.expectEqual(@as(c_int, -1), main_c.superseded.ws_waveform("/none", &samples, -1));
 }
 
 test "sampled identities verify complete bytes instead of confirming different middle content" {
