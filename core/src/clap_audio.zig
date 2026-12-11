@@ -108,9 +108,11 @@ pub fn canonicalizeInterleavedPcm(allocator: std.mem.Allocator, samples: []const
     }
     const table = try makePolyphaseTable(allocator, sample_rate, FINGERPRINT_SAMPLE_RATE);
     defer table.deinit(allocator);
+    var step = RationalStep.init(0, sample_rate, FINGERPRINT_SAMPLE_RATE);
     for (output, 0..) |*destination, index| {
         if (index % 1024 == 0) try query_cancel.check();
-        destination.* = int16CompatibilityRoundTrip(resampleOne(mono, 0, mono.len, index, sample_rate, FINGERPRINT_SAMPLE_RATE, false, table.weights()));
+        destination.* = int16CompatibilityRoundTrip(resampleAt(mono, 0, mono.len, step, false, table.weights()));
+        step.advance();
     }
     try query_cancel.check();
     return output;
@@ -170,6 +172,10 @@ pub const WindowReader = struct {
     window_count: usize,
     next_window: usize = 0,
     coefficients: ?Polyphase,
+    /// Decode buffers reused by every window; they grow to the largest
+    /// window's source range instead of being allocated per window.
+    mono: []f32 = &.{},
+    scratch: []u8 = &.{},
 
     pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !WindowReader {
         try query_cancel.check();
@@ -199,6 +205,8 @@ pub const WindowReader = struct {
     }
 
     pub fn deinit(self: *WindowReader) void {
+        self.allocator.free(self.mono);
+        self.allocator.free(self.scratch);
         if (self.coefficients) |table| table.deinit(self.allocator);
         self.file.close(self.io);
         self.* = undefined;
@@ -225,7 +233,16 @@ pub const WindowReader = struct {
         if (output.len != WINDOW_SAMPLES) return error.InvalidWindowSize;
         if (start > self.destination_frames -| WINDOW_SAMPLES) return error.InvalidFrameRange;
         const input: Input = .{ .file = .{ .handle = &self.file, .io = self.io, .size = self.size } };
-        try renderWindow(self.allocator, input, self.parsed, self.destination_frames, start, output, weightsOf(self.coefficients));
+        const range = windowSourceRange(self.parsed.frames, self.parsed.format.sample_rate, self.destination_frames, start);
+        if (self.scratch.len == 0) self.scratch = try self.allocator.alloc(u8, SCRATCH_BYTES);
+        if (self.mono.len < range.count) {
+            self.allocator.free(self.mono);
+            self.mono = &.{};
+            self.mono = try self.allocator.alloc(f32, range.count);
+        }
+        const mono = self.mono[0..range.count];
+        try decodeMonoInto(input, self.parsed, range.start, mono, self.scratch);
+        try renderWindowFromMono(mono, range.start, self.parsed.frames, self.parsed.format.sample_rate, self.destination_frames, start, output, weightsOf(self.coefficients));
     }
 
     /// Whole-source mono energy for the opt-in coverage experiment. Callers
@@ -283,13 +300,6 @@ fn windowSourceRange(frames: usize, sample_rate: u32, destination_frames: usize,
     return .{ .start = 0, .count = frames };
 }
 
-fn renderWindow(allocator: std.mem.Allocator, input: Input, parsed: Parsed, destination_frames: usize, destination_start: usize, output: []f32, coefficients: ?[]const f32) !void {
-    const range = windowSourceRange(parsed.frames, parsed.format.sample_rate, destination_frames, destination_start);
-    const mono = try decodeMonoRange(allocator, input, parsed, range.start, range.count);
-    defer allocator.free(mono);
-    try renderWindowFromMono(mono, range.start, parsed.frames, parsed.format.sample_rate, destination_frames, destination_start, output, coefficients);
-}
-
 /// Renders one canonical window from the mono source frames that
 /// `windowSourceRange` selects. File and host PCM inputs share this step.
 fn renderWindowFromMono(mono: []const f32, source_start: usize, frames: usize, sample_rate: u32, destination_frames: usize, destination_start: usize, output: []f32, coefficients: ?[]const f32) !void {
@@ -305,14 +315,16 @@ fn renderWindowFromMono(mono: []const f32, source_start: usize, frames: usize, s
     }
     const table = coefficients orelse return error.ResamplerFailure;
     const repeated = if (is_short) (WINDOW_SAMPLES / destination_frames) * destination_frames else WINDOW_SAMPLES;
+    var step = RationalStep.init(destination_start, sample_rate, SAMPLE_RATE);
     for (output, 0..) |*sample, i| {
         if (i % 1024 == 0) try query_cancel.check();
         if (is_short and i >= repeated) {
             sample.* = 0;
             continue;
         }
-        const destination_index = if (is_short) i % destination_frames else destination_start + i;
-        const value = resampleOne(mono, source_start, frames, destination_index, sample_rate, SAMPLE_RATE, is_short, table);
+        // Short sources wrap their destination index, so only long ones step.
+        const value = if (is_short) resampleOne(mono, source_start, frames, i % destination_frames, sample_rate, SAMPLE_RATE, true, table) else resampleAt(mono, source_start, frames, step, false, table);
+        if (!is_short) step.advance();
         if (!std.math.isFinite(value)) return error.NonFiniteSample;
         sample.* = int16CompatibilityRoundTrip(value);
     }
@@ -387,9 +399,11 @@ pub const FingerprintReader = struct {
         const mono = self.mono[0 .. last - first];
         try decodeMonoInto(.{ .file = .{ .handle = &self.file, .io = self.io, .size = self.stat.size } }, self.parsed, first, mono, self.scratch);
         self.validated_until = last;
+        var step = RationalStep.init(self.output_start, rate, FINGERPRINT_SAMPLE_RATE);
         for (output[0 .. end - self.output_start], self.output_start..) |*destination, index| {
             if (index % 1024 == 0) try query_cancel.check();
-            const value = if (self.coefficients) |table| resampleOne(mono, first, self.parsed.frames, index, rate, FINGERPRINT_SAMPLE_RATE, false, table.weights()) else mono[index - first];
+            defer step.advance();
+            const value = if (self.coefficients) |table| resampleAt(mono, first, self.parsed.frames, step, false, table.weights()) else mono[index - first];
             if (!std.math.isFinite(value)) return error.NonFiniteSample;
             destination.* = int16CompatibilityRoundTrip(value);
         }
@@ -534,9 +548,11 @@ pub const PcmStream = struct {
         const last = if (end == state.output_count) self.frames else if (state.coefficients == null) end else @min(self.frames, sourceBase(end - 1, self.sample_rate, FINGERPRINT_SAMPLE_RATE) + FILTER_RADIUS + 2);
         if (last > self.received) return 0;
         const mono = state.mono.items[first - state.mono_start .. last - state.mono_start];
+        var step = RationalStep.init(state.output_start, self.sample_rate, FINGERPRINT_SAMPLE_RATE);
         for (output[0 .. end - state.output_start], state.output_start..) |*destination, index| {
             if (index % 1024 == 0) try query_cancel.check();
-            const value = if (state.coefficients) |table| resampleOne(mono, first, self.frames, index, self.sample_rate, FINGERPRINT_SAMPLE_RATE, false, table.weights()) else mono[index - first];
+            defer step.advance();
+            const value = if (state.coefficients) |table| resampleAt(mono, first, self.frames, step, false, table.weights()) else mono[index - first];
             if (!std.math.isFinite(value)) return error.NonFiniteSample;
             destination.* = int16CompatibilityRoundTrip(value);
         }
@@ -636,23 +652,18 @@ fn preprocessInput(allocator: std.mem.Allocator, input: Input) ![]f32 {
     const coefficients = try makePolyphaseTable(allocator, parsed.format.sample_rate, SAMPLE_RATE);
     defer coefficients.deinit(allocator);
     const repeated_samples = if (is_short) (WINDOW_SAMPLES / dst_frames) * dst_frames else WINDOW_SAMPLES;
+    var step = RationalStep.init(dst_start, parsed.format.sample_rate, SAMPLE_RATE);
     for (output, 0..) |*sample, i| {
         if (i % 1024 == 0) try query_cancel.check();
         if (is_short and i >= repeated_samples) {
             sample.* = 0;
             continue;
         }
-        const dst_index = if (is_short) i % dst_frames else dst_start + i;
-        const value = resampleOne(
-            mono,
-            source_start,
-            parsed.frames,
-            dst_index,
-            parsed.format.sample_rate,
-            SAMPLE_RATE,
-            is_short,
-            coefficients.weights(),
-        );
+        const value = if (is_short)
+            resampleOne(mono, source_start, parsed.frames, i % dst_frames, parsed.format.sample_rate, SAMPLE_RATE, true, coefficients.weights())
+        else
+            resampleAt(mono, source_start, parsed.frames, step, false, coefficients.weights());
+        if (!is_short) step.advance();
         if (!std.math.isFinite(value)) return error.NonFiniteSample;
         sample.* = int16CompatibilityRoundTrip(value);
     }
@@ -1106,6 +1117,37 @@ fn makePolyphaseTable(allocator: std.mem.Allocator, source_rate: u32, destinatio
     return .{ .shared = stored };
 }
 
+/// Source position `dst_index * source_rate / destination_rate` as a whole
+/// frame and remainder. `advance` steps to the next destination sample exactly,
+/// so consecutive samples avoid a 128-bit division each.
+const RationalStep = struct {
+    base: usize,
+    remainder: u64,
+    whole: usize,
+    fraction: u64,
+    destination_rate: u64,
+
+    fn init(dst_index: usize, source_rate: u32, destination_rate: u32) RationalStep {
+        const numerator = @as(u128, dst_index) * source_rate;
+        return .{
+            .base = @intCast(numerator / destination_rate),
+            .remainder = @intCast(numerator % destination_rate),
+            .whole = source_rate / destination_rate,
+            .fraction = source_rate % destination_rate,
+            .destination_rate = destination_rate,
+        };
+    }
+
+    fn advance(self: *RationalStep) void {
+        self.base += self.whole;
+        self.remainder += self.fraction;
+        if (self.remainder >= self.destination_rate) {
+            self.remainder -= self.destination_rate;
+            self.base += 1;
+        }
+    }
+};
+
 fn resampleOne(
     source: []const f32,
     source_start: usize,
@@ -1116,9 +1158,20 @@ fn resampleOne(
     wrap: bool,
     coefficients: []const f32,
 ) f32 {
-    const numerator = @as(u128, dst_index) * source_rate;
-    const base: isize = @intCast(numerator / destination_rate);
-    const remainder: u64 = @intCast(numerator % destination_rate);
+    return resampleAt(source, source_start, total_frames, RationalStep.init(dst_index, source_rate, destination_rate), wrap, coefficients);
+}
+
+fn resampleAt(
+    source: []const f32,
+    source_start: usize,
+    total_frames: usize,
+    position: RationalStep,
+    wrap: bool,
+    coefficients: []const f32,
+) f32 {
+    const destination_rate = position.destination_rate;
+    const base: isize = @intCast(position.base);
+    const remainder = position.remainder;
     const phase: usize = @intCast((remainder * FILTER_PHASES + destination_rate / 2) / destination_rate);
     const weights = coefficients[phase * FILTER_TAPS ..][0..FILTER_TAPS];
     var sum: f64 = 0;
@@ -1655,4 +1708,16 @@ test "resampler tables are shared per rate pair and owned once the shared set is
     } else return error.TestUnexpectedResult;
     defer owned.deinit(allocator);
     try std.testing.expectEqual(POLYPHASE_TABLE_LEN, owned.weights().len);
+}
+
+test "rational resampler steps match direct positions" {
+    for ([_][2]u32{ .{ 44_100, SAMPLE_RATE }, .{ 96_000, SAMPLE_RATE }, .{ 22_050, FINGERPRINT_SAMPLE_RATE }, .{ 192_000, FINGERPRINT_SAMPLE_RATE }, .{ 7, 3 } }) |rates| {
+        var step = RationalStep.init(123_457, rates[0], rates[1]);
+        for (123_457..133_457) |index| {
+            const direct = RationalStep.init(index, rates[0], rates[1]);
+            try std.testing.expectEqual(direct.base, step.base);
+            try std.testing.expectEqual(direct.remainder, step.remainder);
+            step.advance();
+        }
+    }
 }

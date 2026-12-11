@@ -32,6 +32,16 @@ rescans stayed at 55–59 ms. See the
 Reproduce with `zig build optimization-bench -Doptimize=safe -- scan /tmp/ws-scan.sqlite 10000 4`
 from `core/`; the last argument is the worker count.
 
+## Model-free CLAP preprocessing
+
+`zig build optimization-bench -Doptimize=safe -- clap-windows /tmp/fixture N`
+renders the CLAP input windows of the caller-owned `/tmp/fixture.wav` N times
+without a model and prints the elapsed time and a digest of every window, so
+preprocessing changes can be checked for both speed and identical output. On
+2026-12-11, five passes over a 290 s 44.1 kHz stereo file (25 windows) took
+267–279 ms after window buffers were reused and source positions stepped
+exactly, against 300–311 ms before, with the same digest.
+
 ## Audio metadata (schema 16)
 
 The [schema-16 metadata follow-up](AUDIO_METADATA.md#validation-and-measurements)

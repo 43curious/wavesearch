@@ -158,7 +158,7 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 - [x] Cache stationary waveform geometry; update playhead/progress separately (`WaveformView`). Envelopes are equatable layers, and only the playhead line, played mask, time labels and accessibility value observe the 40 ms tick.
 - [x] Process portable waveform pushes as bucket-aligned runs rather than wide bucket division per frame; add appropriate vector reductions (`waveform.Analyzer.push`).
 - [x] Reuse bounded resampler coefficient tables; precompute PCM scales. Up to 16 rate pairs share immutable process-lifetime tables (about 2 MiB); further pairs get owned tables, so header rates cannot grow memory.
-- [ ] Reuse resampler buffers and use incremental rational phase stepping. Preserve preprocessing identity and numerical parity. ([#36](https://github.com/43curious/wavesearch/issues/36))
+- [x] Reuse resampler buffers and use incremental rational phase stepping. Preserve preprocessing identity and numerical parity. Window decode buffers persist per reader and source positions step exactly; output digests are unchanged and a 290 s 44.1 kHz file's CLAP windows render about 10% faster (`clap-windows` benchmark).
 - [x] Reduce redundant peak scans and high-channel-count scratch buffers in Accelerate loudness. Superseded: the Swift analyzer was removed; Zig scratch is bounded to 1,024-frame blocks.
 - [x] Avoid per-file loudness histogram setup: files shorter than one 400 ms gating block allocate no bins, and longer ones zero only the touched bin range.
 - Address acoustic candidate generation separately under I; this is a library-scaling concern, not merely a small DSP optimization.

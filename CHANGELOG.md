@@ -76,6 +76,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- CLAP window preprocessing reuses one decode buffer per file instead of
+  allocating about 2 MB per window, and resampling steps source positions
+  exactly instead of dividing 128-bit integers per output sample. Output is
+  byte-identical; a 290 s 44.1 kHz file's windows render about 10% faster.
+  `optimization-bench clap-windows` measures this without a model (#36).
 - Semantic preprocessing of float WAV/AIFF files checks the header, frame
   count and resampler table before scanning the whole file for non-finite
   samples, so files rejected by those checks skip the extra read. The scan

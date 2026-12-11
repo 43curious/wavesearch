@@ -3,6 +3,7 @@ const std = @import("std");
 const db = @import("db.zig");
 const search = @import("search.zig");
 const main_c = @import("main_c.zig");
+const clap_audio = @import("clap_audio.zig");
 const fingerprint = @import("fingerprint.zig");
 const perf = @import("perf.zig");
 const relevance = @import("relevance.zig");
@@ -52,6 +53,7 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, mode, "fingerprint-storage")) return fingerprintStorageBench(io, path, count);
     if (std.mem.eql(u8, mode, "trigram-detail")) return trigramDetailBench(path, count);
     if (std.mem.eql(u8, mode, "fingerprint-file")) return fingerprintFileBench(io, path, count);
+    if (std.mem.eql(u8, mode, "clap-windows")) return clapWindowsBench(io, path, count);
     if (std.mem.eql(u8, mode, "metadata-scan")) return metadataScanBench(io, path, count);
     if (std.mem.eql(u8, mode, "scan")) return scanBench(io, path, count, workers);
     if (std.mem.eql(u8, mode, "stage")) return stageBench(io, path, count);
@@ -258,6 +260,29 @@ fn fingerprintFileBench(io: std.Io, path: []const u8, seconds: usize) !void {
         digest.update(&raw);
     }
     std.debug.print("fixture_seconds={d} source_read_bytes={d} extraction_ms={d:.3} landmarks={d} landmark_digest={x} blob_bytes={d} peak_rss_bytes={d}\n", .{ seconds, reads, @as(f64, @floatFromInt(elapsed_ns)) / 1e6, landmarks.len, digest.final(), blob.len, perf.peakRssBytes() });
+}
+
+// Caller-owned PATH.wav; renders its CLAP input windows COUNT times without
+// a model, so preprocessing cost and output identity can be compared.
+fn clapWindowsBench(io: std.Io, path: []const u8, repeats: usize) !void {
+    const source = try std.fmt.allocPrint(allocator, "{s}.wav", .{path});
+    defer allocator.free(source);
+    const absolute = try std.Io.Dir.cwd().realPathFileAlloc(io, source, allocator);
+    defer allocator.free(absolute);
+    const window = try allocator.alloc(f32, clap_audio.WINDOW_SAMPLES);
+    defer allocator.free(window);
+    var digest = std.hash.Wyhash.init(0);
+    var windows: usize = 0;
+    const start = std.Io.Clock.awake.now(io);
+    for (0..repeats) |_| {
+        var reader = try clap_audio.WindowReader.initFile(allocator, io, absolute);
+        defer reader.deinit();
+        while (try reader.next(window)) {
+            digest.update(std.mem.sliceAsBytes(window));
+            windows += 1;
+        }
+    }
+    std.debug.print("repeats={d} windows={d} preprocessing_ms={d:.3} window_digest={x} peak_rss_bytes={d}\n", .{ repeats, windows, perf.milliseconds(elapsed(io, start)), digest.final(), perf.peakRssBytes() });
 }
 
 // Caller-owned PATH.audio fixture; no source is modified or deleted.
