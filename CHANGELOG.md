@@ -84,6 +84,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Fingerprint verification (`scoreLandmarks`) now precomputes query hash groups,
+  neighborhoods, and sampled occurrences once in `fingerprint.CompareScratch`
+  and reuses bounded vote-map capacity across candidates with bit-identical
+  results (#60).
 - Broad SQL-filtered semantic queries (`population >= SQ8_MIN_ROWS` without
   text predicates) now reuse packed `semantic_sq8_blocks` via sorted eligible
   ID merging and empty-block skipping, preserving exact Float32 parity and

@@ -238,6 +238,8 @@ fn scoreLandmarks(
     const ids = try db.fingerprints.fingerprintCandidateIds(allocator, algorithm_id, selected, folder_id, candidate_limit);
     defer allocator.free(ids);
 
+    var scratch = try fingerprint.CompareScratch.init(allocator, landmarks);
+    defer scratch.deinit();
     var scored: std.ArrayList(ScoredLandmark) = .empty;
     errdefer scored.deinit(allocator);
     var offset: usize = 0;
@@ -253,7 +255,7 @@ fn scoreLandmarks(
             try query_cancel.check();
             const reference = try fingerprint.deserialize(allocator, stored.landmarks);
             defer allocator.free(reference);
-            const match = try fingerprint.compare(allocator, landmarks, reference);
+            const match = try scratch.compare(reference);
             if (match.aligned >= 3 and match.score_ppm >= 30_000) try scored.append(allocator, .{ .id = stored.file_id, .source_hash = stored.source_content_hash, .match = match });
         }
     }
