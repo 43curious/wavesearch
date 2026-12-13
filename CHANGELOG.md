@@ -84,6 +84,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Lexical ranking adds soft term-proximity and English/Spanish natural-language
+  duration-intent signals (`ranking.proximityBonus`,
+  `ranking.durationIntentBonus`) strictly within the same match tier while
+  keeping unknown duration neutral and exact filename/hard-filter rules
+  authoritative (#62).
 - Lexical and hybrid text search now diversify reliable acoustic families
   (`member_count > 1`, `confidence_ppm >= 120000`, clean group state) so the
   best member of each distinct recording surfaces before near-identical takes,

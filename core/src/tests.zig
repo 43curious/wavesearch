@@ -1940,3 +1940,23 @@ test "Unicode folding, trigrams, and typo matching align with FTS5 across accent
     // Short typo on accented Spanish word (pajero -> pajaro).
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "pájero", 1, &rows, rows.len));
 }
+
+test "soft proximity and natural-language duration intent rank within match tiers without overriding exact hits" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+    const files = [_]db.ScannedFile{
+        .{ .path = "/lib/a_scattered.wav", .relative_path = "a_scattered.wav", .name = "a_scattered.wav", .search_text = "heavy library archive room studio wood door wooden floor metal slam", .duration_ms = 1200, .content_hash = 1, .file_size = 10, .mtime_ns = 1 },
+        .{ .path = "/lib/z_contiguous.wav", .relative_path = "z_contiguous.wav", .name = "z_contiguous.wav", .search_text = "recording of a heavy door slam in hallway", .duration_ms = 1200, .content_hash = 2, .file_size = 10, .mtime_ns = 1 },
+        .{ .path = "/lib/a_long_click.wav", .relative_path = "a_long_click.wav", .name = "a_long_click.wav", .search_text = "short metal click ambience bed", .duration_ms = 15_000, .content_hash = 3, .file_size = 10, .mtime_ns = 1 },
+        .{ .path = "/lib/z_short_click.wav", .relative_path = "z_short_click.wav", .name = "z_short_click.wav", .search_text = "short metal click crisp", .duration_ms = 400, .content_hash = 4, .file_size = 10, .mtime_ns = 1 },
+    };
+    try db.applyFolderIndex(1, &files);
+    var rows: [4]main_c.WSResult = undefined;
+
+    try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "heavy door slam", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("z_contiguous.wav", std.mem.sliceTo(&rows[0].name, 0));
+
+    try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "short metal click", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("z_short_click.wav", std.mem.sliceTo(&rows[0].name, 0));
+}

@@ -628,6 +628,7 @@ pub fn parseDurationMs(value: []const u8) ?i32 {
 const Ranked = struct {
     candidate_index: usize,
     class: u8,
+    soft_bonus: i8 = 0,
     bm25: f64,
 };
 
@@ -724,18 +725,19 @@ fn addLexicalAlternative(
     const normalized = normalizeText(raw_text);
     if (fts.isEmpty()) return;
     const before = ranked.items.len;
+    const has_duration_filter = filter.min_duration_ms != 0 or filter.max_duration_ms != 0;
     const exact = try db.exactNameCandidates(allocator, normalized.slice(), filter, candidate_limit);
     defer allocator.free(exact);
-    for (exact) |*row| try addRanked(allocator, candidates, ranked, seen, row, 0);
+    for (exact) |*row| try addRanked(allocator, candidates, ranked, seen, row, 0, softBonus(normalized.slice(), row, has_duration_filter));
     if (!(exact.len > 0 and limit == 1 and ranked.items.len > before)) {
         const primary = try db.unicodeCandidates(allocator, fts.slice(), filter, candidate_limit);
         defer allocator.free(primary);
-        for (primary) |*row| try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3);
+        for (primary) |*row| try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3, softBonus(normalized.slice(), row, has_duration_filter));
         const expanded = buildQuery(raw_text);
         if (primary.len < candidate_limit and !(exact.len > 0 and std.fs.path.extension(raw_text).len > 0) and !std.mem.eql(u8, expanded.slice(), fts.slice())) {
             const synonyms = try db.unicodeCandidates(allocator, expanded.slice(), filter, candidate_limit);
             defer allocator.free(synonyms);
-            for (synonyms) |*row| try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3);
+            for (synonyms) |*row| try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3, softBonus(normalized.slice(), row, has_duration_filter));
         }
     }
 
@@ -750,7 +752,7 @@ fn addLexicalAlternative(
             for (fuzzy) |*row| {
                 try query_cancel.check();
                 const class = classify(normalized.slice(), row, false) orelse continue;
-                try addRanked(allocator, candidates, ranked, seen, row, class);
+                try addRanked(allocator, candidates, ranked, seen, row, class, softBonus(normalized.slice(), row, has_duration_filter));
             }
         }
     }
@@ -771,7 +773,7 @@ fn addLexicalAlternative(
                 const rows = try db.unicodeCandidates(allocator, typo_query.slice(), filter, candidate_limit);
                 defer allocator.free(rows);
                 for (rows) |*row| {
-                    if (classify(normalized.slice(), row, false)) |class| try addRanked(allocator, candidates, ranked, seen, row, class);
+                    if (classify(normalized.slice(), row, false)) |class| try addRanked(allocator, candidates, ranked, seen, row, class, softBonus(normalized.slice(), row, has_duration_filter));
                 }
                 if (ranked.items.len - before >= candidate_limit) break;
             }
@@ -981,6 +983,13 @@ fn fusedLessThan(candidates: []db.Candidate, a: Fused, b: Fused) bool {
     return a_row.file_id < b_row.file_id;
 }
 
+fn softBonus(query_norm: []const u8, row: *const db.Candidate, has_duration_filter: bool) i8 {
+    const name = normalizeText(zSlice(&row.name));
+    const text = normalizeText(zSlice(&row.search_text));
+    return ranking.proximityBonus(query_norm, name.slice(), text.slice()) +
+        ranking.durationIntentBonus(query_norm, row.duration_ms, has_duration_filter);
+}
+
 fn addRanked(
     allocator: std.mem.Allocator,
     candidates: *std.ArrayList(db.Candidate),
@@ -988,9 +997,11 @@ fn addRanked(
     seen: *std.AutoHashMap(i32, usize),
     row: *const db.Candidate,
     class: u8,
+    soft_bonus: i8,
 ) !void {
     if (seen.get(row.file_id)) |index| {
         ranked.items[index].class = @min(ranked.items[index].class, class);
+        ranked.items[index].soft_bonus = @max(ranked.items[index].soft_bonus, soft_bonus);
         ranked.items[index].bm25 = @min(ranked.items[index].bm25, row.bm25);
         return;
     }
@@ -998,12 +1009,13 @@ fn addRanked(
     const candidate_index = candidates.items.len;
     try candidates.append(allocator, row.*);
     errdefer _ = candidates.pop();
-    try ranked.append(allocator, .{ .candidate_index = candidate_index, .class = class, .bm25 = row.bm25 });
+    try ranked.append(allocator, .{ .candidate_index = candidate_index, .class = class, .soft_bonus = soft_bonus, .bm25 = row.bm25 });
     try seen.put(row.file_id, ranked_index);
 }
 
 fn rankedLessThan(candidates: []db.Candidate, a: Ranked, b: Ranked) bool {
     if (a.class != b.class) return a.class < b.class;
+    if (a.soft_bonus != b.soft_bonus) return a.soft_bonus > b.soft_bonus;
     if (a.bm25 != b.bm25) return a.bm25 < b.bm25;
     const a_row = &candidates[a.candidate_index];
     const b_row = &candidates[b.candidate_index];
