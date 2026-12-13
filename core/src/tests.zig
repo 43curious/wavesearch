@@ -1902,3 +1902,41 @@ test "exclusions, phrases, and field constraints apply before limits and beyond 
     try std.testing.expectEqual(@as(usize, 1), count);
     try std.testing.expectEqualStrings("zz_target.wav", std.mem.sliceTo(&rows[0].name, 0));
 }
+
+test "Unicode folding, trigrams, and typo matching align with FTS5 across accents and non-Latin terms" {
+    const text_mod = @import("text.zig");
+    // Accented upper/lowercase, composed vs decomposed, ñ/Ñ -> n, and CJK.
+    try std.testing.expectEqualStrings("explosion", text_mod.normalize("EXPLOSIÓN").slice());
+    try std.testing.expectEqualStrings("explosion", text_mod.normalize("explosio\u{0301}n").slice());
+    try std.testing.expectEqualStrings("pajaro", text_mod.normalize("PÁJARO").slice());
+    try std.testing.expectEqualStrings("nino", text_mod.normalize("NIÑO").slice());
+    try std.testing.expect(text_mod.containsNormalizedPhrase("GRAN EXPLOSIÓN metálica", "explosion metalica"));
+    try std.testing.expect(text_mod.containsNormalizedPhrase("café 東京", "東京"));
+    // Multibyte substitution edit distance counts codepoints, not bytes.
+    try std.testing.expect(text_mod.distanceAtMostOne("pájaro", "pájero"));
+    try std.testing.expect(text_mod.distanceAtMostOne("東京駅", "東京港"));
+    try std.testing.expect(!text_mod.distanceAtMostOne("pájaro", "pajxxo"));
+    // Trigram expressions slice complete UTF-8 characters and stay valid UTF-8.
+    const tri = search.buildTrigramQuery("東京駅前 café explosión");
+    try std.testing.expect(std.unicode.utf8ValidateSlice(tri.slice()));
+    try std.testing.expect(std.mem.indexOf(u8, tri.slice(), "\"東京駅\"") != null);
+
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+    const files = [_]db.ScannedFile{
+        .{ .path = "/es/EXPLOSIÓN_metal.wav", .relative_path = "EXPLOSIÓN_metal.wav", .name = "EXPLOSIÓN_metal.wav", .search_text = "EXPLOSIÓN metal fuerte pájaro niño 東京駅", .duration_ms = 500, .content_hash = 1, .file_size = 10, .mtime_ns = 1 },
+        .{ .path = "/es/agua_calma.wav", .relative_path = "agua_calma.wav", .name = "agua_calma.wav", .search_text = "agua calma lluvia", .duration_ms = 500, .content_hash = 2, .file_size = 10, .mtime_ns = 1 },
+    };
+    try db.applyFolderIndex(1, &files);
+    var rows: [4]main_c.WSResult = undefined;
+    // Quoted phrase, field-scoped name:, exclusion, ñ/n, and non-Latin queries.
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "\"explosión metal\"", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "name:explosión", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "\"niño\"", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "\"nino\"", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "\"東京駅\"", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "metal -explosión", 1, &rows, rows.len));
+    // Short typo on accented Spanish word (pajero -> pajaro).
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "pájero", 1, &rows, rows.len));
+}

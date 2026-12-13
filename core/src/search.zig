@@ -1021,22 +1021,38 @@ pub const distanceAtMostOne = text_mod.distanceAtMostOne;
 
 pub fn buildTrigramQuery(input: []const u8) QueryBuf {
     var result = QueryBuf{};
-    var seen: [MAX_QUERY_LEN]u32 = undefined;
+    var seen: [MAX_QUERY_LEN]u64 = undefined;
     var seen_count: usize = 0;
     var words = std.mem.tokenizeAny(u8, input, " ");
     while (words.next()) |word| {
-        if (word.len < 3) continue;
-        for (0..word.len - 2) |i| {
-            const key = @as(u32, word[i]) | (@as(u32, word[i + 1]) << 8) | (@as(u32, word[i + 2]) << 16);
-            if (std.mem.indexOfScalar(u32, seen[0..seen_count], key) != null) continue;
+        // Slice three complete UTF-8 characters per trigram so multibyte
+        // sequences are never split into invalid UTF-8.
+        var offsets: [129]usize = undefined;
+        var char_count: usize = 0;
+        var pos: usize = 0;
+        while (pos < word.len and char_count < 128) {
+            const seq_len = std.unicode.utf8ByteSequenceLength(word[pos]) catch 1;
+            if (pos + seq_len > word.len) break;
+            offsets[char_count] = pos;
+            char_count += 1;
+            pos += seq_len;
+        }
+        offsets[char_count] = pos;
+        if (char_count < 3) continue;
+        for (0..char_count - 2) |i| {
+            const gram = word[offsets[i]..offsets[i + 3]];
+            const key = std.hash.Wyhash.hash(0, gram);
+            if (std.mem.indexOfScalar(u64, seen[0..seen_count], key) != null) continue;
             if (seen_count == seen.len) break;
             seen[seen_count] = key;
             seen_count += 1;
-            const needed: usize = 5 + (if (result.len > 0) @as(usize, 4) else 0);
+            var quoted_len: usize = 2;
+            for (gram) |b| quoted_len += if (b == '"') @as(usize, 2) else 1;
+            const needed = quoted_len + (if (result.len > 0) @as(usize, 4) else 0);
             if (needed > result.buf.len - result.len) break;
             if (result.len > 0) appendSlice(&result, " OR ");
             appendByte(&result, '"');
-            for (word[i .. i + 3]) |b| {
+            for (gram) |b| {
                 if (b == '"') appendByte(&result, '"');
                 appendByte(&result, b);
             }

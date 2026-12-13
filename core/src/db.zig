@@ -644,16 +644,23 @@ pub fn shortTypoTerms(allocator: std.mem.Allocator, token: []const u8) ![][]u8 {
         for (terms.items) |term| allocator.free(term);
         terms.deinit(allocator);
     }
-    if (token.len < 2 or token.len > 24 or !std.ascii.isAlphabetic(token[0]) or token[0] >= 127) return terms.toOwnedSlice(allocator);
+    const char_len = text_mod.utf8CharCount(token);
+    const first_cp = text_mod.firstCodepoint(token) orelse return terms.toOwnedSlice(allocator);
+    if (char_len < 2 or char_len > 24) return terms.toOwnedSlice(allocator);
+    if (first_cp < 128 and !std.ascii.isAlphabetic(@intCast(first_cp))) return terms.toOwnedSlice(allocator);
+    if (first_cp >= 0x10FFFF) return terms.toOwnedSlice(allocator);
+    var lower_buf: [4]u8 = undefined;
+    var upper_buf: [4]u8 = undefined;
+    const lower_len = std.unicode.utf8Encode(first_cp, &lower_buf) catch return terms.toOwnedSlice(allocator);
+    const upper_len = std.unicode.utf8Encode(first_cp + 1, &upper_buf) catch return terms.toOwnedSlice(allocator);
     const reader = try LexicalReader.acquire();
     defer reader.release();
     const stmt = try prepareOn(reader.handle, "SELECT term FROM files_vocab WHERE term>=? AND term<? AND length(term) BETWEEN ? AND ? ORDER BY doc DESC,term LIMIT 64");
     defer _ = c.sqlite3_finalize(stmt);
-    const next = [_]u8{token[0] + 1};
-    try bindText(stmt, 1, token[0..1]);
-    try bindText(stmt, 2, &next);
-    try bindInt(stmt, 3, @intCast(token.len - 1));
-    try bindInt(stmt, 4, @intCast(token.len + 1));
+    try bindText(stmt, 1, lower_buf[0..lower_len]);
+    try bindText(stmt, 2, upper_buf[0..upper_len]);
+    try bindInt(stmt, 3, @intCast(char_len - 1));
+    try bindInt(stmt, 4, @intCast(char_len + 1));
     while (true) {
         try query_cancel.check();
         const rc = c.sqlite3_step(stmt);

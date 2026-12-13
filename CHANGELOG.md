@@ -231,6 +231,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Unicode phrase/exclusion checks, trigram query generation, and short-typo
+  lookup now fold Latin case and diacritics (matching FTS5 `unicode61
+  remove_diacritics 1`, including composed/decomposed forms and `ñ`/`Ñ` → `n`)
+  and operate on complete UTF-8 codepoints instead of raw bytes (#56).
 - The lazy CLAP audio encoder session now releases immediately after the final
   bounded core refinement step, host-decoded publication, or terminal failure
   drains global pending embeddings for the active model (without requiring an
