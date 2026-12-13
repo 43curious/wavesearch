@@ -918,6 +918,38 @@ test "searchPcm matches searchPath on multi-window resampled audio and shares CL
     try std.testing.expect(windows_compared >= 2);
 }
 
+test "text search diversifies reliable acoustic family variants while keeping exact hits and all takes" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try fixture.tmp.dir.createDir(io, "family-div", .default_dir);
+    // 3 near-identical takes of family A (named alphabetically early so they rank first).
+    try writeFingerprintWav(fixture.tmp.dir, "family-div/aa_door_slam_01.wav", 16_000, 0, 1.5, 1.0, false);
+    try writeFingerprintWav(fixture.tmp.dir, "family-div/aa_door_slam_02.wav", 16_000, 0, 1.5, 0.8, false);
+    try writeFingerprintWav(fixture.tmp.dir, "family-div/aa_door_slam_03.wav", 16_000, 0, 1.5, 0.6, false);
+    // 1 distinct door slam recording (alphabetically later).
+    try writeFingerprintWav(fixture.tmp.dir, "family-div/zz_door_slam_other.wav", 16_000, 0, 1.5, 1.0, true);
+    try openFixture(&fixture);
+    const dir = try fixture.path("family-div");
+    defer allocator.free(dir);
+    try search.indexFolder(allocator, 1, dir);
+    _ = try acoustic.indexPending(allocator, 1, 0);
+
+    var rows: [8]main_c.WSResult = undefined;
+    const count = try search.search(allocator, "door slam", 1, &rows, rows.len);
+    try std.testing.expectEqual(@as(usize, 4), count);
+    // Top 2 results must show BOTH distinct families before the duplicate takes.
+    try std.testing.expectEqualStrings("aa_door_slam_01.wav", std.mem.sliceTo(&rows[0].name, 0));
+    try std.testing.expectEqualStrings("zz_door_slam_other.wav", std.mem.sliceTo(&rows[1].name, 0));
+    // Secondary takes remain accessible right after in deterministic order.
+    try std.testing.expectEqualStrings("aa_door_slam_02.wav", std.mem.sliceTo(&rows[2].name, 0));
+    try std.testing.expectEqualStrings("aa_door_slam_03.wav", std.mem.sliceTo(&rows[3].name, 0));
+
+    // Exact filename hit stays rank 0 even if it's a secondary take.
+    const exact_count = try search.search(allocator, "aa_door_slam_02.wav", 1, &rows, rows.len);
+    try std.testing.expectEqual(@as(usize, 1), exact_count);
+    try std.testing.expectEqualStrings("aa_door_slam_02.wav", std.mem.sliceTo(&rows[0].name, 0));
+}
+
 comptime {
     _ = @import("acoustic_acceptance.zig");
 }

@@ -84,6 +84,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Lexical and hybrid text search now diversify reliable acoustic families
+  (`member_count > 1`, `confidence_ppm >= 120000`, clean group state) so the
+  best member of each distinct recording surfaces before near-identical takes,
+  while preserving exact filename/stem priority and keeping all takes in a
+  deterministic secondary wave (#61).
 - Fingerprint verification (`scoreLandmarks`) now precomputes query hash groups,
   neighborhoods, and sampled occurrences once in `fingerprint.CompareScratch`
   and reuses bounded vote-map capacity across candidates with bit-identical

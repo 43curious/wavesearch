@@ -700,6 +700,7 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
         try addLexicalAlternative(allocator, parsed.alternative(alternative_index), filter, limit, candidate_limit, &candidates, &ranked, &seen);
     }
     std.mem.sort(Ranked, ranked.items, candidates.items, rankedLessThan);
+    try diversifyByAcousticFamily(allocator, Ranked, ranked.items, candidates.items);
     const count = @min(limit, ranked.items.len);
     const rows = try allocator.alloc(db.Candidate, count);
     for (ranked.items[0..count], rows) |item, *row| row.* = candidates.items[item.candidate_index];
@@ -906,6 +907,7 @@ fn searchWithEmbeddingOnce(
     if (@import("builtin").is_test) if (test_after_hybrid_retrieval) |hook| hook();
     if (!std.meta.eql(lexical_revision, try db.catalogRevision())) return error.StaleSemanticSnapshot;
     std.mem.sort(Fused, fused.items, candidates.items, fusedLessThan);
+    try diversifyByAcousticFamily(allocator, Fused, fused.items, candidates.items);
     const count = @min(max, fused.items.len);
     for (fused.items[0..count], 0..) |item, i| copyResult(&candidates.items[item.candidate_index], &out[i]);
     return count;
@@ -913,6 +915,48 @@ fn searchWithEmbeddingOnce(
 
 fn reciprocalRank(zero_based_rank: usize) u64 {
     return RRF_SCALE / (RRF_OFFSET + @as(u64, @intCast(zero_based_rank)) + 1);
+}
+
+/// Surfaces the best eligible member of each reliable acoustic family ahead of
+/// additional near-identical takes while preserving exact filename/stem hits at
+/// the top and keeping every matching take in a deterministic secondary wave.
+fn diversifyByAcousticFamily(allocator: std.mem.Allocator, comptime T: type, items: []T, candidates: []const db.Candidate) !void {
+    if (items.len < 2) return;
+    const ids = try allocator.alloc(i32, items.len);
+    defer allocator.free(ids);
+    for (items, ids) |item, *id| id.* = candidates[item.candidate_index].file_id;
+    var family_by_file = try db.fingerprints.reliableAcousticGroupsForIds(allocator, ids);
+    defer family_by_file.deinit();
+    if (family_by_file.count() < 2) return;
+
+    var seen_families = std.AutoHashMap(i64, void).init(allocator);
+    defer seen_families.deinit();
+    var primary: std.ArrayList(T) = .empty;
+    defer primary.deinit(allocator);
+    var secondary: std.ArrayList(T) = .empty;
+    defer secondary.deinit(allocator);
+    try primary.ensureTotalCapacity(allocator, items.len);
+
+    for (items) |item| {
+        const is_exact = if (T == Ranked) item.class == 0 else item.exact;
+        const file_id = candidates[item.candidate_index].file_id;
+        if (is_exact) {
+            primary.appendAssumeCapacity(item);
+            if (family_by_file.get(file_id)) |gid| try seen_families.put(gid, {});
+            continue;
+        }
+        if (family_by_file.get(file_id)) |gid| {
+            const gop = try seen_families.getOrPut(gid);
+            if (gop.found_existing) {
+                try secondary.append(allocator, item);
+                continue;
+            }
+        }
+        primary.appendAssumeCapacity(item);
+    }
+    if (secondary.items.len == 0) return;
+    @memcpy(items[0..primary.items.len], primary.items);
+    @memcpy(items[primary.items.len..], secondary.items);
 }
 
 fn isExactMatch(query: []const u8, row: *const db.Candidate) bool {

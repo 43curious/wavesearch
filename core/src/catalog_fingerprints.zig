@@ -578,6 +578,56 @@ pub fn acousticGroupInfo(algorithm_id: i64, file_id: i32) !?AcousticGroupInfo {
     return .{ .group_id = c.sqlite3_column_int64(stmt, 0), .member_count = @intCast(c.sqlite3_column_int64(stmt, 1)), .confidence_ppm = @intCast(c.sqlite3_column_int64(stmt, 2)) };
 }
 
+/// Batched lookup of reliable (`member_count > 1`, `confidence_ppm >= 120000`,
+/// clean `acoustic_group_state`) family IDs for a bounded candidate set.
+/// Returns an empty map when groups are absent or dirty.
+pub fn reliableAcousticGroupsForIds(allocator: std.mem.Allocator, ids: []const i32) !std.AutoHashMap(i32, i64) {
+    var groups = std.AutoHashMap(i32, i64).init(allocator);
+    errdefer groups.deinit();
+    if (ids.len == 0) return groups;
+    db.lock();
+    defer db.mutex.unlock();
+    const alg_stmt = try db.prepareLocked("SELECT a.id FROM fingerprint_algorithms a JOIN acoustic_group_state s ON s.algorithm_id=a.id AND s.dirty=0 WHERE a.algorithm_key=?");
+    defer _ = c.sqlite3_finalize(alg_stmt);
+    try db.bindText(alg_stmt, 1, fingerprint.ALGORITHM_KEY);
+    if (c.sqlite3_step(alg_stmt) != c.SQLITE_ROW) return groups;
+    const algorithm_id = c.sqlite3_column_int64(alg_stmt, 0);
+
+    const CHUNK = 64;
+    var offset: usize = 0;
+    while (offset < ids.len) : (offset += CHUNK) {
+        try query_cancel.check();
+        const batch = ids[offset..@min(offset + CHUNK, ids.len)];
+        var sql_buf: [512]u8 = undefined;
+        var pos: usize = 0;
+        const prefix = "SELECT file_id,group_id FROM acoustic_groups WHERE algorithm_id=? AND member_count>1 AND confidence_ppm>=120000 AND file_id IN (";
+        @memcpy(sql_buf[pos..][0..prefix.len], prefix);
+        pos += prefix.len;
+        for (0..batch.len) |i| {
+            if (i > 0) {
+                sql_buf[pos] = ',';
+                pos += 1;
+            }
+            sql_buf[pos] = '?';
+            pos += 1;
+        }
+        sql_buf[pos] = ')';
+        pos += 1;
+        sql_buf[pos] = 0;
+        const stmt = try db.prepareLocked(sql_buf[0..pos :0]);
+        defer _ = c.sqlite3_finalize(stmt);
+        try db.bindInt64(stmt, 1, algorithm_id);
+        for (batch, 0..) |id, i| try db.bindInt(stmt, @intCast(i + 2), id);
+        while (true) {
+            const rc = c.sqlite3_step(stmt);
+            if (rc == c.SQLITE_DONE) break;
+            if (rc != c.SQLITE_ROW) return error.StepFailed;
+            try groups.put(c.sqlite3_column_int(stmt, 0), c.sqlite3_column_int64(stmt, 1));
+        }
+    }
+    return groups;
+}
+
 pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candidate {
     db.lock();
     defer db.mutex.unlock();
