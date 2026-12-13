@@ -820,6 +820,54 @@ test "acoustic group rebuild handles terminal failure, reopen, and offline libra
     try std.testing.expectEqual(@as(u32, 2), (try acoustic.groupInfo(allocator, a_id)).?.member_count);
 }
 
+test "searchByFileId reuses stored fingerprint and embedding without reading audio and falls back when unanalyzed" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try fixture.tmp.dir.createDir(io, "byid", .default_dir);
+    try writeFingerprintWav(fixture.tmp.dir, "byid/source.wav", 48_000, 0, 2.0, 1.0, false);
+    try writeFingerprintWav(fixture.tmp.dir, "byid/variant.wav", 44_100, 0, 2.0, 0.5, false);
+    try writeFingerprintWav(fixture.tmp.dir, "byid/semantic_only.wav", 48_000, 0, 2.0, 1.0, true);
+    try openFixture(&fixture);
+    const dir = try fixture.path("byid");
+    defer allocator.free(dir);
+    try search.indexFolder(allocator, 1, dir);
+
+    const src_info = (try db.inspectFile("source.wav")).?;
+    const var_info = (try db.inspectFile("variant.wav")).?;
+    const sem_info = (try db.inspectFile("semantic_only.wav")).?;
+    const src_id: i32 = @intCast(src_info.id);
+    const var_id: i32 = @intCast(var_info.id);
+    const sem_id: i32 = @intCast(sem_info.id);
+
+    // Unanalyzed file returns WS_EXAMPLE_NOT_ANALYZED (-3).
+    var abi_out = std.mem.zeroes([8]main_c.WSExampleResult);
+    for (&abi_out) |*item| item.struct_size = @sizeOf(main_c.WSExampleResult);
+    try std.testing.expectEqual(@as(c_int, -3), main_c.ws_search_by_example_id_v1(null, src_id, 1, &abi_out, abi_out.len));
+
+    // Embedding-only reuse works even before fingerprinting.
+    _ = try db.embeddings.setSemanticModel("test/byid", 2);
+    try db.embeddings.upsertSemanticEmbedding(allocator, src_id, src_info.content_hash, &.{ 1, 0 });
+    try db.embeddings.upsertSemanticEmbedding(allocator, sem_id, sem_info.content_hash, &.{ 0.99, 0.141 });
+    const emb_only_count = main_c.ws_search_by_example_id_v1(null, src_id, 1, &abi_out, abi_out.len);
+    try std.testing.expect(emb_only_count >= 2);
+
+    // Fingerprint + embedding reuse matches fresh searchPath and works even after source file is removed (offline).
+    _ = try acoustic.indexPending(allocator, 1, 0);
+    const src_path = try fixture.path("byid/source.wav");
+    defer allocator.free(src_path);
+    const fresh = try acoustic.searchPath(allocator, src_path, 1, 8);
+    defer allocator.free(fresh);
+    // Delete the source file on disk to prove zero audio reads.
+    try fixture.tmp.dir.deleteFile(io, "byid/source.wav");
+    const reused = (try acoustic.searchByFileId(allocator, src_id, 1, 8)).?;
+    defer allocator.free(reused);
+    try std.testing.expect(reused.len >= 3);
+    try std.testing.expectEqual(src_id, reused[0].candidate.file_id);
+    try std.testing.expectEqual(var_id, reused[1].candidate.file_id);
+    try std.testing.expectEqual(fresh[0].fingerprint_score_ppm, reused[0].fingerprint_score_ppm);
+    try std.testing.expectEqual(fresh[1].fingerprint_score_ppm, reused[1].fingerprint_score_ppm);
+}
+
 comptime {
     _ = @import("acoustic_acceptance.zig");
 }

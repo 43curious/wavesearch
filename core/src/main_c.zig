@@ -1195,6 +1195,37 @@ fn fillExampleResults(matches: []const acoustic.SearchResult, output: [*]WSExamp
     };
 }
 
+pub export fn ws_search_by_example_id_v1(request: ?*query_cancel.Request, file_id: c_int, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
+    const results = out orelse {
+        setLastErrorMessage("NullResults");
+        return -1;
+    };
+    if (file_id <= 0 or max_results < 0) {
+        setLastErrorMessage("InvalidExampleArguments");
+        return -1;
+    }
+    const max: usize = @intCast(max_results);
+    for (results[0..max]) |item| {
+        if (item.struct_size != @sizeOf(WSExampleResult)) {
+            setLastErrorMessage("InvalidExampleResultSize");
+            return -1;
+        }
+    }
+    const previous = query_cancel.current;
+    query_cancel.current = request;
+    defer query_cancel.current = previous;
+    if (query_cancel.isCancelled()) return -2;
+    const matches = (acoustic.searchByFileId(allocator, file_id, if (folder_id >= 0) folder_id else null, max) catch |err| {
+        if (err == error.Cancelled) return -2;
+        setLastError(err);
+        return -1;
+    }) orelse return -3;
+    defer allocator.free(matches);
+    const count = @min(matches.len, max);
+    fillExampleResults(matches[0..count], results);
+    return @intCast(count);
+}
+
 pub export fn ws_acoustic_group(file_id: c_int, out: ?*WSAcousticGroup) c_int {
     const result = out orelse {
         setLastErrorMessage("NullGroup");

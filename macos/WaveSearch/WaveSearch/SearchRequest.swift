@@ -101,6 +101,20 @@ nonisolated final class SearchRequest: @unchecked Sendable {
                     return SearchOutcome(error: String(localized: "Search failed"))
                 }
                 url = file(row).url
+                // Reuse stored fingerprint and/or active embedding without reading source audio.
+                var storedRaw = [WSExampleResult](repeating: WSExampleResult(), count: 200)
+                for index in storedRaw.indices { storedRaw[index].struct_size = UInt32(MemoryLayout<WSExampleResult>.size) }
+                let storedCount = storedRaw.withUnsafeMutableBufferPointer {
+                    ws_search_by_example_id_v1(request.handle, id, request.folderID, $0.baseAddress, Int32($0.count))
+                }
+                if storedCount == WS_QUERY_CANCELLED { return SearchOutcome(cancelled: true) }
+                if storedCount >= 0 {
+                    return SearchOutcome(files: storedRaw.prefix(Int(storedCount)).map { file($0.result, group: $0.acoustic_group_id) },
+                                         exampleSourceName: url.deletingPathExtension().lastPathComponent)
+                }
+                guard storedCount == WS_EXAMPLE_NOT_ANALYZED else {
+                    return exampleFailure(url, diagnostic: ifBackendError() ?? "Core status \(storedCount)")
+                }
             case .external(let externalURL):
                 url = externalURL
             }

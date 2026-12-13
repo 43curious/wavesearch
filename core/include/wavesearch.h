@@ -406,6 +406,13 @@ int ws_search_by_example_v2(WSQueryRequest *request, const char *path, int folde
 int ws_search_by_example_pcm_v2(WSQueryRequest *request, const float *samples,
                                 uint64_t frames, uint32_t channels, uint32_t sample_rate,
                                 int folder_id, WSExampleResult *out, int max_results);
+// Search by catalog file ID using stored fingerprint and/or active semantic
+// embedding without decoding source audio. Returns result count (>= 0),
+// WS_EXAMPLE_NOT_ANALYZED (-3) when neither analysis is stored yet,
+// WS_QUERY_CANCELLED (-2) on cancellation, or -1 on error.
+#define WS_EXAMPLE_NOT_ANALYZED (-3)
+int ws_search_by_example_id_v1(WSQueryRequest *request, int file_id, int folder_id,
+                               WSExampleResult *out, int max_results);
 
 // Load/unload the verified CLAP model pack and dynamically loaded ONNX Runtime.
 // No model or runtime is downloaded by the library.

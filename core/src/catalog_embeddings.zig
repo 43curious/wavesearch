@@ -878,6 +878,27 @@ pub fn hasPendingEmbeddings(model_id: i64) !bool {
     return c.sqlite3_column_int(stmt, 0) != 0;
 }
 
+/// Loads one file's normalized active-model embedding if its `source_content_hash`
+/// matches the current `files` row. Avoids scanning or loading the vector catalog.
+pub fn loadActiveEmbeddingForFile(allocator: std.mem.Allocator, file_id: i32) !?[]f32 {
+    db.lock();
+    defer db.mutex.unlock();
+    const info = (try activeSemanticInfoLocked()) orelse return null;
+    const stmt = try db.prepareLocked("SELECT e.vector FROM file_embeddings e JOIN files f ON f.id=e.file_id AND f.content_hash=e.source_content_hash WHERE e.model_id=? AND e.file_id=?");
+    defer _ = c.sqlite3_finalize(stmt);
+    try db.bindInt64(stmt, 1, info.model_id);
+    try db.bindInt(stmt, 2, file_id);
+    const rc = c.sqlite3_step(stmt);
+    if (rc == c.SQLITE_DONE) return null;
+    if (rc != c.SQLITE_ROW) return error.StepFailed;
+    const blob = c.sqlite3_column_blob(stmt, 0) orelse return error.InvalidStoredVector;
+    const length: usize = @intCast(c.sqlite3_column_bytes(stmt, 0));
+    const decoded = try allocator.alloc(f32, info.dimension);
+    errdefer allocator.free(decoded);
+    try vector.decodeNormalizedInto(@as([*]const u8, @ptrCast(blob))[0..length], decoded);
+    return decoded;
+}
+
 pub fn packSemanticBlocks() !usize {
     db.lock();
     defer db.mutex.unlock();

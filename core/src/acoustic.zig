@@ -166,6 +166,24 @@ pub fn searchPath(allocator: std.mem.Allocator, path: []const u8, folder_id: ?i3
     return searchWithLandmarksAndPath(allocator, landmarks, path, folder_id, max);
 }
 
+/// Reuses a catalog file's stored current-algorithm fingerprint and/or active
+/// semantic embedding without opening source audio or running CLAP inference.
+/// Returns `null` when neither analysis is stored yet so callers can fall back.
+pub fn searchByFileId(allocator: std.mem.Allocator, file_id: i32, folder_id: ?i32, max: usize) !?[]SearchResult {
+    try query_cancel.check();
+    if (max == 0) return try allocator.alloc(SearchResult, 0);
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    var stored_fp = try db.fingerprints.loadFingerprint(allocator, algorithm_id, file_id);
+    defer if (stored_fp) |*fp| fp.deinit(allocator);
+    const stored_emb = try db.embeddings.loadActiveEmbeddingForFile(allocator, file_id);
+    defer if (stored_emb) |emb| allocator.free(emb);
+    if (stored_fp == null and stored_emb == null) return null;
+
+    const landmarks = if (stored_fp) |fp| try fingerprint.deserialize(allocator, fp.landmarks) else null;
+    defer if (landmarks) |lm| allocator.free(lm);
+    return try fuseSearch(allocator, landmarks, stored_emb, folder_id, max);
+}
+
 const ScoredLandmark = struct { id: i32, source_hash: i64, match: fingerprint.Match };
 
 fn scoreLandmarks(
@@ -247,24 +265,41 @@ pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerpr
 }
 
 fn searchWithLandmarksAndPath(allocator: std.mem.Allocator, landmarks: []const fingerprint.Landmark, path: []const u8, folder_id: ?i32, max: usize) ![]SearchResult {
-    const acoustic_results = try searchLandmarks(allocator, landmarks, folder_id, CANDIDATE_LIMIT);
-    defer allocator.free(acoustic_results);
+    var embedding_buf: [512]f32 = undefined;
+    var query_embedding: ?[]const f32 = null;
+    var provider_ref = if (clap_provider.canSearch()) clap_provider.acquire() else null;
+    if (provider_ref) |*provider| {
+        defer provider.release();
+        try provider.provider.embedAudio(path, &embedding_buf);
+        query_embedding = &embedding_buf;
+    }
+    return fuseSearch(allocator, landmarks, query_embedding, folder_id, max);
+}
 
+/// Shared acoustic + semantic RRF fusion used by file, PCM, and catalog-ID example searches.
+pub fn fuseSearch(
+    allocator: std.mem.Allocator,
+    landmarks: ?[]const fingerprint.Landmark,
+    query_embedding: ?[]const f32,
+    folder_id: ?i32,
+    max: usize,
+) ![]SearchResult {
     var by_id = std.AutoHashMap(i32, usize).init(allocator);
     defer by_id.deinit();
     var fused: std.ArrayList(SearchResult) = .empty;
     defer fused.deinit(allocator);
-    for (acoustic_results) |result| {
-        try by_id.put(result.candidate.file_id, fused.items.len);
-        try fused.append(allocator, result);
+
+    if (landmarks) |lm| {
+        const acoustic_results = try searchLandmarks(allocator, lm, folder_id, CANDIDATE_LIMIT);
+        defer allocator.free(acoustic_results);
+        for (acoustic_results) |result| {
+            try by_id.put(result.candidate.file_id, fused.items.len);
+            try fused.append(allocator, result);
+        }
     }
 
-    var provider_ref = if (clap_provider.canSearch()) clap_provider.acquire() else null;
-    if (provider_ref) |*provider| {
-        defer provider.release();
-        var embedding: [512]f32 = undefined;
-        try provider.provider.embedAudio(path, &embedding);
-        if (try semantic.topK(allocator, &embedding, .{ .folder_id = folder_id }, CANDIDATE_LIMIT)) |retrieval| {
+    if (query_embedding) |embedding| {
+        if (try semantic.topK(allocator, embedding, .{ .folder_id = folder_id }, CANDIDATE_LIMIT)) |retrieval| {
             defer allocator.free(retrieval.matches);
             const semantic_ids = try allocator.alloc(i32, retrieval.matches.len);
             defer allocator.free(semantic_ids);

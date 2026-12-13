@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- `ws_search_by_example_id_v1` (`WS_EXAMPLE_NOT_ANALYZED`) lets Find Similar
+  Sounds reuse a catalog file's stored fingerprint and/or active-model semantic
+  embedding without reopening source audio or running CLAP inference, falling
+  back to file/host-PCM decoding only when neither analysis is stored yet (#57).
 - Scans of libraries on internal Apple silicon storage open, read metadata from
   and hash changed files on four worker threads (`WS_INDEX_PARALLEL`,
   `WS_CAP_PARALLEL_SCAN`). A 10,000-file first scan fell from 9–22 s to about
