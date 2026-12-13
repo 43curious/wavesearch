@@ -291,6 +291,17 @@ pub fn indexPending(allocator: std.mem.Allocator, folder_id: ?i32, max_files: us
     return indexPendingExpected(allocator, folder_id, max_files, cancellation.currentGeneration());
 }
 
+/// Releases the lazy audio encoder once no embedding remains pending for this
+/// model in any folder or format (core or host-decoded). Preserves the text
+/// session and prompt cache, and synchronizes with in-flight `runAudio` via
+/// `ClapSessions.audio_mutex`.
+pub fn releaseAudioIfDrained(provider: *Provider) void {
+    if (!provider.sessions.audioLoaded()) return;
+    if (!(db.embeddings.hasPendingEmbeddings(provider.model_id) catch true)) {
+        provider.sessions.releaseAudio();
+    }
+}
+
 pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_files: usize, expected_generation: u64) !IndexResult {
     const cancel = cancellation.beginExpected(expected_generation);
     defer cancellation.end();
@@ -300,11 +311,10 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     const provider = provider_ref.provider;
     var result = IndexResult{};
     var cursor: i32 = 0;
-    var drained = false;
-    // Once no embedding is pending for the model in any folder or format
-    // (including host-decoded files), release the audio encoder. This happens
-    // at most once per refinement run, not once per step.
-    defer if (drained and !(db.embeddings.hasPendingEmbeddings(provider.model_id) catch true)) provider.sessions.releaseAudio();
+    // Release the lazy audio encoder whenever this bounded or unbounded step
+    // (success, terminal failure, or empty fetch) leaves zero pending work
+    // globally for this model.
+    defer releaseAudioIfDrained(provider);
 
     while (max_files == 0 or result.attempted < max_files) {
         if (cancel.isCancelled()) return error.Cancelled;
@@ -315,10 +325,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         const formats: db.embeddings.PendingFormats = if (host_audio.enabled()) .built_in else .all;
         const pending = try db.embeddings.pendingSemanticFilesForModelAfter(allocator, provider.model_id, folder_id, remaining, cursor, formats);
         defer db.embeddings.freePendingSemanticFiles(allocator, pending);
-        if (pending.len == 0) {
-            drained = true;
-            break;
-        }
+        if (pending.len == 0) break;
         cursor = pending[pending.len - 1].id;
 
         for (pending) |file| {

@@ -465,7 +465,18 @@ test "opt-in real CLAP provider text and generated 48k WAV integration" {
     const sounds_path = try fixture.path("sounds");
     defer allocator.free(sounds_path);
     try search.indexFolder(allocator, 12, sounds_path);
-    const indexed = try clap_provider.indexPending(allocator, 12, 0);
+    // Drain with one-file bounded steps so the final file (without an extra
+    // empty call) triggers audio-session release while mid-run steps do not.
+    var indexed = clap_provider.IndexResult{};
+    for (0..4) |step| {
+        const one = try clap_provider.indexPending(allocator, 12, 1);
+        indexed.attempted += one.attempted;
+        indexed.successful += one.successful;
+        indexed.failed += one.failed;
+        var mid_ref = clap_provider.acquire().?;
+        defer mid_ref.release();
+        if (step < 3) try std.testing.expect(mid_ref.provider.sessions.audioLoaded());
+    }
     try std.testing.expectEqual(@as(usize, 4), indexed.attempted);
     try std.testing.expectEqual(@as(usize, 3), indexed.successful);
     try std.testing.expectEqual(@as(usize, 1), indexed.failed);
@@ -518,9 +529,15 @@ test "opt-in host-decoded PCM produces the core's semantic embedding with a real
     try clap_provider.load(std.mem.span(runtime_ptr), std.mem.span(model_ptr), 2);
     defer clap_provider.unload();
     try host_audio.setEnabled(true);
-    const core = try clap_provider.indexPending(allocator, 1, 0);
+    const core = try clap_provider.indexPending(allocator, 1, 1);
     try std.testing.expectEqual(@as(usize, 1), core.successful);
     try std.testing.expectEqual(@as(usize, 0), core.failed);
+    // Host-decoded copy.flac is still pending, so the audio session stays warm.
+    {
+        var warm_ref = clap_provider.acquire().?;
+        defer warm_ref.release();
+        try std.testing.expect(warm_ref.provider.sessions.audioLoaded());
+    }
 
     var item = (try host_audio.next(allocator, 1, 0)).?;
     defer item.deinit(allocator);
@@ -536,6 +553,12 @@ test "opt-in host-decoded PCM produces the core's semantic embedding with a real
     while (offset < frames) : (offset += 32_768) try session.push(pcm[offset..@min(frames, offset + 32_768)]);
     const published = try session.finish(@import("cancellation.zig").currentGeneration());
     try std.testing.expect(published.semantic);
+    // Final host-decoded publication drained global pending work and released the audio session.
+    {
+        var drained_ref = clap_provider.acquire().?;
+        defer drained_ref.release();
+        try std.testing.expect(!drained_ref.provider.sessions.audioLoaded());
+    }
 
     var snapshot = (try db.embeddings.loadActiveVectorSnapshot(allocator)).?;
     defer snapshot.deinit(allocator);

@@ -231,6 +231,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- The lazy CLAP audio encoder session now releases immediately after the final
+  bounded core refinement step, host-decoded publication, or terminal failure
+  drains global pending embeddings for the active model (without requiring an
+  extra empty refinement call or churning while other folders/formats remain
+  pending) (#54).
 - Unchanged files reinspected for a newer metadata extraction version now also
   refresh `files.search_text` and `files.duration_ms` in the same publication
   transaction while preserving IDs and source-bound analysis, and

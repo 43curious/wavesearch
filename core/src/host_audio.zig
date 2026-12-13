@@ -91,10 +91,17 @@ pub fn fail(allocator: std.mem.Allocator, file_id: i32, content_hash: i64, needs
         try db.fingerprints.recordFingerprintFailure(algorithm_id, file_id, content_hash, FAILURE_CODE, detail);
         try acoustic.rebuildGroupsIfDrained(allocator, algorithm_id);
     }
-    if (needs.semantic) db.embeddings.recordEmbeddingFailure(file_id, content_hash, FAILURE_CODE, detail) catch |err| switch (err) {
-        error.NoActiveSemanticModel, error.StaleContentHash, error.FileNotFound => {},
-        else => return err,
-    };
+    if (needs.semantic) {
+        db.embeddings.recordEmbeddingFailure(file_id, content_hash, FAILURE_CODE, detail) catch |err| switch (err) {
+            error.NoActiveSemanticModel, error.StaleContentHash, error.FileNotFound => {},
+            else => return err,
+        };
+        if (clap_provider.acquire()) |*ref| {
+            var provider_ref = ref.*;
+            defer provider_ref.release();
+            clap_provider.releaseAudioIfDrained(provider_ref.provider);
+        }
+    }
 }
 
 /// One file's decoded PCM. Pushing runs fingerprint analysis incrementally,
@@ -183,6 +190,7 @@ pub const Session = struct {
             const provider = provider_ref.provider;
             // A model switched mid-decode leaves the file pending for the new one.
             if (provider.model_id != self.model_id.?) break :semantic;
+            defer clap_provider.releaseAudioIfDrained(provider);
             var windows = try self.stream.windowReader();
             var embedding: [onnx.EMBEDDING_DIMENSION]f32 = undefined;
             try provider.embedAudioReader(&windows, cancel, &embedding);

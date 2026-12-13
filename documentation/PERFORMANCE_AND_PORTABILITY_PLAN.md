@@ -195,7 +195,7 @@ ONNX already uses configured intra-op threads, one inter-op thread, graph optimi
 
 - [ ] Measure idle, text-only, audio-only, combined-session, and post-unload resident memory. ([#36](https://github.com/43curious/wavesearch/issues/36))
 - [x] Separate text/audio session lifetimes: the provider opens the text session at load and the audio session on first audio inference, so a search-only provider (for example on a fully refined library) never holds the audio encoder. Both close together at unload.
-- [x] Release an idle audio session without load/unload churn: a refinement step that finds no pending embedding for the model in any folder or format (host-decoded files included) closes it, at most once per refinement run; the next audio inference reopens it.
+- [x] Release an idle audio session without load/unload churn: after any bounded or unbounded core refinement step, host-decoded publication, or terminal failure, `clap_provider.releaseAudioIfDrained` closes the lazy audio session once no embedding remains pending for the model in any folder or format (preserving the text session and prompt cache); the next audio inference reopens it.
 - [x] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering. Measured in [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md#batching-and-threads); the app keeps two refinement threads.
 - [x] Evaluate accelerated execution providers only with latency, memory, numerical, and packaging tests—not as an assumed improvement. CoreML was evaluated in [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md) and not adopted.
 
