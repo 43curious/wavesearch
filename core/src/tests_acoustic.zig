@@ -819,3 +819,7 @@ test "acoustic group rebuild handles terminal failure, reopen, and offline libra
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_acoustic_flush_groups_v1());
     try std.testing.expectEqual(@as(u32, 2), (try acoustic.groupInfo(allocator, a_id)).?.member_count);
 }
+
+comptime {
+    _ = @import("acoustic_acceptance.zig");
+}

@@ -97,5 +97,10 @@ zig build acoustic-acceptance -- \
   ../.acoustic-acceptance/audio ../.acoustic-acceptance/labels.tsv
 ```
 
-The harness enforces precision >= 0.99 and source-family recall@5 >= 0.90;
-normal builds/tests never invoke FFmpeg or download this corpus.
+The harness excludes the query recording's exact catalog `file_id` before
+assigning top-5 ranks or counting high-confidence true/false positives (while
+keeping independently stored transformed variants eligible, including lossless
+conversions with identical PCM). It reports query count, `tp`/`fp`,
+precision (`>= 0.99`), `source_family_recall@5` (`>= 0.90`), and per-transform
+top-5 retrieval counts; normal builds/tests never invoke FFmpeg or download
+this corpus. Production example search may still return the query recording.

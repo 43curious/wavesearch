@@ -231,6 +231,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- The opt-in acoustic acceptance harness now excludes the query recording's
+  exact catalog `file_id` before assigning top-5 ranks and counting precision,
+  and reports per-transform retrieval counts (#53).
 - Pending refinement queues (`pending_embeddings` and `pending_fingerprints`,
   schema v21) now index `core_decoded` directly from `audio_formats.zig`, so
   bounded one-file core and host-decoded queries seek in O(log N) instead of
