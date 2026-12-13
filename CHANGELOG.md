@@ -8,6 +8,13 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- `WSWaveformAnalyzerConfig` now accepts additive speaker-layout flags
+  (`WS_WAVEFORM_ANALYZE_CHANNEL_MASK` with `WS_SPEAKER_*` bitmask in
+  `reserved[0]`, or `WS_WAVEFORM_ANALYZE_UNKNOWN_LAYOUT` for uniform 1.0
+  weights on discrete multi-mic recordings) while preserving legacy positional
+  defaults and per-channel sample peaks; added
+  `clap_audio.hasPolarityCancellation` for opposite-polarity stereo diagnostics
+  (#64).
 - Host-decoded PCM example search (`ws_search_by_example_pcm_v2` /
   `acoustic.searchPcm`) now runs the same optional CLAP window preprocessing
   and acoustic+semantic RRF fusion as file-path example search without writing

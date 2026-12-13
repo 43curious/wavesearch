@@ -6,6 +6,18 @@ pub const CODEC_VERSION: u32 = 3;
 pub const PURPOSE_DETAILED: u32 = 1;
 pub const PURPOSE_UNIVERSAL: u32 = 2;
 pub const FLAG_LOUDNESS: u32 = 1;
+pub const FLAG_CHANNEL_MASK: u32 = 1 << 1;
+pub const FLAG_UNKNOWN_LAYOUT: u32 = 1 << 2;
+
+pub const SPEAKER_FRONT_LEFT: u64 = 0x0001;
+pub const SPEAKER_FRONT_RIGHT: u64 = 0x0002;
+pub const SPEAKER_FRONT_CENTER: u64 = 0x0004;
+pub const SPEAKER_LOW_FREQUENCY: u64 = 0x0008;
+pub const SPEAKER_BACK_LEFT: u64 = 0x0010;
+pub const SPEAKER_BACK_RIGHT: u64 = 0x0020;
+pub const SPEAKER_SIDE_LEFT: u64 = 0x0200;
+pub const SPEAKER_SIDE_RIGHT: u64 = 0x0400;
+const SPEAKER_SURROUND_MASK: u64 = SPEAKER_BACK_LEFT | SPEAKER_BACK_RIGHT | SPEAKER_SIDE_LEFT | SPEAKER_SIDE_RIGHT;
 pub const BACKEND_AUTO: u32 = 0;
 pub const BACKEND_PORTABLE: u32 = 1;
 pub const BACKEND_ACCELERATE: u32 = 2;
@@ -182,19 +194,40 @@ const Loudness = struct {
     total_energy: f64 = 0,
     total_frames: u64 = 0,
 
-    fn init(allocator: std.mem.Allocator, sample_rate: f64, channel_count: usize, total_frames: u64) !Loudness {
+    fn init(allocator: std.mem.Allocator, sample_rate: f64, channel_count: usize, total_frames: u64, flags: u32, channel_mask: u64) !Loudness {
         const filters = try allocator.alloc(KFilter, channel_count);
         errdefer allocator.free(filters);
         const weights = try allocator.alloc(f64, channel_count);
         errdefer allocator.free(weights);
-        for (filters, 0..) |*filter, channel| {
-            filter.* = KFilter.init(sample_rate);
-            weights[channel] = if (channel_count >= 6 and channel == 3)
-                0
-            else if (channel_count >= 6 and channel >= 4)
-                1.41
-            else
-                1;
+        if ((flags & FLAG_CHANNEL_MASK) != 0) {
+            var remaining = channel_mask;
+            for (filters, 0..) |*filter, channel| {
+                filter.* = KFilter.init(sample_rate);
+                const bit = remaining & (~remaining +% 1);
+                remaining &= remaining - 1;
+                weights[channel] = if (bit == SPEAKER_LOW_FREQUENCY)
+                    0
+                else if ((bit & SPEAKER_SURROUND_MASK) != 0)
+                    1.41
+                else
+                    1;
+            }
+        } else if ((flags & FLAG_UNKNOWN_LAYOUT) != 0) {
+            for (filters, 0..) |*filter, channel| {
+                filter.* = KFilter.init(sample_rate);
+                weights[channel] = 1;
+            }
+        } else {
+            // Legacy positional fallback for callers that do not pass a layout flag.
+            for (filters, 0..) |*filter, channel| {
+                filter.* = KFilter.init(sample_rate);
+                weights[channel] = if (channel_count >= 6 and channel == 3)
+                    0
+                else if (channel_count >= 6 and channel >= 4)
+                    1.41
+                else
+                    1;
+            }
         }
         const segment_frames = @max(1, @as(u64, @intFromFloat(@round(sample_rate * 0.1))));
         // A gating block needs four full 100 ms segments, so shorter one-shots
@@ -444,7 +477,7 @@ pub const Analyzer = struct {
         const block_planes = try allocator.alloc([]const f32, config.channel_count);
         errdefer allocator.free(block_planes);
         var loudness: ?Loudness = null;
-        if ((config.flags & FLAG_LOUDNESS) != 0) loudness = try Loudness.init(allocator, config.sample_rate, config.channel_count, config.total_frames);
+        if ((config.flags & FLAG_LOUDNESS) != 0) loudness = try Loudness.init(allocator, config.sample_rate, config.channel_count, config.total_frames, config.flags, config.reserved[0]);
         analyzer.* = .{
             .allocator = allocator,
             .config = config,
@@ -572,7 +605,13 @@ pub const Analyzer = struct {
 fn validateConfig(config: types.WSWaveformAnalyzerConfig) !void {
     if (config.struct_size != @sizeOf(types.WSWaveformAnalyzerConfig) or config.version != types.WS_WAVEFORM_ANALYZER_ABI_VERSION) return error.UnsupportedVersion;
     if (config.purpose != PURPOSE_DETAILED and config.purpose != PURPOSE_UNIVERSAL) return error.InvalidArgument;
-    if ((config.flags & ~FLAG_LOUDNESS) != 0 or config.reserved0 != 0 or config.reserved1 != 0 or config.reserved[0] != 0 or config.reserved[1] != 0) return error.InvalidArgument;
+    const allowed_flags = FLAG_LOUDNESS | FLAG_CHANNEL_MASK | FLAG_UNKNOWN_LAYOUT;
+    const has_mask = (config.flags & FLAG_CHANNEL_MASK) != 0;
+    const has_unknown = (config.flags & FLAG_UNKNOWN_LAYOUT) != 0;
+    if ((config.flags & ~allowed_flags) != 0 or (has_mask and has_unknown) or config.reserved0 != 0 or config.reserved1 != 0 or config.reserved[1] != 0) return error.InvalidArgument;
+    if (has_mask) {
+        if (config.reserved[0] == 0 or @popCount(config.reserved[0]) != config.channel_count) return error.InvalidArgument;
+    } else if (config.reserved[0] != 0) return error.InvalidArgument;
     if (config.backend == BACKEND_ACCELERATE) return error.UnsupportedBackend;
     if (config.backend != BACKEND_AUTO and config.backend != BACKEND_PORTABLE) return error.UnsupportedBackend;
     if (!std.math.isFinite(config.sample_rate) or config.sample_rate < 1 or config.sample_rate > 768_000) return error.InvalidArgument;

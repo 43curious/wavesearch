@@ -610,6 +610,31 @@ pub fn decodeFingerprintFile(allocator: std.mem.Allocator, io: std.Io, path: []c
     return output;
 }
 
+/// Detects opposite-polarity multichannel cancellation where per-channel RMS
+/// energy is strong (`>= 1e-4`) while the averaged mono mix collapses below
+/// 10% of the mean per-channel energy. Canonical downmixing remains unchanged
+/// until measured relevance justifies a versioned algorithm bump.
+pub fn hasPolarityCancellation(interleaved: []const f32, channels: u16) bool {
+    if (channels < 2 or interleaved.len < channels or interleaved.len % channels != 0) return false;
+    const frames = interleaved.len / channels;
+    var mono_energy: f64 = 0;
+    var channel_energy: f64 = 0;
+    const inv_ch = 1.0 / @as(f64, @floatFromInt(channels));
+    for (0..frames) |frame| {
+        var sum: f64 = 0;
+        for (interleaved[frame * channels ..][0..channels]) |s| {
+            if (!std.math.isFinite(s)) continue;
+            const v: f64 = s;
+            sum += v;
+            channel_energy += v * v;
+        }
+        const m = sum * inv_ch;
+        mono_energy += m * m;
+    }
+    const mean_ch_energy = channel_energy * inv_ch;
+    return mean_ch_energy >= 1.0e-4 * @as(f64, @floatFromInt(frames)) and mono_energy < mean_ch_energy * 0.01;
+}
+
 /// Streams one open core-decoded file (WAV, Wave64, or AIFF) in bounded mono
 /// chunks into a `PcmStream` so fingerprint analysis and CLAP window rendering
 /// share one file open and one decode pass without retaining the full timeline.

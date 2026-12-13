@@ -554,6 +554,22 @@ int ws_waveform_cache_store(const char *path, const uint8_t *bytes, uint64_t siz
 #define WS_WAVEFORM_PURPOSE_DETAILED_4096 1u
 #define WS_WAVEFORM_PURPOSE_UNIVERSAL_512 2u
 #define WS_WAVEFORM_ANALYZE_LOUDNESS 1u
+// Explicit speaker-layout flags (mutually exclusive):
+// - CHANNEL_MASK: config.reserved[0] holds a WAVEFORMATEXTENSIBLE speaker bitmask
+//   with popcount == channel_count; ITU-R BS.1770 weights follow speaker roles.
+// - UNKNOWN_LAYOUT: independent/unknown multichannel layout; all channels carry
+//   uniform loudness weight 1.0 (channel 4 is not discarded as LFE).
+#define WS_WAVEFORM_ANALYZE_CHANNEL_MASK (1u << 1)
+#define WS_WAVEFORM_ANALYZE_UNKNOWN_LAYOUT (1u << 2)
+
+#define WS_SPEAKER_FRONT_LEFT UINT64_C(0x0001)
+#define WS_SPEAKER_FRONT_RIGHT UINT64_C(0x0002)
+#define WS_SPEAKER_FRONT_CENTER UINT64_C(0x0004)
+#define WS_SPEAKER_LOW_FREQUENCY UINT64_C(0x0008)
+#define WS_SPEAKER_BACK_LEFT UINT64_C(0x0010)
+#define WS_SPEAKER_BACK_RIGHT UINT64_C(0x0020)
+#define WS_SPEAKER_SIDE_LEFT UINT64_C(0x0200)
+#define WS_SPEAKER_SIDE_RIGHT UINT64_C(0x0400)
 
 #define WS_WAVEFORM_BACKEND_AUTO 0u
 #define WS_WAVEFORM_BACKEND_PORTABLE 1u

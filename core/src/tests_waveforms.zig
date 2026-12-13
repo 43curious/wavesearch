@@ -401,3 +401,86 @@ test "waveform eviction batches more than 256 details while preserving universal
     try std.testing.expectEqual(@as(i64, 0), status.detailed_bytes);
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
 }
+
+test "multichannel loudness respects explicit speaker channel mask, unknown layout, and LFE peaks" {
+    const clap_audio = @import("clap_audio.zig");
+    const sample_rate: f64 = 48_000;
+    const frames: usize = 48_000; // 1.0 s (> 400 ms gating block)
+    const channels: u32 = 6;
+    const pcm = try allocator.alloc(f32, frames * channels);
+    defer allocator.free(pcm);
+    @memset(pcm, 0);
+    // Put a 1 kHz sine exclusively in channel index 3 (4th channel).
+    for (0..frames) |f| {
+        const t = @as(f64, @floatFromInt(f)) / sample_rate;
+        pcm[f * channels + 3] = @floatCast(0.5 * @sin(2.0 * std.math.pi * 1000.0 * t));
+    }
+
+    const mask_51 = waveform.SPEAKER_FRONT_LEFT | waveform.SPEAKER_FRONT_RIGHT | waveform.SPEAKER_FRONT_CENTER |
+        waveform.SPEAKER_LOW_FREQUENCY | waveform.SPEAKER_BACK_LEFT | waveform.SPEAKER_BACK_RIGHT;
+
+    // 1. Explicit 5.1 mask: channel 3 is LFE -> excluded from integrated loudness, peak still preserved.
+    var cfg_lfe = std.mem.zeroes(@import("types.zig").WSWaveformAnalyzerConfig);
+    cfg_lfe.struct_size = @sizeOf(@import("types.zig").WSWaveformAnalyzerConfig);
+    cfg_lfe.version = @import("types.zig").WS_WAVEFORM_ANALYZER_ABI_VERSION;
+    cfg_lfe.purpose = waveform.PURPOSE_UNIVERSAL;
+    cfg_lfe.flags = waveform.FLAG_LOUDNESS | waveform.FLAG_CHANNEL_MASK;
+    cfg_lfe.sample_rate = sample_rate;
+    cfg_lfe.total_frames = frames;
+    cfg_lfe.channel_count = channels;
+    cfg_lfe.reserved[0] = mask_51;
+    const a_lfe = try waveform.Analyzer.create(allocator, cfg_lfe);
+    defer a_lfe.deinit();
+    var buf = std.mem.zeroes(@import("types.zig").WSWaveformPCMBuffer);
+    buf.struct_size = @sizeOf(@import("types.zig").WSWaveformPCMBuffer);
+    buf.version = @import("types.zig").WS_WAVEFORM_PCM_BUFFER_VERSION;
+    buf.layout = waveform.LAYOUT_INTERLEAVED;
+    buf.channel_count = channels;
+    var off: usize = 0;
+    while (off < frames) {
+        const n = @min(@as(usize, 16_384), frames - off);
+        buf.frame_count = n;
+        buf.interleaved = pcm[off * channels ..].ptr;
+        try a_lfe.push(buf);
+        off += n;
+    }
+    const r_lfe = try a_lfe.finish();
+    defer r_lfe.deinit();
+    // Isolated LFE has no gated loudness, yet retains its ~-6 dBFS sample peak.
+    try std.testing.expect(r_lfe.integrated_lufs == null);
+    try std.testing.expect(r_lfe.sample_peak_dbfs != null and r_lfe.sample_peak_dbfs.? > -6.5 and r_lfe.sample_peak_dbfs.? < -5.5);
+
+    // 2. Explicit UNKNOWN_LAYOUT: 6 independent mics -> channel 3 IS weighted 1.0 and produces valid LUFS.
+    var cfg_unknown = cfg_lfe;
+    cfg_unknown.flags = waveform.FLAG_LOUDNESS | waveform.FLAG_UNKNOWN_LAYOUT;
+    cfg_unknown.reserved[0] = 0;
+    const a_unk = try waveform.Analyzer.create(allocator, cfg_unknown);
+    defer a_unk.deinit();
+    off = 0;
+    while (off < frames) {
+        const n = @min(@as(usize, 16_384), frames - off);
+        buf.frame_count = n;
+        buf.interleaved = pcm[off * channels ..].ptr;
+        try a_unk.push(buf);
+        off += n;
+    }
+    const r_unk = try a_unk.finish();
+    defer r_unk.deinit();
+    try std.testing.expect(r_unk.integrated_lufs != null and r_unk.integrated_lufs.? > -12.0 and r_unk.integrated_lufs.? < -6.0);
+
+    // 3. Invalid mask popcount mismatch is rejected.
+    var cfg_bad = cfg_lfe;
+    cfg_bad.reserved[0] = waveform.SPEAKER_FRONT_LEFT | waveform.SPEAKER_FRONT_RIGHT;
+    try std.testing.expectError(error.InvalidArgument, waveform.Analyzer.create(allocator, cfg_bad));
+
+    // 4. Opposite-polarity stereo cancellation diagnostic.
+    var stereo: [256 * 2]f32 = undefined;
+    for (0..256) |i| {
+        const v: f32 = @floatCast(0.5 * @sin(0.1 * @as(f64, @floatFromInt(i))));
+        stereo[i * 2] = v;
+        stereo[i * 2 + 1] = -v;
+    }
+    try std.testing.expect(clap_audio.hasPolarityCancellation(&stereo, 2));
+    for (0..256) |i| stereo[i * 2 + 1] = stereo[i * 2];
+    try std.testing.expect(!clap_audio.hasPolarityCancellation(&stereo, 2));
+}
