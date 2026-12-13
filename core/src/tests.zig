@@ -1810,3 +1810,95 @@ test "lexical reader runs without write mutex, hydrates >64 hits in batches, and
     defer allocator.free(hits);
     try std.testing.expectEqual(@as(usize, 10), hits.len);
 }
+
+test "exclusions, phrases, and field constraints apply before limits and beyond 2048-byte text" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+
+    var files: std.ArrayList(db.ScannedFile) = .empty;
+    defer {
+        for (files.items) |f| {
+            allocator.free(f.path);
+            allocator.free(f.relative_path);
+            allocator.free(f.name);
+            allocator.free(f.search_text);
+        }
+        files.deinit(allocator);
+    }
+
+    // 270 alphabetically early <2s rain loop files (exceeding MAX_CANDIDATES=256).
+    for (0..270) |i| {
+        const name = try std.fmt.allocPrint(allocator, "aa_rain_loop_{d:0>3}.wav", .{i});
+        const path = try std.fmt.allocPrint(allocator, "/lib/loops/{s}", .{name});
+        const rel = try std.fmt.allocPrint(allocator, "loops/{s}", .{name});
+        const stext = try std.fmt.allocPrint(allocator, "rain rain loop {d:0>3}", .{i});
+        try files.append(allocator, .{
+            .path = path,
+            .relative_path = rel,
+            .name = name,
+            .search_text = stext,
+            .duration_ms = 1000,
+            .content_hash = @intCast(i + 1),
+            .file_size = 100,
+            .mtime_ns = 1,
+        });
+    }
+    // Qualifying file #271: alphabetically late, lower BM25, plus long >2048-byte metadata.
+    var long_text: std.ArrayList(u8) = .empty;
+    defer long_text.deinit(allocator);
+    try long_text.appendSlice(allocator, "foley rain ");
+    for (0..300) |_| try long_text.appendSlice(allocator, "padding ");
+    try long_text.appendSlice(allocator, "deep cavern echo");
+    try files.append(allocator, .{
+        .path = try allocator.dupe(u8, "/lib/foley/zz_target.wav"),
+        .relative_path = try allocator.dupe(u8, "foley/zz_target.wav"),
+        .name = try allocator.dupe(u8, "zz_target.wav"),
+        .search_text = try long_text.toOwnedSlice(allocator),
+        .duration_ms = 1000,
+        .content_hash = 9001,
+        .file_size = 100,
+        .mtime_ns = 1,
+    });
+    // Excluded word placed beyond the 2048-byte boundary.
+    var long_excluded: std.ArrayList(u8) = .empty;
+    defer long_excluded.deinit(allocator);
+    try long_excluded.appendSlice(allocator, "foley rain ");
+    for (0..300) |_| try long_excluded.appendSlice(allocator, "padding ");
+    try long_excluded.appendSlice(allocator, "deep cavern forbidden");
+    try files.append(allocator, .{
+        .path = try allocator.dupe(u8, "/lib/foley/zz_forbidden.wav"),
+        .relative_path = try allocator.dupe(u8, "foley/zz_forbidden.wav"),
+        .name = try allocator.dupe(u8, "zz_forbidden.wav"),
+        .search_text = try long_excluded.toOwnedSlice(allocator),
+        .duration_ms = 1000,
+        .content_hash = 9002,
+        .file_size = 100,
+        .mtime_ns = 1,
+    });
+    try db.applyFolderIndex(1, files.items);
+
+    var rows: [8]main_c.WSResult = undefined;
+    // Filter-only: <2s -loop must skip all 270 early loops and find both zz_ files.
+    try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "<2s -loop", 1, &rows, rows.len));
+    // Lexical: rain -loop -forbidden must skip 270 loops AND reject zz_forbidden (>2048B).
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "rain -loop -forbidden", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("zz_target.wav", std.mem.sliceTo(&rows[0].name, 0));
+    // Quoted phrase beyond 2048 bytes + path: constraint.
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "\"deep cavern\" path:foley -forbidden", 1, &rows, rows.len));
+    try std.testing.expectEqualStrings("zz_target.wav", std.mem.sliceTo(&rows[0].name, 0));
+
+    // Semantic top-K: 270 loops have closer vectors [1, 0], zz_target has [0.8, 0.6].
+    _ = try db.embeddings.setSemanticModel("test/pre-limit", 2);
+    for (0..270) |i| {
+        const rel = try std.fmt.allocPrint(allocator, "loops/aa_rain_loop_{d:0>3}.wav", .{i});
+        defer allocator.free(rel);
+        const info = (try db.inspectFile(rel)).?;
+        try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(info.id), info.content_hash, &.{ 1, 0 });
+    }
+    const target_info = (try db.inspectFile("foley/zz_target.wav")).?;
+    try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(target_info.id), target_info.content_hash, &.{ 0.8, 0.6 });
+    const count = try search.searchWithEmbedding(allocator, "storm name:zz_target -loop", &.{ 1, 0 }, 1, &rows, rows.len);
+    try std.testing.expectEqual(@as(usize, 1), count);
+    try std.testing.expectEqualStrings("zz_target.wav", std.mem.sliceTo(&rows[0].name, 0));
+}

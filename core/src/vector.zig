@@ -1,10 +1,45 @@
 const std = @import("std");
+const text_mod = @import("text.zig");
 
 pub const VECTOR_FORMAT = "f32le-l2-v1";
 pub const MAX_DIMENSION: usize = 65_536;
 const LANES = 8;
 const Vec = @Vector(LANES, f32);
 const NORMALIZED_TOLERANCE: f64 = 1.0e-4;
+
+pub const TextField = enum { text, name, path };
+pub const TextRequirement = struct { field: TextField, value: []const u8 };
+
+/// Hard per-row text constraints (`-excluded`, `"phrase"`, `name:`, `path:`)
+/// evaluated against full untruncated catalog columns before candidate limits.
+pub const TextFilter = struct {
+    excluded: []const u8 = "",
+    requirements: [8]TextRequirement = undefined,
+    requirement_count: usize = 0,
+
+    pub fn isEmpty(self: TextFilter) bool {
+        return self.excluded.len == 0 and self.requirement_count == 0;
+    }
+
+    pub fn matches(self: TextFilter, name: []const u8, path: []const u8, search_text: []const u8) bool {
+        if (self.isEmpty()) return true;
+        if (self.excluded.len > 0) {
+            var terms = std.mem.tokenizeScalar(u8, self.excluded, ' ');
+            while (terms.next()) |term| {
+                if (text_mod.containsNormalizedPhrase(name, term) or text_mod.containsNormalizedPhrase(search_text, term)) return false;
+            }
+        }
+        for (self.requirements[0..self.requirement_count]) |req| {
+            const found = switch (req.field) {
+                .text => text_mod.containsNormalizedPhrase(name, req.value) or text_mod.containsNormalizedPhrase(search_text, req.value),
+                .name => text_mod.containsNormalizedPhrase(name, req.value),
+                .path => text_mod.containsNormalizedPhrase(path, req.value),
+            };
+            if (!found) return false;
+        }
+        return true;
+    }
+};
 
 pub const Filter = struct {
     folder_id: ?i32 = null,
@@ -18,13 +53,19 @@ pub const Filter = struct {
     /// Required user tags as `\x1fa\x1fb\x1f` (lowercase), and how many.
     tags: ?[]const u8 = null,
     tag_count: u32 = 0,
+    /// Exclusions, quoted phrases, and `name:`/`path:` constraints.
+    text: TextFilter = .{},
 
     pub fn hasAudioMeta(self: Filter) bool {
         return self.channels != null or self.sample_rate != null or self.bit_depth != null;
     }
 
-    pub fn hasAny(self: Filter) bool {
+    pub fn hasSqlFilter(self: Filter) bool {
         return self.folder_id != null or self.category != null or self.min_duration_ms != 0 or self.max_duration_ms != 0 or self.hasAudioMeta() or self.format_ext != null or self.tags != null;
+    }
+
+    pub fn hasAny(self: Filter) bool {
+        return self.hasSqlFilter() or !self.text.isEmpty();
     }
 };
 

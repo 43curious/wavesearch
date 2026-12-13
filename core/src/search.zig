@@ -410,33 +410,22 @@ pub const ParsedQuery = struct {
         return self.required_text.buf[requirement.start..][0..requirement.len];
     }
 
-    /// Whether lexical/semantic candidates need a per-row text check.
-    fn checksRows(self: *const ParsedQuery) bool {
-        return self.excluded.len > 0 or self.requirement_count > 0;
-    }
-
-    /// A row fails if it contains an excluded term or misses a requirement.
-    fn rejects(self: *const ParsedQuery, row: *const db.Candidate) bool {
-        if (!self.checksRows()) return false;
-        if (matchesExcluded(self.excluded.slice(), row)) return true;
-        if (self.requirement_count == 0) return false;
-        const name = normalizeText(zSlice(&row.name));
-        const text = normalizeText(zSlice(&row.search_text));
-        const path = normalizeText(zSlice(&row.path));
-        for (self.requirements[0..self.requirement_count]) |requirement| {
-            const wanted = self.requirementText(requirement);
-            const found = switch (requirement.field) {
-                .text => containsPhrase(name.slice(), wanted) or containsPhrase(text.slice(), wanted),
-                .name => containsPhrase(name.slice(), wanted),
-                .path => containsPhrase(path.slice(), wanted),
-            };
-            if (!found) return true;
-        }
-        return false;
-    }
-
-    /// The filter borrows `tags` from this query, which must outlive it.
+    /// The filter borrows `tags`, `excluded`, and `required_text` from this query.
     pub fn toFilter(self: *const ParsedQuery, folder_id: ?i32) vector.Filter {
+        var text_filter = vector.TextFilter{
+            .excluded = self.excluded.slice(),
+            .requirement_count = self.requirement_count,
+        };
+        for (self.requirements[0..self.requirement_count], 0..) |req, i| {
+            text_filter.requirements[i] = .{
+                .field = switch (req.field) {
+                    .text => .text,
+                    .name => .name,
+                    .path => .path,
+                },
+                .value = self.requirementText(req),
+            };
+        }
         return .{
             .folder_id = folder_id,
             .min_duration_ms = self.min_ms,
@@ -448,6 +437,7 @@ pub const ParsedQuery = struct {
             .format_ext = self.format_ext,
             .tags = if (self.tag_count > 0) self.tags.slice() else null,
             .tag_count = self.tag_count,
+            .text = text_filter,
         };
     }
 
@@ -694,16 +684,7 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
     const filter = parsed.toFilter(folder_id);
     if (raw_text.len == 0) {
         if (!parsed.hasFilter()) return allocator.alloc(db.Candidate, 0);
-        const rows = try db.durationCandidates(allocator, filter, if (parsed.checksRows()) @min(MAX_CANDIDATES, @max(limit * 4, @as(usize, 32))) else limit);
-        if (!parsed.checksRows()) return rows;
-        var kept: usize = 0;
-        for (rows) |row| {
-            if (parsed.rejects(&row)) continue;
-            rows[kept] = row;
-            kept += 1;
-            if (kept == limit) break;
-        }
-        return allocator.realloc(rows, kept);
+        return db.durationCandidates(allocator, filter, limit);
     }
 
     var candidates: std.ArrayList(db.Candidate) = .empty;
@@ -716,7 +697,7 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
     // Each `OR` alternative runs every stage into one ranked set; a row found
     // by several keeps its best tier and BM25.
     for (0..parsed.alternativeCount()) |alternative_index| {
-        try addLexicalAlternative(allocator, &parsed, parsed.alternative(alternative_index), filter, limit, candidate_limit, &candidates, &ranked, &seen);
+        try addLexicalAlternative(allocator, parsed.alternative(alternative_index), filter, limit, candidate_limit, &candidates, &ranked, &seen);
     }
     std.mem.sort(Ranked, ranked.items, candidates.items, rankedLessThan);
     const count = @min(limit, ranked.items.len);
@@ -729,7 +710,6 @@ fn fetchLexicalRows(allocator: std.mem.Allocator, query: []const u8, folder_id: 
 /// stages to the shared ranked set. Gates count only this alternative's rows.
 fn addLexicalAlternative(
     allocator: std.mem.Allocator,
-    parsed: *const ParsedQuery,
     raw_text: []const u8,
     filter: vector.Filter,
     limit: usize,
@@ -745,16 +725,16 @@ fn addLexicalAlternative(
     const before = ranked.items.len;
     const exact = try db.exactNameCandidates(allocator, normalized.slice(), filter, candidate_limit);
     defer allocator.free(exact);
-    for (exact) |*row| if (!parsed.rejects(row)) try addRanked(allocator, candidates, ranked, seen, row, 0);
+    for (exact) |*row| try addRanked(allocator, candidates, ranked, seen, row, 0);
     if (!(exact.len > 0 and limit == 1 and ranked.items.len > before)) {
         const primary = try db.unicodeCandidates(allocator, fts.slice(), filter, candidate_limit);
         defer allocator.free(primary);
-        for (primary) |*row| if (!parsed.rejects(row)) try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3);
+        for (primary) |*row| try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3);
         const expanded = buildQuery(raw_text);
         if (primary.len < candidate_limit and !(exact.len > 0 and std.fs.path.extension(raw_text).len > 0) and !std.mem.eql(u8, expanded.slice(), fts.slice())) {
             const synonyms = try db.unicodeCandidates(allocator, expanded.slice(), filter, candidate_limit);
             defer allocator.free(synonyms);
-            for (synonyms) |*row| if (!parsed.rejects(row)) try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3);
+            for (synonyms) |*row| try addRanked(allocator, candidates, ranked, seen, row, classify(normalized.slice(), row, true) orelse 3);
         }
     }
 
@@ -768,7 +748,6 @@ fn addLexicalAlternative(
             defer allocator.free(fuzzy);
             for (fuzzy) |*row| {
                 try query_cancel.check();
-                if (parsed.rejects(row)) continue;
                 const class = classify(normalized.slice(), row, false) orelse continue;
                 try addRanked(allocator, candidates, ranked, seen, row, class);
             }
@@ -791,7 +770,6 @@ fn addLexicalAlternative(
                 const rows = try db.unicodeCandidates(allocator, typo_query.slice(), filter, candidate_limit);
                 defer allocator.free(rows);
                 for (rows) |*row| {
-                    if (parsed.rejects(row)) continue;
                     if (classify(normalized.slice(), row, false)) |class| try addRanked(allocator, candidates, ranked, seen, row, class);
                 }
                 if (ranked.items.len - before >= candidate_limit) break;
@@ -896,7 +874,6 @@ fn searchWithEmbeddingOnce(
     defer semantic_rank.deinit();
     for (retrieval.matches, 0..) |match, rank| try semantic_rank.put(match.file_id, .{ .rank = rank, .score = match.score, .source_hash = match.source_content_hash });
     for (semantic_rows) |row| {
-        if (parsed.rejects(&row)) continue;
         const semantic_item = semantic_rank.get(row.file_id) orelse continue;
         if (row.content_hash != semantic_item.source_hash) continue;
         const confidence = ranking.semanticConfidence(semantic_item.score);
@@ -1004,34 +981,6 @@ fn classify(query: []const u8, row: *const db.Candidate, allow_fts: bool) ?u8 {
     if (std.ascii.findIgnoreCase(text.slice(), q) != null or std.ascii.findIgnoreCase(name.slice(), q) != null or allTokensPresent(q, text.slice())) return 2;
     if (allTokensNear(q, text.slice())) return 4;
     return if (allow_fts) 3 else null;
-}
-
-fn matchesExcluded(excluded: []const u8, row: *const db.Candidate) bool {
-    if (excluded.len == 0) return false;
-    const name = normalizeText(zSlice(&row.name));
-    const text = normalizeText(zSlice(&row.search_text));
-    var terms = std.mem.tokenizeScalar(u8, excluded, ' ');
-    while (terms.next()) |term| {
-        if (hasTokenPrefix(term, name.slice()) or hasTokenPrefix(term, text.slice())) return true;
-    }
-    return false;
-}
-
-/// Whether `phrase` occurs in `haystack` starting at a word boundary; like
-/// other terms, its last word may be a prefix.
-fn containsPhrase(haystack: []const u8, phrase: []const u8) bool {
-    var start: usize = 0;
-    while (std.mem.indexOfPos(u8, haystack, start, phrase)) |i| {
-        if (i == 0 or haystack[i - 1] == ' ') return true;
-        start = i + 1;
-    }
-    return false;
-}
-
-fn hasTokenPrefix(prefix: []const u8, haystack: []const u8) bool {
-    var words = std.mem.tokenizeScalar(u8, haystack, ' ');
-    while (words.next()) |word| if (std.mem.startsWith(u8, word, prefix)) return true;
-    return false;
 }
 
 fn allTokensPresent(query: []const u8, text: []const u8) bool {

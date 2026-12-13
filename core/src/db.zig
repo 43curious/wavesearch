@@ -475,23 +475,25 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
     if (limit == 0) return allocator.alloc(Candidate, 0);
     const reader = try LexicalReader.acquire();
     defer reader.release();
-    const has_filter = filter.hasAny();
+    const has_sql_filter = filter.hasSqlFilter();
+    const has_text_filter = !filter.text.isEmpty();
     const meta_clause = if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=files.id AND (?7 IS NULL OR m.channels=?7) AND (?8 IS NULL OR m.sample_rate=?8) AND (?9 IS NULL OR m.bit_depth=?9))" else "";
     const fmt_clause = if (filter.format_ext != null) " AND lower(substr(name,-length(?10)))=?10" else "";
     const tag_clause = if (filter.tags != null) comptime tagClause("id", "11", "12") else "";
     var filter_buf: [1024]u8 = undefined;
-    const predicate = if (has_filter)
+    const predicate = if (has_sql_filter)
         try std.fmt.bufPrint(&filter_buf, " AND rowid IN (SELECT id FROM files WHERE (?2 IS NULL OR folder_id=?2) AND duration_ms>=?3 AND (?4=0 OR duration_ms<=?4) AND (?5 IS NULL OR ucs_id=?5){s}{s}{s})", .{ meta_clause, fmt_clause, tag_clause })
     else
         "";
     var sql_buf: [1536]u8 = undefined;
     const trigram = comptime std.mem.eql(u8, table, "files_trigram");
-    const order = if (trigram) " ORDER BY rank,rowid LIMIT ?6" else " ORDER BY rank";
+    const use_sql_limit = trigram and !has_text_filter;
+    const order = if (use_sql_limit) " ORDER BY rank,rowid LIMIT ?6" else if (trigram) " ORDER BY rank,rowid" else " ORDER BY rank";
     const sql = try std.mem.printSentinel(&sql_buf, "SELECT rowid,rank FROM {s} WHERE {s} MATCH ?1{s}{s}", .{ table, table, predicate, order }, 0);
     const stmt = try prepareOn(reader.handle, sql);
     defer _ = c.sqlite3_finalize(stmt);
     try bindText(stmt, 1, query);
-    if (has_filter) {
+    if (has_sql_filter) {
         try bindOptionalInt(stmt, 2, filter.folder_id);
         try bindInt(stmt, 3, filter.min_duration_ms);
         try bindInt(stmt, 4, filter.max_duration_ms);
@@ -504,7 +506,14 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
         if (filter.format_ext) |ext| try bindText(stmt, 10, ext);
         try bindTags(stmt, 11, 12, filter);
     }
-    if (trigram) try bindInt64(stmt, 6, @intCast(limit));
+    if (use_sql_limit) try bindInt64(stmt, 6, @intCast(limit));
+    const text_check: ?*c.sqlite3_stmt = if (has_text_filter)
+        try prepareOn(reader.handle, "SELECT name,path,search_text FROM files WHERE id=?")
+    else
+        null;
+    defer if (text_check) |s| {
+        _ = c.sqlite3_finalize(s);
+    };
     var hits: std.ArrayList(LexicalHit) = .empty;
     defer hits.deinit(allocator);
     try hits.ensureTotalCapacity(allocator, limit);
@@ -518,6 +527,13 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
         if (id < 0 or id > std.math.maxInt(i32)) return error.ResultIdOverflow;
         const hit = LexicalHit{ .file_id = @intCast(id), .rank = c.sqlite3_column_double(stmt, 1) };
         if (hits.items.len == limit and hit.rank > hits.items[worst].rank) break;
+        if (text_check) |check_stmt| {
+            _ = c.sqlite3_reset(check_stmt);
+            _ = c.sqlite3_clear_bindings(check_stmt);
+            try bindInt(check_stmt, 1, hit.file_id);
+            if (c.sqlite3_step(check_stmt) != c.SQLITE_ROW) continue;
+            if (!filter.text.matches(columnTextSlice(check_stmt, 0), columnTextSlice(check_stmt, 1), columnTextSlice(check_stmt, 2))) continue;
+        }
         if (hits.items.len < limit) {
             hits.appendAssumeCapacity(hit);
             if (LexicalHit.less({}, hits.items[worst], hit)) worst = hits.items.len - 1;
@@ -592,11 +608,13 @@ fn hydrateLexicalHits(allocator: std.mem.Allocator, handle: *c.sqlite3, hits: []
 pub fn exactNameCandidates(allocator: std.mem.Allocator, key: []const u8, filter: vector.Filter, limit: usize) ![]Candidate {
     const reader = try LexicalReader.acquire();
     defer reader.release();
+    const has_text_filter = !filter.text.isEmpty();
     const meta_clause = if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=f.id AND (?10 IS NULL OR m.channels=?10) AND (?11 IS NULL OR m.sample_rate=?11) AND (?12 IS NULL OR m.bit_depth=?12))" else "";
     const fmt_clause = if (filter.format_ext != null) " AND lower(substr(f.name,-length(?13)))=?13" else "";
     const tag_clause = if (filter.tags != null) comptime tagClause("f.id", "14", "15") else "";
+    const limit_clause = if (has_text_filter) "" else " LIMIT ?9";
     var sql_buf: [1280]u8 = undefined;
-    const sql = try std.mem.printSentinel(&sql_buf, "SELECT f.id,f.folder_id,f.path,f.name,f.duration_ms,f.content_hash,f.search_text,0.0 FROM files f NOT INDEXED WHERE f.id IN (SELECT file_id FROM file_search_keys WHERE name_key=?1 UNION SELECT file_id FROM file_search_keys WHERE stem_key=?2) AND (?3 IS NULL OR f.folder_id=?4) AND f.duration_ms>=?5 AND (?6=0 OR f.duration_ms<=?7) AND (?8 IS NULL OR f.ucs_id=?8){s}{s}{s} ORDER BY f.id LIMIT ?9", .{ meta_clause, fmt_clause, tag_clause }, 0);
+    const sql = try std.mem.printSentinel(&sql_buf, "SELECT f.id,f.folder_id,f.path,f.name,f.duration_ms,f.content_hash,f.search_text,0.0 FROM files f NOT INDEXED WHERE f.id IN (SELECT file_id FROM file_search_keys WHERE name_key=?1 UNION SELECT file_id FROM file_search_keys WHERE stem_key=?2) AND (?3 IS NULL OR f.folder_id=?4) AND f.duration_ms>=?5 AND (?6=0 OR f.duration_ms<=?7) AND (?8 IS NULL OR f.ucs_id=?8){s}{s}{s} ORDER BY f.id{s}", .{ meta_clause, fmt_clause, tag_clause, limit_clause }, 0);
     const stmt = try prepareOn(reader.handle, sql);
     defer _ = c.sqlite3_finalize(stmt);
     try bindText(stmt, 1, key);
@@ -607,7 +625,7 @@ pub fn exactNameCandidates(allocator: std.mem.Allocator, key: []const u8, filter
     try bindInt(stmt, 6, filter.max_duration_ms);
     try bindInt(stmt, 7, filter.max_duration_ms);
     try bindOptionalInt(stmt, 8, if (filter.category) |value| @intCast(value) else null);
-    try bindInt(stmt, 9, @intCast(limit));
+    if (!has_text_filter) try bindInt(stmt, 9, @intCast(limit));
     if (filter.hasAudioMeta()) {
         try bindOptionalInt(stmt, 10, if (filter.channels) |v| @intCast(v) else null);
         try bindOptionalInt(stmt, 11, if (filter.sample_rate) |v| @intCast(v) else null);
@@ -615,7 +633,7 @@ pub fn exactNameCandidates(allocator: std.mem.Allocator, key: []const u8, filter
     }
     if (filter.format_ext) |ext| try bindText(stmt, 13, ext);
     try bindTags(stmt, 14, 15, filter);
-    return collectCandidates(allocator, stmt, limit);
+    return collectFilteredCandidates(allocator, stmt, filter.text, limit);
 }
 
 // ponytail: rare short typos use at most 64 same-initial vocabulary terms;
@@ -652,18 +670,20 @@ pub fn shortTypoTerms(allocator: std.mem.Allocator, token: []const u8) ![][]u8 {
 pub fn durationCandidates(allocator: std.mem.Allocator, filter: vector.Filter, limit: usize) ![]Candidate {
     const reader = try LexicalReader.acquire();
     defer reader.release();
+    const has_text_filter = !filter.text.isEmpty();
     const meta_clause = if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=files.id AND (?6 IS NULL OR m.channels=?6) AND (?7 IS NULL OR m.sample_rate=?7) AND (?8 IS NULL OR m.bit_depth=?8))" else "";
     const fmt_clause = if (filter.format_ext != null) " AND lower(substr(name,-length(?9)))=?9" else "";
     const tag_clause = if (filter.tags != null) comptime tagClause("id", "10", "11") else "";
+    const limit_clause = if (has_text_filter) "" else " LIMIT ?5";
     var sql_buf: [1024]u8 = undefined;
-    const sql = try std.mem.printSentinel(&sql_buf, "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE (?1 IS NULL OR folder_id=?1) AND duration_ms>=?2 AND (?3=0 OR duration_ms<=?3) AND (?4 IS NULL OR ucs_id=?4){s}{s}{s} ORDER BY name COLLATE NOCASE,id LIMIT ?5", .{ meta_clause, fmt_clause, tag_clause }, 0);
+    const sql = try std.mem.printSentinel(&sql_buf, "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE (?1 IS NULL OR folder_id=?1) AND duration_ms>=?2 AND (?3=0 OR duration_ms<=?3) AND (?4 IS NULL OR ucs_id=?4){s}{s}{s} ORDER BY name COLLATE NOCASE,id{s}", .{ meta_clause, fmt_clause, tag_clause, limit_clause }, 0);
     const stmt = try prepareOn(reader.handle, sql);
     defer _ = c.sqlite3_finalize(stmt);
     try bindOptionalInt(stmt, 1, filter.folder_id);
     try bindInt(stmt, 2, filter.min_duration_ms);
     try bindInt(stmt, 3, filter.max_duration_ms);
     try bindOptionalInt(stmt, 4, if (filter.category) |value| @intCast(value) else null);
-    try bindInt64(stmt, 5, @intCast(limit));
+    if (!has_text_filter) try bindInt64(stmt, 5, @intCast(limit));
     if (filter.hasAudioMeta()) {
         try bindOptionalInt(stmt, 6, if (filter.channels) |v| @intCast(v) else null);
         try bindOptionalInt(stmt, 7, if (filter.sample_rate) |v| @intCast(v) else null);
@@ -671,7 +691,7 @@ pub fn durationCandidates(allocator: std.mem.Allocator, filter: vector.Filter, l
     }
     if (filter.format_ext) |ext| try bindText(stmt, 9, ext);
     try bindTags(stmt, 10, 11, filter);
-    return collectCandidates(allocator, stmt, limit);
+    return collectFilteredCandidates(allocator, stmt, filter.text, limit);
 }
 
 pub fn listFolder(allocator: std.mem.Allocator, folder_id: i32, limit: usize) ![]Candidate {
@@ -735,6 +755,11 @@ pub fn folderManifest(allocator: std.mem.Allocator, folder_id: i32) ![]ExistingF
 }
 
 fn collectCandidates(allocator: std.mem.Allocator, stmt: *c.sqlite3_stmt, limit: usize) ![]Candidate {
+    return collectFilteredCandidates(allocator, stmt, .{}, limit);
+}
+
+fn collectFilteredCandidates(allocator: std.mem.Allocator, stmt: *c.sqlite3_stmt, text_filter: vector.TextFilter, limit: usize) ![]Candidate {
+    const check_text = !text_filter.isEmpty();
     var rows: std.ArrayList(Candidate) = .empty;
     errdefer rows.deinit(allocator);
     while (rows.items.len < limit) {
@@ -742,9 +767,16 @@ fn collectCandidates(allocator: std.mem.Allocator, stmt: *c.sqlite3_stmt, limit:
         const rc = c.sqlite3_step(stmt);
         if (rc == c.SQLITE_DONE) break;
         if (rc != c.SQLITE_ROW) return error.StepFailed;
+        if (check_text and !text_filter.matches(columnTextSlice(stmt, 3), columnTextSlice(stmt, 2), columnTextSlice(stmt, 6))) continue;
         try rows.append(allocator, try candidateAt(stmt));
     }
     return rows.toOwnedSlice(allocator);
+}
+
+pub fn columnTextSlice(stmt: *c.sqlite3_stmt, column: c_int) []const u8 {
+    const ptr = c.sqlite3_column_text(stmt, column) orelse return "";
+    const len: usize = @intCast(c.sqlite3_column_bytes(stmt, column));
+    return ptr[0..len];
 }
 
 fn candidateAt(stmt: *c.sqlite3_stmt) !Candidate {

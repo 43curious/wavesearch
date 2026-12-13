@@ -524,6 +524,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
     if (c.sqlite3_step(state) != c.SQLITE_ROW) return error.StaleSemanticSnapshot;
     const read_generation = c.sqlite3_column_int64(state, 0);
     const filtered = filter.hasAny();
+    const has_text_filter = !filter.text.isEmpty();
     var use_quantized = mode == .quantized and k <= SQ8_MAX_SEED / 4;
     if (mode == .auto and k <= SQ8_MAX_SEED / 4) {
         const counts = try db.prepareOn(reader, "SELECT embedded_count,quantized_count FROM embedding_models WHERE id=?");
@@ -563,7 +564,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
     var maximum_error: f32 = 0;
     var discarded_score = -std.math.inf(f32);
     const rounding_margin = vector.dotRoundingMargin(info.dimension);
-    var scan_buf: [1024]u8 = undefined;
+    var scan_buf: [1536]u8 = undefined;
     const sql = if (use_quantized)
         try vectorScanSql(&scan_buf, "semantic_sq8", "code", filter)
     else
@@ -579,6 +580,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
         try query_cancel.check();
         if (rc == c.SQLITE_DONE) break;
         if (rc != c.SQLITE_ROW) return error.StepFailed;
+        if (has_text_filter and !filter.text.matches(db.columnTextSlice(stmt, 3), db.columnTextSlice(stmt, 4), db.columnTextSlice(stmt, 5))) continue;
         const raw_id = c.sqlite3_column_int64(stmt, 0);
         if (raw_id <= 0 or raw_id > std.math.maxInt(i32)) return error.ResultIdOverflow;
         const blob = c.sqlite3_column_blob(stmt, 1) orelse return error.InvalidStoredVector;
@@ -611,6 +613,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
                 try query_cancel.check();
                 if (rc == c.SQLITE_DONE) break;
                 if (rc != c.SQLITE_ROW) return error.StepFailed;
+                if (has_text_filter and !filter.text.matches(db.columnTextSlice(stmt, 3), db.columnTextSlice(stmt, 4), db.columnTextSlice(stmt, 5))) continue;
                 refinement_scanned += 1;
                 const blob = c.sqlite3_column_blob(stmt, 1) orelse return error.InvalidStoredVector;
                 const length: usize = @intCast(c.sqlite3_column_bytes(stmt, 1));
@@ -672,17 +675,20 @@ fn vectorPopulationSql(buf: []u8, filter: vector.Filter) ![:0]const u8 {
 
 fn vectorScanSql(buf: []u8, comptime table: []const u8, comptime payload: []const u8, filter: vector.Filter) ![:0]const u8 {
     const extra = vectorExtraClauses(filter);
-    const projection = "SELECT f.id,e." ++ payload ++ ",f.content_hash FROM ";
+    const projection = if (!filter.text.isEmpty())
+        "SELECT f.id,e." ++ payload ++ ",f.content_hash,f.name,f.path,f.search_text FROM "
+    else
+        "SELECT f.id,e." ++ payload ++ ",f.content_hash FROM ";
     const predicate = " WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND (?6 IS NULL OR f.ucs_id=?6)";
     const base = if (filter.folder_id != null)
-        projection ++ "files f INDEXED BY idx_files_folder_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND f.folder_id=?2"
+        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_folder_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND f.folder_id=?2", .{projection})
     else if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
-        projection ++ "files f INDEXED BY idx_files_ucs CROSS JOIN " ++ table ++ " e ON e.file_id=f.id WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND f.ucs_id=?6 AND ?2<0"
+        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_ucs CROSS JOIN " ++ table ++ " e ON e.file_id=f.id WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND f.ucs_id=?6 AND ?2<0", .{projection})
     else if (filter.min_duration_ms > 0 or filter.max_duration_ms != 0)
-        projection ++ "files f INDEXED BY idx_files_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND ?2<0"
+        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND ?2<0", .{projection})
     else
-        projection ++ table ++ " e NOT INDEXED CROSS JOIN files f ON f.id=e.file_id" ++ predicate ++ " AND ?2<0";
-    return std.mem.printSentinel(buf, "{s}{s}{s}{s}", .{ base, extra[0], extra[1], extra[2] }, 0);
+        try std.fmt.bufPrint(buf[0..768], "{s}" ++ table ++ " e NOT INDEXED CROSS JOIN files f ON f.id=e.file_id" ++ predicate ++ " AND ?2<0", .{projection});
+    return std.mem.printSentinel(buf[768..], "{s}{s}{s}{s}", .{ base, extra[0], extra[1], extra[2] }, 0);
 }
 
 fn offerVectorMatch(top: []vector.Match, count: *usize, item: vector.Match, discarded_score: *f32) void {

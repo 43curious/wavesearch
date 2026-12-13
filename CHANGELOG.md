@@ -231,6 +231,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Search exclusions (`-term`), quoted phrases, and `name:`/`path:` field
+  constraints are now evaluated against full untruncated catalog columns before
+  lexical, filter-only, and semantic candidate limits, preventing early
+  rejected rows or >1,024/>2,048-byte metadata from hiding valid results (#55).
 - The opt-in acoustic acceptance harness now excludes the query recording's
   exact catalog `file_id` before assigning top-5 ranks and counting precision,
   and reports per-transform retrieval counts (#53).

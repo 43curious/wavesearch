@@ -42,6 +42,66 @@ pub fn normalize(input: []const u8) QueryBuf {
     return result;
 }
 
+/// Streams ASCII-lowercased, delimiter-collapsed bytes of `input` without any
+/// fixed buffer ceiling, matching `normalize(input)` byte-for-byte.
+pub const NormalizedStream = struct {
+    input: []const u8,
+    pos: usize = 0,
+    last_space: bool = true,
+
+    pub fn nextByte(self: *NormalizedStream) ?u8 {
+        while (self.pos < self.input.len) {
+            const ch = std.ascii.toLower(self.input[self.pos]);
+            self.pos += 1;
+            if (isDelimiter(ch)) {
+                if (!self.last_space) {
+                    var look = self.pos;
+                    while (look < self.input.len and isDelimiter(std.ascii.toLower(self.input[look]))) look += 1;
+                    self.pos = look;
+                    if (look < self.input.len) {
+                        self.last_space = true;
+                        return ' ';
+                    }
+                    return null;
+                }
+            } else {
+                self.last_space = false;
+                return ch;
+            }
+        }
+        return null;
+    }
+};
+
+/// Whether `normalized_phrase` (already normalized) occurs in the normalized
+/// form of `raw_haystack` starting at a word boundary, with no length limit.
+/// Works identically for single-token prefixes and multi-word phrases.
+pub fn containsNormalizedPhrase(raw_haystack: []const u8, normalized_phrase: []const u8) bool {
+    if (normalized_phrase.len == 0) return true;
+    var i: usize = 0;
+    var at_boundary = true;
+    while (i < raw_haystack.len) {
+        const ch = std.ascii.toLower(raw_haystack[i]);
+        if (isDelimiter(ch)) {
+            at_boundary = true;
+            i += 1;
+            continue;
+        }
+        if (at_boundary and ch == normalized_phrase[0]) {
+            var stream = NormalizedStream{ .input = raw_haystack[i..], .last_space = true };
+            var matched: usize = 0;
+            while (matched < normalized_phrase.len) : (matched += 1) {
+                const b = stream.nextByte() orelse break;
+                if (b != normalized_phrase[matched]) break;
+            }
+            if (matched == normalized_phrase.len) return true;
+        }
+        at_boundary = false;
+        i += 1;
+    }
+    return false;
+}
+
 pub fn distanceAtMostOne(a: []const u8, b: []const u8) bool {
     if (std.mem.eql(u8, a, b)) return true;
     const diff = if (a.len > b.len) a.len - b.len else b.len - a.len;
