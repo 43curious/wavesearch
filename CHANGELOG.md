@@ -84,6 +84,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Broad SQL-filtered semantic queries (`population >= SQ8_MIN_ROWS` without
+  text predicates) now reuse packed `semantic_sq8_blocks` via sorted eligible
+  ID merging and empty-block skipping, preserving exact Float32 parity and
+  dirty-block handling (#59).
+
 - A result row that scrolls out of view cancels its metadata inspection
   before an AVFoundation fallback starts, keeping previously cached values,
   instead of finishing work for a row nobody sees (#37).

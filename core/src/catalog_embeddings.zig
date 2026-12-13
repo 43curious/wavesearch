@@ -549,8 +549,8 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
             use_quantized = c.sqlite3_column_int64(population, 0) >= SQ8_MIN_ROWS;
         }
     }
-    if (use_quantized and !filtered) {
-        if (try retrievePackedVectors(allocator, reader, info, query, k, read_generation)) |result| return result;
+    if (use_quantized and filter.text.isEmpty()) {
+        if (try retrievePackedVectors(allocator, reader, info, query, filter, k, read_generation)) |result| return result;
     }
     // ponytail: SQ8 still scans O(N*d) compact codes. Seed a bounded heap, then
     // use conservative error bounds to score any ambiguous candidates exactly.
@@ -731,10 +731,10 @@ fn rerankSeeds(allocator: std.mem.Allocator, rerank: *c.sqlite3_stmt, top: []vec
 /// candidates are found without stepping SQLite again.
 const PackedCandidate = struct { file_id: i32, upper: f32, source_content_hash: i64 };
 
-/// Unfiltered SQ8 retrieval over `semantic_sq8_blocks`, with dirty blocks read
-/// row by row from `semantic_sq8` in the same read transaction. Returns null
-/// when too few blocks are packed for this path to pay off.
-fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: SemanticInfo, query: []const f32, k: usize, read_generation: i64) !?StreamingVectorMatches {
+/// Packed SQ8 retrieval over `semantic_sq8_blocks` for unfiltered and broad
+/// SQL-filtered queries, with dirty blocks read row by row from `semantic_sq8`
+/// in the same read transaction. Returns null when too few blocks are packed.
+fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: SemanticInfo, query: []const f32, filter: vector.Filter, k: usize, read_generation: i64) !?StreamingVectorMatches {
     var dirty: std.ArrayList(i64) = .empty;
     defer dirty.deinit(allocator);
     {
@@ -759,6 +759,35 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
     // Each dirty block costs a range query; past a quarter, one row scan is simpler.
     if (packed_blocks == 0 or dirty.items.len * 4 > packed_blocks) return null;
 
+    var eligible_list: std.ArrayList(i32) = .empty;
+    defer eligible_list.deinit(allocator);
+    const has_eligible = filter.hasSqlFilter();
+    if (has_eligible) {
+        const extra = vectorExtraClauses(filter);
+        var elig_buf: [1024]u8 = undefined;
+        const elig_sql = try std.mem.printSentinel(
+            &elig_buf,
+            "SELECT f.id FROM files f WHERE ?1>=0 AND (?2<0 OR f.folder_id=?2) AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND (?6 IS NULL OR f.ucs_id=?6){s}{s}{s} ORDER BY f.id",
+            .{ extra[0], extra[1], extra[2] },
+            0,
+        );
+        const elig_stmt = try db.prepareOn(reader, elig_sql);
+        defer _ = c.sqlite3_finalize(elig_stmt);
+        try bindVectorFilter(elig_stmt, info.model_id, filter);
+        while (true) {
+            try query_cancel.check();
+            const rc = c.sqlite3_step(elig_stmt);
+            if (rc == c.SQLITE_DONE) break;
+            if (rc != c.SQLITE_ROW) return error.StepFailed;
+            const raw_id = c.sqlite3_column_int64(elig_stmt, 0);
+            if (raw_id > 0 and raw_id <= std.math.maxInt(i32)) try eligible_list.append(allocator, @intCast(raw_id));
+        }
+        if (eligible_list.items.len == 0) {
+            return .{ .model_id = info.model_id, .connection_serial = info.connection_serial, .generation = read_generation, .matches = try allocator.alloc(vector.Match, 0), .quantized = true, .packed_blocks = true };
+        }
+    }
+    const eligible: ?[]const i32 = if (has_eligible) eligible_list.items else null;
+
     const stride = info.dimension + 8;
     const top = try allocator.alloc(vector.Match, @max(k * 4, 128));
     errdefer allocator.free(top);
@@ -778,6 +807,16 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
             try list.append(gpa, .{ .file_id = id, .upper = score + err, .source_content_hash = hash });
             offerVectorMatch(heap, heap_count, .{ .file_id = id, .score = score, .source_content_hash = hash }, discarded);
         }
+
+        fn containsSorted(sorted: []const i32, target: i32) bool {
+            var lo: usize = 0;
+            var hi: usize = sorted.len;
+            while (lo < hi) {
+                const mid = lo + (hi - lo) / 2;
+                if (sorted[mid] < target) lo = mid + 1 else hi = mid;
+            }
+            return lo < sorted.len and sorted[lo] == target;
+        }
     };
 
     {
@@ -785,6 +824,7 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
         defer _ = c.sqlite3_finalize(blocks);
         try db.bindInt64(blocks, 1, info.model_id);
         var dirty_index: usize = 0;
+        var elig_pos: usize = 0;
         while (true) {
             try query_cancel.check();
             const rc = c.sqlite3_step(blocks);
@@ -794,6 +834,13 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
             const block_no = c.sqlite3_column_int64(blocks, 0);
             while (dirty_index < dirty.items.len and dirty.items[dirty_index] < block_no) dirty_index += 1;
             if (dirty_index < dirty.items.len and dirty.items[dirty_index] == block_no) continue;
+            if (eligible) |elig| {
+                const block_start = block_no * semantic_blocks.BLOCK_FILES;
+                const block_end = (block_no + 1) * semantic_blocks.BLOCK_FILES;
+                while (elig_pos < elig.len and elig[elig_pos] < block_start) elig_pos += 1;
+                if (elig_pos >= elig.len) break;
+                if (elig[elig_pos] >= block_end) continue;
+            }
             const ids = columnBytes(blocks, 1);
             const hashes = columnBytes(blocks, 2);
             const codes = columnBytes(blocks, 3);
@@ -802,6 +849,11 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
             for (0..n) |i| {
                 const id = std.mem.readInt(i32, ids[i * 4 ..][0..4], .little);
                 if (id <= 0 or @divTrunc(@as(i64, id), semantic_blocks.BLOCK_FILES) != block_no) return error.InvalidStoredVector;
+                if (eligible) |elig| {
+                    while (elig_pos < elig.len and elig[elig_pos] < id) elig_pos += 1;
+                    if (elig_pos >= elig.len or elig[elig_pos] != id) continue;
+                    elig_pos += 1;
+                }
                 const hash = std.mem.readInt(i64, hashes[i * 8 ..][0..8], .little);
                 try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, query, id, hash, codes[i * stride ..][0..stride]);
             }
@@ -823,7 +875,9 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
                 if (rc != c.SQLITE_ROW) return error.StepFailed;
                 const raw_id = c.sqlite3_column_int64(rows, 0);
                 if (raw_id <= 0 or raw_id > std.math.maxInt(i32)) return error.ResultIdOverflow;
-                try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, query, @intCast(raw_id), c.sqlite3_column_int64(rows, 2), columnBytes(rows, 1));
+                const id: i32 = @intCast(raw_id);
+                if (eligible) |elig| if (!Scan.containsSorted(elig, id)) continue;
+                try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, query, id, c.sqlite3_column_int64(rows, 2), columnBytes(rows, 1));
             }
         }
     }
@@ -1332,6 +1386,20 @@ test "packed SQ8 blocks match exact retrieval and never serve stale codes" {
     try db.backup.restoreFrom(backup_path);
     try std.testing.expect(try packSemanticBlocks() > 0);
     allocator.free(try Check.packedMatchesExact(allocator, &query, true));
+
+    // Broad SQL-filtered queries (duration admitting >= SQ8_MIN_ROWS) also use
+    // packed SQ8 blocks and match filtered Float32 exact retrieval on IDs, order, and scores.
+    const broad_filter = vector.Filter{ .min_duration_ms = 105 };
+    const filtered_exact = (try streamActiveVectorTopKWithMode(allocator, &query, broad_filter, 20, .exact)).?;
+    defer allocator.free(filtered_exact.matches);
+    const filtered_packed = (try streamActiveVectorTopKWithMode(allocator, &query, broad_filter, 20, .auto)).?;
+    defer allocator.free(filtered_packed.matches);
+    try std.testing.expect(filtered_packed.packed_blocks);
+    try std.testing.expectEqual(filtered_exact.matches.len, filtered_packed.matches.len);
+    for (filtered_exact.matches, filtered_packed.matches) |a, b| {
+        try std.testing.expectEqual(a.file_id, b.file_id);
+        try std.testing.expectApproxEqAbs(a.score, b.score, 1.0e-6);
+    }
 
     // Schema-18 catalogs gain blocks and are packed when opened.
     try db.execLocked(semantic_blocks.dropForTests ++ "PRAGMA user_version=18;");
