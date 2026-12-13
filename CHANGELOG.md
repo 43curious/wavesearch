@@ -231,6 +231,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Unchanged files reinspected for a newer metadata extraction version now also
+  refresh `files.search_text` and `files.duration_ms` in the same publication
+  transaction while preserving IDs and source-bound analysis, and
+  `METADATA_EXTRACTION_VERSION` bumps to 11 so previously stamped catalogs
+  repair once on their next scan (#51).
 - Search exclusions (`-term`), quoted phrases, and `name:`/`path:` field
   constraints are now evaluated against full untruncated catalog columns before
   lexical, filter-only, and semantic candidate limits, preventing early

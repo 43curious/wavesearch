@@ -25,7 +25,7 @@ const ws_sqlite_transient = db.ws_sqlite_transient;
 /// Rows extracted by an older reader are re-read on the next scan even when
 /// the source is unchanged. Version 8 adds compressed durations and drops
 /// machine values from XML search text.
-const METADATA_EXTRACTION_VERSION = "10";
+const METADATA_EXTRACTION_VERSION = "11";
 
 // Caller holds db.index_connection_mutex, so the captured catalog cannot be closed
 // or replaced until this short-lived connection has finalized its statements.
@@ -527,6 +527,8 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
     defer _ = c.sqlite3_finalize(update_category);
     const update_description = try prepareOn(h, "UPDATE files SET description=? WHERE id=? AND description!=?");
     defer _ = c.sqlite3_finalize(update_description);
+    const update_metadata_fields = try prepareOn(h, "UPDATE files SET search_text=?1,duration_ms=?2 WHERE id=?3 AND (search_text!=?1 OR duration_ms!=?2)");
+    defer _ = c.sqlite3_finalize(update_metadata_fields);
     const update_metadata = try prepareOn(h, "INSERT INTO file_audio_metadata(file_id,channels,sample_rate,bit_depth,encoding,limited,extraction_version) VALUES(?,?,?,?,?,?," ++ METADATA_EXTRACTION_VERSION ++ ") ON CONFLICT(file_id) DO UPDATE SET channels=excluded.channels,sample_rate=excluded.sample_rate,bit_depth=excluded.bit_depth,encoding=excluded.encoding,limited=excluded.limited,extraction_version=" ++ METADATA_EXTRACTION_VERSION);
     defer _ = c.sqlite3_finalize(update_metadata);
     const update_identity = try prepareOn(h, "UPDATE files SET identity_kind=?1,hash_algorithm=?2 WHERE id=?3 AND (identity_kind!=?1 OR hash_algorithm!=?2)");
@@ -649,6 +651,11 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
             try bindInt64(update_description, 2, published_id);
             try bindText(update_description, 3, file.description);
             if (c.sqlite3_step(update_description) != c.SQLITE_DONE) return error.UpdateFailed;
+            _ = c.sqlite3_reset(update_metadata_fields);
+            try bindText(update_metadata_fields, 1, file.search_text);
+            try bindInt(update_metadata_fields, 2, file.duration_ms);
+            try bindInt64(update_metadata_fields, 3, published_id);
+            if (c.sqlite3_step(update_metadata_fields) != c.SQLITE_DONE) return error.UpdateFailed;
         }
         if (file.sha256) |digest| {
             _ = c.sqlite3_reset(save_move_digest);

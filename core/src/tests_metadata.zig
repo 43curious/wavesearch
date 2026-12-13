@@ -1316,3 +1316,52 @@ test "parallel scan inspection publishes the same catalog as a serial scan" {
     try std.testing.expectError(error.AccessDenied, search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .workers = 4 }));
     try std.testing.expectEqual(47, try db.countForFolder(1));
 }
+
+test "metadata extractor refresh updates search_text and duration_ms while preserving analysis" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try writeWav(fixture.tmp.dir, "refresh_clip.wav", 800, 17);
+    try openFixture(&fixture);
+    try search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .fast = true });
+
+    const before = (try db.inspectFile("refresh_clip.wav")).?;
+    const file_id: i32 = @intCast(before.id);
+    _ = try db.embeddings.setSemanticModel("test/meta-refresh", 2);
+    try db.embeddings.upsertSemanticEmbedding(allocator, file_id, before.content_hash, &.{ 1, 0 });
+    _ = try @import("acoustic.zig").indexPending(allocator, 1, 0);
+    const wav_path = try fixture.path("refresh_clip.wav");
+    defer allocator.free(wav_path);
+    try db.waveforms.saveWaveformCacheBlob(wav_path, "WWF2");
+    try db.selectsEdit(file_id, .tag, "keepme", -1, -1, true);
+    db.close();
+
+    // Simulate an older extractor with zero duration and an obsolete token in search_text.
+    try rawExec(fixture.db_path, "UPDATE file_audio_metadata SET extraction_version=5; UPDATE files SET duration_ms=0, search_text='refresh clip obsoletetoken';");
+    try openFixture(&fixture);
+
+    var rows: [4]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "obsoletetoken", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, ">0.5s", 1, &rows, rows.len));
+
+    // Rescan in the same fast hash mode without touching the source file.
+    try search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .fast = true });
+
+    const after = (try db.inspectFile("refresh_clip.wav")).?;
+    try std.testing.expectEqual(before.id, after.id);
+    // Duration and flattened search_text refreshed; obsolete token gone from Unicode & trigram.
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, ">0.5s", 1, &rows, rows.len));
+    try std.testing.expect(rows[0].duration_ms >= 750);
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "obsoletetoken", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "soletetok", 1, &rows, rows.len));
+
+    // Source-bound analysis and user selections survived.
+    try std.testing.expectEqual(@as(i64, 1), (try db.embeddings.semanticStatus()).embedded_count);
+    try std.testing.expectEqual(@as(i64, 1), (try @import("acoustic.zig").status()).indexed);
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "tag:keepme", 1, &rows, rows.len));
+    try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
+
+    // Next unchanged scan reuses the refreshed row (no generation bump).
+    const rev_before = try db.catalogRevision();
+    try search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .fast = true });
+    try std.testing.expectEqual(rev_before, try db.catalogRevision());
+}

@@ -264,8 +264,11 @@ older rows once to recover whole-tag unsynchronised ID3v2.2/2.3 descriptions.
 Extraction version 8 refreshes older rows once to add compressed durations and
 technical headers and to drop XML machine values from search text. Version 9
 refreshes them once more to classify lowercase or uppercase UCS filename
-prefixes, and version 10 to drop BWF origination dates/times and numeric
-originator references from search text.
+prefixes, version 10 to drop BWF origination dates/times and numeric
+originator references from search text, and version 11 to refresh `search_text`
+and `duration_ms` on unchanged files that were previously stamped without
+updating those derived columns (preserving IDs and source-bound analysis; later
+unchanged scans resume row reuse).
 
 Fixtures cover 6 MiB artwork preceding text, duplicate/missing/malformed fields,
 Unicode/UTF-16, Ogg page continuation, cancellation, vendor keys, recognized and
