@@ -84,6 +84,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Core refinement (`acoustic.indexPendingExpected`) now uses
+  `clap_audio.CoreSharedDecoder` to share one file open and decode pass for
+  fingerprint analysis and CLAP windows when both are pending for a core-decoded
+  file with CLAP loaded, while keeping sparse semantic-only reads and
+  per-channel waveform analysis separate (#63).
 - Lexical ranking adds soft term-proximity and English/Spanish natural-language
   duration-intent signals (`ranking.proximityBonus`,
   `ranking.durationIntentBonus`) strictly within the same match tier while

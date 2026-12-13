@@ -610,6 +610,84 @@ pub fn decodeFingerprintFile(allocator: std.mem.Allocator, io: std.Io, path: []c
     return output;
 }
 
+/// Streams one open core-decoded file (WAV, Wave64, or AIFF) in bounded mono
+/// chunks into a `PcmStream` so fingerprint analysis and CLAP window rendering
+/// share one file open and one decode pass without retaining the full timeline.
+pub const CoreSharedDecoder = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    file: std.Io.File,
+    path: []u8,
+    stat: std.Io.File.Stat,
+    parsed: Parsed,
+    stream: PcmStream,
+    mono: []f32,
+    scratch: []u8,
+    frame_pos: usize = 0,
+    fingerprint_limit: ?anyerror = null,
+
+    const CHUNK_FRAMES: usize = 8192;
+
+    pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8, need_fingerprint: bool, need_semantic: bool) !CoreSharedDecoder {
+        try query_cancel.check();
+        var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
+        errdefer file.close(io);
+        const stat = try file.stat(io);
+        if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
+        const parsed = try parseAudio(.{ .file = .{ .handle = &file, .io = io, .size = stat.size } });
+        const frames: usize = @intCast(parsed.frames);
+        const fp_limit = if (need_fingerprint) PcmStream.fingerprintLimit(frames, parsed.format.sample_rate) else null;
+        const owned_path = try allocator.dupe(u8, path);
+        errdefer allocator.free(owned_path);
+        var stream = try PcmStream.init(allocator, frames, 1, parsed.format.sample_rate, need_fingerprint and fp_limit == null, need_semantic);
+        errdefer stream.deinit();
+        const mono = try allocator.alloc(f32, @min(frames, CHUNK_FRAMES));
+        errdefer allocator.free(mono);
+        const scratch = try allocator.alloc(u8, SCRATCH_BYTES);
+        errdefer allocator.free(scratch);
+        return .{
+            .allocator = allocator,
+            .io = io,
+            .file = file,
+            .path = owned_path,
+            .stat = stat,
+            .parsed = parsed,
+            .stream = stream,
+            .mono = mono,
+            .scratch = scratch,
+            .fingerprint_limit = fp_limit,
+        };
+    }
+
+    pub fn deinit(self: *CoreSharedDecoder) void {
+        self.allocator.free(self.scratch);
+        self.allocator.free(self.mono);
+        self.stream.deinit();
+        self.allocator.free(self.path);
+        self.file.close(self.io);
+        self.* = undefined;
+    }
+
+    /// Reads and pushes one bounded chunk. Returns `false` once every source
+    /// frame has been decoded and the file's stat identity re-verified.
+    pub fn step(self: *CoreSharedDecoder) !bool {
+        try query_cancel.check();
+        const total: usize = @intCast(self.parsed.frames);
+        if (self.frame_pos >= total) {
+            const current = try std.Io.Dir.cwd().statFile(self.io, self.path, .{});
+            const after = try self.file.stat(self.io);
+            if (current.inode != self.stat.inode or current.size != self.stat.size or current.mtime.nanoseconds != self.stat.mtime.nanoseconds or current.ctime.nanoseconds != self.stat.ctime.nanoseconds or after.size != self.stat.size or after.mtime.nanoseconds != self.stat.mtime.nanoseconds or after.ctime.nanoseconds != self.stat.ctime.nanoseconds) return error.FileChangedDuringScan;
+            return false;
+        }
+        const count = @min(self.mono.len, total - self.frame_pos);
+        const chunk = self.mono[0..count];
+        try decodeMonoInto(.{ .file = .{ .handle = &self.file, .io = self.io, .size = self.stat.size } }, self.parsed, self.frame_pos, chunk, self.scratch);
+        try self.stream.push(chunk);
+        self.frame_pos += count;
+        return true;
+    }
+};
+
 fn preprocessInput(allocator: std.mem.Allocator, input: Input) ![]f32 {
     const parsed = try parseAudio(input);
     const dst_frames = try resampledFrameCount(parsed.frames, parsed.format.sample_rate, SAMPLE_RATE);

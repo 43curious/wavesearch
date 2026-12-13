@@ -932,6 +932,17 @@ pub fn hasPendingEmbeddings(model_id: i64) !bool {
     return c.sqlite3_column_int(stmt, 0) != 0;
 }
 
+pub fn isFilePendingForModel(model_id: i64, file_id: i32) !bool {
+    db.lock();
+    defer db.mutex.unlock();
+    const stmt = try db.prepareLocked("SELECT EXISTS(SELECT 1 FROM pending_embeddings WHERE model_id=? AND file_id=?)");
+    defer _ = c.sqlite3_finalize(stmt);
+    try db.bindInt64(stmt, 1, model_id);
+    try db.bindInt(stmt, 2, file_id);
+    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
+    return c.sqlite3_column_int(stmt, 0) != 0;
+}
+
 /// Loads one file's normalized active-model embedding if its `source_content_hash`
 /// matches the current `files` row. Avoids scanning or loading the vector catalog.
 pub fn loadActiveEmbeddingForFile(allocator: std.mem.Allocator, file_id: i32) !?[]f32 {

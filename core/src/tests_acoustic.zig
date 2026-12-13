@@ -950,6 +950,54 @@ test "text search diversifies reliable acoustic family variants while keeping ex
     try std.testing.expectEqualStrings("aa_door_slam_02.wav", std.mem.sliceTo(&rows[0].name, 0));
 }
 
+test "CoreSharedDecoder produces byte-identical landmarks and CLAP windows in one file open" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try fixture.tmp.dir.createDir(io, "shared-decode", .default_dir);
+    try writeFingerprintWav(fixture.tmp.dir, "shared-decode/clip.wav", 44_100, 0, 11.0, 0.75, false);
+    const wav_path = try fixture.path("shared-decode/clip.wav");
+    defer allocator.free(wav_path);
+
+    const expected_lm = try fingerprint.fromFile(allocator, io, wav_path);
+    defer allocator.free(expected_lm);
+    const expected_blob = try fingerprint.serialize(allocator, expected_lm);
+    defer allocator.free(expected_blob);
+
+    var shared = try clap_audio.CoreSharedDecoder.initFile(allocator, io, wav_path, true, true);
+    defer shared.deinit();
+    var analyzer = fingerprint.Analyzer.init(allocator);
+    defer analyzer.deinit();
+    var fp_buf: [4096]f32 = undefined;
+    while (try shared.step()) {
+        while (true) {
+            const n = try shared.stream.nextFingerprint(&fp_buf);
+            if (n == 0) break;
+            try analyzer.push(fp_buf[0..n]);
+        }
+    }
+    const actual_lm = try analyzer.finish();
+    defer allocator.free(actual_lm);
+    const actual_blob = try fingerprint.serialize(allocator, actual_lm);
+    defer allocator.free(actual_blob);
+    try std.testing.expectEqualSlices(u8, expected_blob, actual_blob);
+
+    var file_reader = try clap_audio.WindowReader.initFile(allocator, io, wav_path);
+    defer file_reader.deinit();
+    var shared_reader = try shared.stream.windowReader();
+    const w_expected = try allocator.alloc(f32, clap_audio.WINDOW_SAMPLES);
+    defer allocator.free(w_expected);
+    const w_actual = try allocator.alloc(f32, clap_audio.WINDOW_SAMPLES);
+    defer allocator.free(w_actual);
+    var windows_seen: usize = 0;
+    while (try file_reader.next(w_expected)) {
+        try std.testing.expect(try shared_reader.next(w_actual));
+        try std.testing.expectEqualSlices(f32, w_expected, w_actual);
+        windows_seen += 1;
+    }
+    try std.testing.expect(!(try shared_reader.next(w_actual)));
+    try std.testing.expect(windows_seen >= 2);
+}
+
 comptime {
     _ = @import("acoustic_acceptance.zig");
 }

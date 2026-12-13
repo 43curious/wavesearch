@@ -70,6 +70,92 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
                 // A proof is optional for indexing; unreadable or legacy sources
                 // retain the established decode/failure path and cannot move-match.
             };
+            // When CLAP is loaded and this file also awaits an embedding, share
+            // one file open and decode pass for both fingerprint and CLAP windows.
+            var provider_ref = clap_provider.acquire();
+            defer if (provider_ref) |*ref| ref.release();
+            const also_semantic = if (provider_ref) |ref|
+                (db.embeddings.isFilePendingForModel(ref.provider.model_id, file.id) catch false)
+            else
+                false;
+            if (also_semantic) {
+                const provider = provider_ref.?.provider;
+                defer clap_provider.releaseAudioIfDrained(provider);
+                var shared = clap_audio.CoreSharedDecoder.initFile(allocator, io, file.path, true, true) catch |err| {
+                    if (!isTerminalAudioError(err)) return err;
+                    try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
+                    result.failed += 1;
+                    if (max_files != 0) remaining -= 1;
+                    continue;
+                };
+                defer shared.deinit();
+                var fp_analyzer: ?fingerprint.Analyzer = if (shared.fingerprint_limit == null) fingerprint.Analyzer.init(allocator) else null;
+                defer if (fp_analyzer) |*a| a.deinit();
+                var fp_buf: [4096]f32 = undefined;
+                var decode_err: ?anyerror = null;
+                while (true) {
+                    if (cancel.isCancelled()) return error.Cancelled;
+                    const more = shared.step() catch |err| {
+                        decode_err = err;
+                        break;
+                    };
+                    if (fp_analyzer) |*a| {
+                        while (true) {
+                            const n = shared.stream.nextFingerprint(&fp_buf) catch |err| {
+                                decode_err = err;
+                                break;
+                            };
+                            if (n == 0) break;
+                            try a.push(fp_buf[0..n]);
+                        }
+                    }
+                    if (decode_err != null or !more) break;
+                }
+                if (decode_err) |err| {
+                    if (!isTerminalAudioError(err)) return err;
+                    try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
+                    result.failed += 1;
+                    if (max_files != 0) remaining -= 1;
+                    continue;
+                }
+                if (cancel.isCancelled()) return error.Cancelled;
+                if (fp_analyzer) |*a| {
+                    if (a.finish()) |landmarks| {
+                        defer allocator.free(landmarks);
+                        if (try publishLandmarks(allocator, algorithm_id, file.id, file.source_content_hash, landmarks, folder_id, cancel)) {
+                            groups_dirty = true;
+                            result.successful += 1;
+                            if (max_files != 0) remaining -= 1;
+                        }
+                    } else |err| {
+                        if (!isTerminalAudioError(err)) return err;
+                        try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
+                        result.failed += 1;
+                        if (max_files != 0) remaining -= 1;
+                    }
+                } else {
+                    try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(shared.fingerprint_limit.?));
+                    result.failed += 1;
+                    if (max_files != 0) remaining -= 1;
+                }
+                // Publish CLAP embedding from the already-rendered windows; an
+                // inference failure leaves the file pending for semantic retry.
+                if (!cancel.isCancelled()) {
+                    if (shared.stream.windowReader()) |w_val| {
+                        var windows = w_val;
+                        var embedding: [512]f32 = undefined;
+                        if (provider.embedAudioReader(&windows, cancel, &embedding)) {
+                            db.embeddings.upsertSemanticEmbeddingForModel(allocator, provider.model_id, file.id, file.source_content_hash, &embedding) catch |err| switch (err) {
+                                error.StaleContentHash, error.FileNotFound => {},
+                                else => return err,
+                            };
+                        } else |err| {
+                            if (err == error.Cancelled) return err;
+                        }
+                    } else |_| {}
+                }
+                continue;
+            }
             const landmarks = fingerprint.fromFile(allocator, io, file.path) catch |err| {
                 if (!isTerminalAudioError(err)) return err;
                 try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
