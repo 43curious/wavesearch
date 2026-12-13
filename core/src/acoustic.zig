@@ -148,12 +148,53 @@ pub fn rebuildGroupsIfDirty(allocator: std.mem.Allocator) !bool {
 }
 
 pub fn searchPcm(allocator: std.mem.Allocator, samples: []const f32, frames: usize, channels: u16, sample_rate: u32, folder_id: ?i32, max: usize) ![]SearchResult {
+    try query_cancel.check();
     if (max == 0) return allocator.alloc(SearchResult, 0);
     const canonical = try clap_audio.canonicalizeInterleavedPcm(allocator, samples, frames, channels, sample_rate);
     defer allocator.free(canonical);
+    try query_cancel.check();
     const landmarks = try fingerprint.fromSamples(allocator, canonical);
     defer allocator.free(landmarks);
-    return searchLandmarks(allocator, landmarks, folder_id, max);
+
+    var embedding_buf: [512]f32 = undefined;
+    var query_embedding: ?[]const f32 = null;
+    var provider_ref = if (clap_provider.canSearch()) clap_provider.acquire() else null;
+    if (provider_ref) |*provider| {
+        defer provider.release();
+        var stream = clap_audio.PcmStream.init(allocator, frames, channels, sample_rate, false, true) catch |err| switch (err) {
+            error.Cancelled => return err,
+            else => null,
+        };
+        if (stream) |*s| {
+            defer s.deinit();
+            const chunk_samples: usize = 32_768 * @as(usize, channels);
+            var offset: usize = 0;
+            var push_ok = true;
+            while (offset < samples.len) {
+                try query_cancel.check();
+                const end = @min(samples.len, offset + chunk_samples);
+                s.push(samples[offset..end]) catch |err| {
+                    if (err == error.Cancelled) return err;
+                    push_ok = false;
+                    break;
+                };
+                offset = end;
+            }
+            if (push_ok) {
+                if (s.windowReader()) |windows_val| {
+                    var windows = windows_val;
+                    if (provider.provider.embedAudioReader(&windows, null, &embedding_buf)) {
+                        query_embedding = &embedding_buf;
+                    } else |err| {
+                        if (err == error.Cancelled) return err;
+                    }
+                } else |err| {
+                    if (err == error.Cancelled) return err;
+                }
+            }
+        }
+    }
+    return fuseSearch(allocator, landmarks, query_embedding, folder_id, max);
 }
 
 pub fn searchPath(allocator: std.mem.Allocator, path: []const u8, folder_id: ?i32, max: usize) ![]SearchResult {

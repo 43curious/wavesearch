@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Host-decoded PCM example search (`ws_search_by_example_pcm_v2` /
+  `acoustic.searchPcm`) now runs the same optional CLAP window preprocessing
+  and acoustic+semantic RRF fusion as file-path example search without writing
+  catalog state (#58).
 - `ws_search_by_example_id_v1` (`WS_EXAMPLE_NOT_ANALYZED`) lets Find Similar
   Sounds reuse a catalog file's stored fingerprint and/or active-model semantic
   embedding without reopening source audio or running CLAP inference, falling

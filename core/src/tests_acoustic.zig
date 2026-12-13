@@ -868,6 +868,56 @@ test "searchByFileId reuses stored fingerprint and embedding without reading aud
     try std.testing.expectEqual(fresh[1].fingerprint_score_ppm, reused[1].fingerprint_score_ppm);
 }
 
+test "searchPcm matches searchPath on multi-window resampled audio and shares CLAP window contract" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try fixture.tmp.dir.createDir(io, "pcm-parity", .default_dir);
+    try writeFingerprintWav(fixture.tmp.dir, "pcm-parity/multi.wav", 44_100, 0, 11.0, 0.8, false);
+    const wav = try fixture.tmp.dir.readFileAlloc(io, "pcm-parity/multi.wav", allocator, .limited(4 << 20));
+    defer allocator.free(wav);
+    const frames = (wav.len - 44) / 2;
+    const pcm = try allocator.alloc(f32, frames);
+    defer allocator.free(pcm);
+    for (pcm, 0..) |*s, i| s.* = @as(f32, @floatFromInt(std.mem.readInt(i16, wav[44 + i * 2 ..][0..2], .little))) / 32768.0;
+
+    try openFixture(&fixture);
+    const dir = try fixture.path("pcm-parity");
+    defer allocator.free(dir);
+    try search.indexFolder(allocator, 1, dir);
+    _ = try acoustic.indexPending(allocator, 1, 0);
+
+    const wav_path = try fixture.path("pcm-parity/multi.wav");
+    defer allocator.free(wav_path);
+    const by_path = try acoustic.searchPath(allocator, wav_path, 1, 8);
+    defer allocator.free(by_path);
+    const by_pcm = try acoustic.searchPcm(allocator, pcm, frames, 1, 44_100, 1, 8);
+    defer allocator.free(by_pcm);
+    try std.testing.expectEqual(by_path.len, by_pcm.len);
+    try std.testing.expectEqual(by_path[0].candidate.file_id, by_pcm[0].candidate.file_id);
+    try std.testing.expectEqual(by_path[0].fingerprint_score_ppm, by_pcm[0].fingerprint_score_ppm);
+    try std.testing.expectEqual(by_path[0].group_id, by_pcm[0].group_id);
+
+    // Verify CLAP window reader from PcmStream matches WAV WindowReader byte-for-byte.
+    var file_reader = try clap_audio.WindowReader.initFile(allocator, io, wav_path);
+    defer file_reader.deinit();
+    var pcm_stream = try clap_audio.PcmStream.init(allocator, frames, 1, 44_100, false, true);
+    defer pcm_stream.deinit();
+    try pcm_stream.push(pcm);
+    var pcm_reader = try pcm_stream.windowReader();
+    const w_file = try allocator.alloc(f32, clap_audio.WINDOW_SAMPLES);
+    defer allocator.free(w_file);
+    const w_pcm = try allocator.alloc(f32, clap_audio.WINDOW_SAMPLES);
+    defer allocator.free(w_pcm);
+    var windows_compared: usize = 0;
+    while (try file_reader.next(w_file)) {
+        try std.testing.expect(try pcm_reader.next(w_pcm));
+        try std.testing.expectEqualSlices(f32, w_file, w_pcm);
+        windows_compared += 1;
+    }
+    try std.testing.expect(!(try pcm_reader.next(w_pcm)));
+    try std.testing.expect(windows_compared >= 2);
+}
+
 comptime {
     _ = @import("acoustic_acceptance.zig");
 }
