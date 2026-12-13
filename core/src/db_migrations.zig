@@ -86,6 +86,11 @@ const migration_steps = [_]MigrationStep{
             try execLocked(DROP_DUPLICATE_WAVEFORM_LRU_SQL);
         }
     }.apply },
+    .{ .from = &.{20}, .to = 21, .apply = struct {
+        fn apply(_: i32) !void {
+            try execLocked(refinement_schema.dropForTests ++ refinement_schema.create);
+        }
+    }.apply },
 };
 
 /// Schema 20 drops schema 12's copy of `idx_waveform_tiers_detail_lru`, which
@@ -405,7 +410,7 @@ pub fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) 
         11 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8')",
         12 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df')",
         13, 14, 15, 16, 17, 18 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints')",
-        19, 20 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints','semantic_sq8_blocks','semantic_sq8_dirty')",
+        19, 20, 21 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints','semantic_sq8_blocks','semantic_sq8_dirty')",
         else => return error.UnsupportedSchemaVersion,
     };
     const expected_tables: c_int = switch (version) {
@@ -420,7 +425,7 @@ pub fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) 
         11 => 19,
         12 => 23,
         13, 14, 15, 16, 17, 18 => 25,
-        19, 20 => 27,
+        19, 20, 21 => 27,
         else => unreachable,
     };
     var tables: ?*c.sqlite3_stmt = null;
@@ -580,6 +585,15 @@ pub fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) 
         defer _ = c.sqlite3_finalize(lru);
         if (c.sqlite3_step(lru) != c.SQLITE_ROW or c.sqlite3_column_int(lru, 0) != 1) return error.InvalidBackupSchema;
     }
+    if (version >= 21) {
+        const sem_dec = prepareOn(handle, "SELECT model_id,folder_id,core_decoded,file_id FROM pending_embeddings INDEXED BY idx_pending_embeddings_folder_decoder LIMIT 0") catch return error.InvalidBackupSchema;
+        defer _ = c.sqlite3_finalize(sem_dec);
+        const ac_dec = prepareOn(handle, "SELECT algorithm_id,folder_id,core_decoded,file_id FROM pending_fingerprints INDEXED BY idx_pending_fingerprints_folder_decoder LIMIT 0") catch return error.InvalidBackupSchema;
+        defer _ = c.sqlite3_finalize(ac_dec);
+        const dec_indexes = prepareOn(handle, "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_pending_embeddings_decoder','idx_pending_embeddings_folder_decoder','idx_pending_fingerprints_decoder','idx_pending_fingerprints_folder_decoder')") catch return error.InvalidBackupSchema;
+        defer _ = c.sqlite3_finalize(dec_indexes);
+        if (c.sqlite3_step(dec_indexes) != c.SQLITE_ROW or c.sqlite3_column_int(dec_indexes, 0) != 4) return error.InvalidBackupSchema;
+    }
 }
 
 test "every migration step chain reproduces the schema of a new catalog" {
@@ -607,9 +621,10 @@ test "every migration step chain reproduces the schema of a new catalog" {
     defer close();
     const fresh = try Schema.dump(allocator);
     defer allocator.free(fresh);
-    // Removing what versions 11...20 added, cumulatively, yields each older
+    // Removing what versions 11...21 added, cumulatively, yields each older
     // schema; reopening must step it back to the new-catalog schema.
     const removals = [_][:0]const u8{
+        refinement_schema.downgradeToV20ForTests ++ "PRAGMA user_version=20;",
         optimization_schema.duplicate_waveform_lru ++ "PRAGMA user_version=19;",
         semantic_blocks.dropForTests ++ "PRAGMA user_version=18;",
         selects.dropForTests ++ "PRAGMA user_version=17;",

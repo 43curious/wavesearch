@@ -231,6 +231,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Pending refinement queues (`pending_embeddings` and `pending_fingerprints`,
+  schema v21) now index `core_decoded` directly from `audio_formats.zig`, so
+  bounded one-file core and host-decoded queries seek in O(log N) instead of
+  scanning every compressed file on each step (#50).
 - Idle libraries no longer trigger a full catalog acoustic group rebuild after
   every fingerprint published in another library: `rebuildGroupsIfDrained` now
   coalesces across all libraries (with a 256-publication bounded maintenance

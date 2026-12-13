@@ -510,6 +510,89 @@ test "bounded refinement discovery does not revisit the completed prefix after r
     }
 }
 
+test "decoder-indexed pending queues stay O(log N) for empty core probes and compressed prefixes" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+    const model = try db.embeddings.setSemanticModel("test/decoder-index", 2);
+    const algorithm = try db.fingerprints.ensureFingerprintAlgorithm("test/decoder-index");
+
+    var rows: std.ArrayList(db.ScannedFile) = .empty;
+    defer {
+        for (rows.items) |row| {
+            allocator.free(row.path);
+            allocator.free(row.relative_path);
+            allocator.free(row.name);
+        }
+        rows.deinit(allocator);
+    }
+    // 400 compressed files ahead of 1 WAV in folder 1; folder 2 has 200 MP3s only.
+    for (0..400) |i| {
+        const path = try std.fmt.allocPrint(allocator, "/mix/c-{d:0>4}.mp3", .{i});
+        const rel = try std.fmt.allocPrint(allocator, "c-{d:0>4}.mp3", .{i});
+        const name = try std.fmt.allocPrint(allocator, "c-{d:0>4}.mp3", .{i});
+        try rows.append(allocator, .{ .path = path, .relative_path = rel, .name = name, .search_text = "clip mp3", .duration_ms = 1000, .content_hash = @intCast(i + 1), .file_size = 100, .mtime_ns = 1 });
+    }
+    try rows.append(allocator, .{
+        .path = try allocator.dupe(u8, "/mix/tail.wav"),
+        .relative_path = try allocator.dupe(u8, "tail.wav"),
+        .name = try allocator.dupe(u8, "tail.wav"),
+        .search_text = "tail wav",
+        .duration_ms = 1000,
+        .content_hash = 9999,
+        .file_size = 100,
+        .mtime_ns = 1,
+    });
+    try db.applyFolderIndex(1, rows.items);
+
+    var mp3_only: std.ArrayList(db.ScannedFile) = .empty;
+    defer {
+        for (mp3_only.items) |row| {
+            allocator.free(row.path);
+            allocator.free(row.relative_path);
+            allocator.free(row.name);
+        }
+        mp3_only.deinit(allocator);
+    }
+    for (0..200) |i| {
+        const path = try std.fmt.allocPrint(allocator, "/mp3/m-{d:0>4}.mp3", .{i});
+        const rel = try std.fmt.allocPrint(allocator, "m-{d:0>4}.mp3", .{i});
+        const name = try std.fmt.allocPrint(allocator, "m-{d:0>4}.mp3", .{i});
+        try mp3_only.append(allocator, .{ .path = path, .relative_path = rel, .name = name, .search_text = "clip mp3", .duration_ms = 1000, .content_hash = @intCast(2000 + i), .file_size = 100, .mtime_ns = 1 });
+    }
+    try db.applyFolderIndex(2, mp3_only.items);
+
+    // Probing folder 2 (all-MP3) for built_in must not scan the 200 MP3 rows.
+    const empty_before = db.pendingQueryStepsForTests();
+    const empty_sem = try db.embeddings.pendingSemanticFilesForModelAfter(allocator, model, 2, 1, 0, .built_in);
+    defer db.embeddings.freePendingSemanticFiles(allocator, empty_sem);
+    const empty_ac = try db.fingerprints.pendingFingerprintFilesAfter(allocator, algorithm, 2, 1, 0, .built_in);
+    defer db.embeddings.freePendingSemanticFiles(allocator, empty_ac);
+    const empty_after = db.pendingQueryStepsForTests();
+    try std.testing.expectEqual(@as(usize, 0), empty_sem.len);
+    try std.testing.expectEqual(@as(usize, 0), empty_ac.len);
+    try std.testing.expect(empty_after[0] - empty_before[0] < 100);
+    try std.testing.expect(empty_after[1] - empty_before[1] < 100);
+
+    // Probing folder 1 (400 MP3s ahead of 1 WAV) for built_in jumps directly to tail.wav.
+    const wav_before = db.pendingQueryStepsForTests();
+    const wav_ac = try db.fingerprints.pendingFingerprintFilesAfter(allocator, algorithm, 1, 1, 0, .built_in);
+    defer db.embeddings.freePendingSemanticFiles(allocator, wav_ac);
+    const wav_after = db.pendingQueryStepsForTests();
+    try std.testing.expectEqual(@as(usize, 1), wav_ac.len);
+    try std.testing.expect(std.mem.endsWith(u8, wav_ac[0].path, "tail.wav"));
+    try std.testing.expect(wav_after[1] - wav_before[1] < 100);
+
+    // Probing folder 1 for host_decoded jumps directly to the first MP3.
+    const mp3_before = db.pendingQueryStepsForTests();
+    const mp3_ac = try db.fingerprints.pendingFingerprintFilesAfter(allocator, algorithm, 1, 1, 0, .host_decoded);
+    defer db.embeddings.freePendingSemanticFiles(allocator, mp3_ac);
+    const mp3_after = db.pendingQueryStepsForTests();
+    try std.testing.expectEqual(@as(usize, 1), mp3_ac.len);
+    try std.testing.expect(std.mem.endsWith(u8, mp3_ac[0].path, ".mp3"));
+    try std.testing.expect(mp3_after[1] - mp3_before[1] < 100);
+}
+
 test "durable refinement queues retain uncommitted work and requeue changed or retried sources" {
     var fixture = try Fixture.init();
     defer fixture.deinit();
@@ -616,7 +699,7 @@ test "schema 12 migration and restore rebuild pending work from canonical identi
     try std.testing.expectEqual(@as(usize, 2), acoustic_pending.len);
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
 
-    try rawExec(fixture.db_path, "DELETE FROM pending_embeddings; DELETE FROM pending_fingerprints; INSERT INTO pending_embeddings VALUES(1,1,0);");
+    try rawExec(fixture.db_path, "DELETE FROM pending_embeddings; DELETE FROM pending_fingerprints; INSERT INTO pending_embeddings VALUES(1,1,0,1);");
     try std.testing.expect((try db.backup.integrityCheck(true)).errors_found > 0);
     const backup = try fixture.path("stale-queues.sqlite");
     defer allocator.free(backup);

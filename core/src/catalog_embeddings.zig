@@ -1,6 +1,5 @@
 //! Catalog embeddings: split from db.zig, sharing its connection, locks and helpers.
 const std = @import("std");
-const audio_formats = @import("audio_formats.zig");
 const builtin = @import("builtin");
 const vector = @import("vector.zig");
 const sync = @import("sync.zig");
@@ -195,15 +194,22 @@ fn upsertSemanticEmbeddingLocked(allocator: std.mem.Allocator, model_id: i64, di
 pub const PendingFormats = enum { all, built_in, host_decoded };
 
 fn pendingSql(comptime table: []const u8, comptime owner: []const u8, comptime folder: bool, comptime formats: PendingFormats) [:0]const u8 {
+    const index_clause = switch (formats) {
+        .all => if (folder) "INDEXED BY idx_" ++ table ++ "_folder " else "",
+        .built_in, .host_decoded => if (folder)
+            "INDEXED BY idx_" ++ table ++ "_folder_decoder "
+        else
+            "INDEXED BY idx_" ++ table ++ "_decoder ",
+    };
     return "SELECT f.id,f.path,f.content_hash FROM " ++ table ++ " p " ++
-        (if (folder) "INDEXED BY idx_" ++ table ++ "_folder " else "") ++
+        index_clause ++
         "CROSS JOIN files f ON f.id=p.file_id WHERE p." ++ owner ++ "=? " ++
-        (if (folder) "AND p.folder_id=? " else "") ++ "AND p.file_id>? " ++
+        (if (folder) "AND p.folder_id=? " else "") ++
         switch (formats) {
             .all => "",
-            .built_in => "AND " ++ audio_formats.core_decoded_path_sql ++ " ",
-            .host_decoded => "AND NOT " ++ audio_formats.core_decoded_path_sql ++ " ",
-        } ++ "ORDER BY p.file_id LIMIT ?";
+            .built_in => "AND p.core_decoded=1 ",
+            .host_decoded => "AND p.core_decoded=0 ",
+        } ++ "AND p.file_id>? ORDER BY p.file_id LIMIT ?";
 }
 
 pub fn preparePendingLocked(comptime table: []const u8, comptime owner: []const u8, folder: bool, formats: PendingFormats) !*c.sqlite3_stmt {

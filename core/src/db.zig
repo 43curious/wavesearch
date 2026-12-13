@@ -31,7 +31,7 @@ pub const applyFolderIndex = index_stage.applyFolderIndex;
 pub const applyFolderIndexCancellable = index_stage.applyFolderIndexCancellable;
 pub extern fn ws_sqlite_transient() c.sqlite3_destructor_type;
 
-pub const SCHEMA_VERSION: i32 = 20;
+pub const SCHEMA_VERSION: i32 = 21;
 pub const Testing = if (builtin.is_test) struct {
     pub threadlocal var before_fingerprint_repack_publish: ?*const fn () void = null;
 } else struct {};
