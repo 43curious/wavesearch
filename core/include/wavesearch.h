@@ -506,6 +506,10 @@ int ws_search_by_example_pcm(const float *samples, uint64_t frames,
 // out->struct_size must be initialized to sizeof(WSAcousticGroup).
 int ws_acoustic_group(int file_id, WSAcousticGroup *out);
 
+// Rebuild dirty duplicate-family groups even if offline folders still have
+// pending fingerprints. Returns 1 if rebuilt, 0 if already clean, -1 on error.
+int ws_acoustic_flush_groups_v1(void);
+
 // Bounded Hann-windowed 1024-point spectrum, bins 0..512 (DC through Nyquist).
 // Borrow 1..32 planar channels of 1..1024 finite Float32 frames; shorter input
 // is zero padded. Return the maximum channel amplitude per bin in dBFS,

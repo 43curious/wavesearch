@@ -717,3 +717,105 @@ test "host-decoded compressed files publish the same fingerprint and join duplic
     none = try host_audio.next(allocator, 1, 0);
     try std.testing.expect(none == null);
 }
+
+test "idle library turns do not trigger per-file acoustic group rebuilds and bridge deletion splits families" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try fixture.tmp.dir.createDir(io, "lib-a", .default_dir);
+    try fixture.tmp.dir.createDir(io, "lib-b", .default_dir);
+    for (0..4) |i| {
+        const rel = try std.fmt.allocPrint(allocator, "lib-a/a-{d}.wav", .{i});
+        defer allocator.free(rel);
+        try writeFingerprintWav(fixture.tmp.dir, rel, 16_000, 0, 1.0, 0.9, false);
+    }
+    for (0..8) |i| {
+        const rel = try std.fmt.allocPrint(allocator, "lib-b/b-{d}.wav", .{i});
+        defer allocator.free(rel);
+        try writeFingerprintWav(fixture.tmp.dir, rel, 16_000, 0, 1.0, 0.85, i >= 4);
+    }
+    try openFixture(&fixture);
+    const dir_a = try fixture.path("lib-a");
+    defer allocator.free(dir_a);
+    const dir_b = try fixture.path("lib-b");
+    defer allocator.free(dir_b);
+    try search.indexFolder(allocator, 1, dir_a);
+    _ = try acoustic.indexPending(allocator, 1, 0);
+
+    try search.indexFolder(allocator, 2, dir_b);
+    const before = db.fingerprints.acousticGroupRebuildSerialForTests();
+    for (0..8) |step| {
+        const res_b = try acoustic.indexPending(allocator, 2, 1);
+        try std.testing.expectEqual(@as(usize, 1), res_b.successful);
+        const res_a = try acoustic.indexPending(allocator, 1, 1);
+        try std.testing.expectEqual(@as(usize, 0), res_a.successful);
+        if (step < 7) {
+            try std.testing.expectEqual(before, db.fingerprints.acousticGroupRebuildSerialForTests());
+        }
+    }
+    try std.testing.expectEqual(before +% 1, db.fingerprints.acousticGroupRebuildSerialForTests());
+
+    const a0_id: i32 = @intCast((try db.inspectFile("a-0.wav")).?.id);
+    const b0_id: i32 = @intCast((try db.inspectFile("b-0.wav")).?.id);
+    const b4_id: i32 = @intCast((try db.inspectFile("b-4.wav")).?.id);
+    const g_a0 = (try acoustic.groupInfo(allocator, a0_id)).?;
+    const g_b0 = (try acoustic.groupInfo(allocator, b0_id)).?;
+    const g_b4 = (try acoustic.groupInfo(allocator, b4_id)).?;
+    try std.testing.expectEqual(@as(u32, 4), g_a0.member_count);
+    try std.testing.expectEqual(@as(u32, 4), g_b0.member_count);
+    try std.testing.expectEqual(@as(u32, 4), g_b4.member_count);
+    try std.testing.expect(g_b0.group_id != g_b4.group_id);
+
+    // Compare against an explicit full rebuild and verify bridge deletion splits families.
+    try acoustic.rebuildGroups(allocator);
+    const g_a0_full = (try acoustic.groupInfo(allocator, a0_id)).?;
+    try std.testing.expectEqual(g_a0, g_a0_full);
+
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    // Add a synthetic bridge edge between a0 and b4, rebuild, then delete the bridge and verify split.
+    try db.fingerprints.replaceAcousticEdges(algorithm_id, b4_id, &.{.{ .other_file_id = a0_id, .score_ppm = 500_000, .aligned = 10 }});
+    try std.testing.expect(try db.fingerprints.acousticGroupsDirty(algorithm_id));
+    try std.testing.expect(try acoustic.rebuildGroupsIfDirty(allocator));
+    const bridged = (try acoustic.groupInfo(allocator, b4_id)).?;
+    try std.testing.expectEqual(g_a0.group_id, bridged.group_id);
+    try db.fingerprints.replaceAcousticEdges(algorithm_id, b4_id, &.{});
+    try std.testing.expect(try acoustic.rebuildGroupsIfDirty(allocator));
+    const unbridged = (try acoustic.groupInfo(allocator, b4_id)).?;
+    try std.testing.expect(unbridged.group_id != g_a0.group_id);
+}
+
+test "acoustic group rebuild handles terminal failure, reopen, and offline library flush" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try fixture.tmp.dir.createDir(io, "online", .default_dir);
+    try fixture.tmp.dir.createDir(io, "offline", .default_dir);
+    try writeFingerprintWav(fixture.tmp.dir, "online/a.wav", 16_000, 0, 1.0, 1.0, false);
+    try writeFingerprintWav(fixture.tmp.dir, "online/b.wav", 16_000, 0, 1.0, 0.9, false);
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "online/corrupt.wav", .data = "not a wav" });
+    try writeFingerprintWav(fixture.tmp.dir, "offline/c.wav", 16_000, 0, 1.0, 1.0, false);
+
+    try openFixture(&fixture);
+    const online = try fixture.path("online");
+    defer allocator.free(online);
+    const offline = try fixture.path("offline");
+    defer allocator.free(offline);
+    try search.indexFolder(allocator, 1, online);
+    try search.indexFolder(allocator, 2, offline);
+
+    // Drain online folder (2 valid + 1 terminal failure) while offline still has 1 pending.
+    const before = db.fingerprints.acousticGroupRebuildSerialForTests();
+    _ = try acoustic.indexPending(allocator, 1, 1);
+    _ = try acoustic.indexPending(allocator, 1, 1);
+    const fail_step = try acoustic.indexPending(allocator, 1, 1);
+    try std.testing.expectEqual(@as(usize, 1), fail_step.failed);
+    // Offline library still pending -> groups remain dirty until explicit flush.
+    try std.testing.expectEqual(before, db.fingerprints.acousticGroupRebuildSerialForTests());
+    const a_id: i32 = @intCast((try db.inspectFile("a.wav")).?.id);
+    try std.testing.expect((try acoustic.groupInfo(allocator, a_id)) == null);
+
+    // Reopen preserves dirty flag; explicit flush makes online groups visible.
+    db.close();
+    try openFixture(&fixture);
+    try std.testing.expectEqual(@as(c_int, 1), main_c.ws_acoustic_flush_groups_v1());
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_acoustic_flush_groups_v1());
+    try std.testing.expectEqual(@as(u32, 2), (try acoustic.groupInfo(allocator, a_id)).?.member_count);
+}

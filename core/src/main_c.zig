@@ -1223,6 +1223,14 @@ pub export fn ws_acoustic_group(file_id: c_int, out: ?*WSAcousticGroup) c_int {
     return 0;
 }
 
+pub export fn ws_acoustic_flush_groups_v1() c_int {
+    const rebuilt = acoustic.rebuildGroupsIfDirty(allocator) catch |err| {
+        setLastError(err);
+        return -1;
+    };
+    return if (rebuilt) 1 else 0;
+}
+
 fn candidateResult(candidate: *const db.Candidate) WSResult {
     return .{
         .file_id = candidate.file_id,

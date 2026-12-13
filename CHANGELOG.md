@@ -231,6 +231,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Idle libraries no longer trigger a full catalog acoustic group rebuild after
+  every fingerprint published in another library: `rebuildGroupsIfDrained` now
+  coalesces across all libraries (with a 256-publication bounded maintenance
+  interval) and `ws_acoustic_flush_groups_v1` flushes dirty groups when all
+  available libraries drain despite an offline library (#49).
 - The `stage` optimization benchmark gives its synthetic rows a current
   identity and metadata row again, so unchanged rows are retained instead of
   failing with `StageRegression`.

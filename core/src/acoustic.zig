@@ -13,6 +13,11 @@ const CANDIDATE_LIMIT: usize = 128;
 const EDGE_CANDIDATE_LIMIT: usize = 1024;
 const RRF_SCALE: u64 = 1_000_000_000;
 const RRF_OFFSET: u64 = 60;
+/// Bounded maintenance rebuild interval so long refinement runs surface groups
+/// periodically without rebuilding on every file or empty folder turn.
+pub const MAINTENANCE_REBUILD_INTERVAL: u32 = 256;
+
+var publications_since_rebuild = std.atomic.Value(u32).init(0);
 
 pub const IndexResult = struct { successful: usize = 0, failed: usize = 0 };
 
@@ -80,11 +85,14 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
             if (max_files != 0) remaining -= 1;
         }
     }
-    // Bounded background calls leave dirty groups hidden until the queue is
-    // drained. This avoids a corpus-wide union-find rebuild after every file.
+    // Bounded background calls leave dirty groups hidden until all catalog
+    // queues drain or the bounded maintenance interval is reached.
     if (max_files == 0) {
-        if (groups_dirty or try db.fingerprints.acousticGroupsDirty(algorithm_id)) try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
-    } else try rebuildGroupsIfDrained(allocator, algorithm_id, folder_id);
+        if (groups_dirty or try db.fingerprints.acousticGroupsDirty(algorithm_id)) {
+            try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
+            publications_since_rebuild.store(0, .release);
+        }
+    } else try rebuildGroupsIfDrained(allocator, algorithm_id);
     return result;
 }
 
@@ -112,14 +120,31 @@ pub fn publishLandmarks(allocator: std.mem.Allocator, algorithm_id: i64, file_id
         if (err == error.StaleContentHash or err == error.FileNotFound) return false;
         return err;
     };
+    _ = publications_since_rebuild.fetchAdd(1, .acq_rel);
     return true;
 }
 
-/// Rebuilds hidden duplicate groups once no file in scope awaits a fingerprint.
-pub fn rebuildGroupsIfDrained(allocator: std.mem.Allocator, algorithm_id: i64, folder_id: ?i32) !void {
-    const pending = try db.fingerprints.pendingFingerprintFiles(allocator, algorithm_id, folder_id, 1);
-    defer db.embeddings.freePendingSemanticFiles(allocator, pending);
-    if (pending.len == 0 and try db.fingerprints.acousticGroupsDirty(algorithm_id)) try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
+/// Rebuilds hidden duplicate groups once no file in the catalog awaits a
+/// fingerprint, or when the bounded maintenance publication interval is met.
+pub fn rebuildGroupsIfDrained(allocator: std.mem.Allocator, algorithm_id: i64) !void {
+    if (!try db.fingerprints.acousticGroupsDirty(algorithm_id)) return;
+    if (publications_since_rebuild.load(.acquire) < MAINTENANCE_REBUILD_INTERVAL) {
+        const pending = try db.fingerprints.pendingFingerprintFiles(allocator, algorithm_id, null, 1);
+        defer db.embeddings.freePendingSemanticFiles(allocator, pending);
+        if (pending.len != 0) return;
+    }
+    try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
+    publications_since_rebuild.store(0, .release);
+}
+
+/// Rebuilds hidden duplicate groups whenever the dirty flag is set, even if an
+/// offline library still has pending files. Returns true if a rebuild ran.
+pub fn rebuildGroupsIfDirty(allocator: std.mem.Allocator) !bool {
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    if (!try db.fingerprints.acousticGroupsDirty(algorithm_id)) return false;
+    try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
+    publications_since_rebuild.store(0, .release);
+    return true;
 }
 
 pub fn searchPcm(allocator: std.mem.Allocator, samples: []const f32, frames: usize, channels: u16, sample_rate: u32, folder_id: ?i32, max: usize) ![]SearchResult {
@@ -294,6 +319,7 @@ pub fn groupInfo(allocator: std.mem.Allocator, file_id: i32) !?GroupInfo {
 pub fn rebuildGroups(allocator: std.mem.Allocator) !void {
     const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
+    publications_since_rebuild.store(0, .release);
 }
 
 pub fn status() !db.fingerprints.FingerprintStatus {

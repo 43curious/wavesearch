@@ -89,7 +89,7 @@ pub fn fail(allocator: std.mem.Allocator, file_id: i32, content_hash: i64, needs
     if (needs.fingerprint) {
         const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
         try db.fingerprints.recordFingerprintFailure(algorithm_id, file_id, content_hash, FAILURE_CODE, detail);
-        try acoustic.rebuildGroupsIfDrained(allocator, algorithm_id, null);
+        try acoustic.rebuildGroupsIfDrained(allocator, algorithm_id);
     }
     if (needs.semantic) db.embeddings.recordEmbeddingFailure(file_id, content_hash, FAILURE_CODE, detail) catch |err| switch (err) {
         error.NoActiveSemanticModel, error.StaleContentHash, error.FileNotFound => {},
@@ -175,7 +175,7 @@ pub const Session = struct {
                     try recordFingerprintFailure(algorithm_id, self.file_id, self.content_hash, err);
                 }
             } else try recordFingerprintFailure(algorithm_id, self.file_id, self.content_hash, self.fingerprint_limit.?);
-            try acoustic.rebuildGroupsIfDrained(self.allocator, algorithm_id, null);
+            try acoustic.rebuildGroupsIfDrained(self.allocator, algorithm_id);
         }
         if (self.needs.semantic) semantic: {
             var provider_ref = clap_provider.acquire() orelse break :semantic;

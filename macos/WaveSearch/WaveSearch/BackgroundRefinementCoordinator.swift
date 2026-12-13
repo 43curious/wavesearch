@@ -502,6 +502,9 @@ final class BackgroundRefinementCoordinator {
         } else if outcome.0 == 0 {
             acousticNoProgressFolders.insert(folderID)
             if Set(folderIDs).isSubset(of: acousticNoProgressFolders) {
+                // Flush dirty duplicate groups when all available libraries have
+                // drained so an offline library cannot leave groups hidden.
+                _ = await Task.detached(priority: .background) { ws_acoustic_flush_groups_v1() }.value
                 acousticNoProgressFolders.removeAll()
                 acousticDeferredUntil = Date().addingTimeInterval(30)
             }
