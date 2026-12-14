@@ -91,6 +91,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Consolidated `clap_audio.zig` file-open/stat validation and window rendering
+  (`openParsedAudioFile`, `verifyUnchangedStat`, and reusing `windowSourceRange`
+  / `renderWindowFromMono` in `preprocessInput`), and replaced per-call runtime
+  `std.Io.Threaded.init` allocations with shared `sync.blockingIo()` (#68).
 - Acoustic search now hydrates candidate rows and multi-member group IDs in
   64-ID batched `IN (...)` queries (skipping unused `search_text` copies) and
   sorts compact 8-byte indices instead of swapping 3.4 KB `SearchResult`

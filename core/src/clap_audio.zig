@@ -162,6 +162,36 @@ pub fn preprocessWavBytes(allocator: std.mem.Allocator, bytes: []const u8) ![]f3
     return preprocessInput(allocator, .{ .bytes = bytes });
 }
 
+const OpenedAudio = struct {
+    file: std.Io.File,
+    stat: std.Io.File.Stat,
+    parsed: Parsed,
+};
+
+fn openParsedAudioFile(io: std.Io, path: []const u8) !OpenedAudio {
+    var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
+    errdefer file.close(io);
+    const stat = try file.stat(io);
+    if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
+    const parsed = try parseAudio(.{ .file = .{ .handle = &file, .io = io, .size = stat.size } });
+    return .{ .file = file, .stat = stat, .parsed = parsed };
+}
+
+fn verifyUnchangedStat(io: std.Io, path: []const u8, file: std.Io.File, expected: std.Io.File.Stat) !void {
+    const current = try std.Io.Dir.cwd().statFile(io, path, .{});
+    const after = try file.stat(io);
+    if (current.inode != expected.inode or
+        current.size != expected.size or
+        current.mtime.nanoseconds != expected.mtime.nanoseconds or
+        current.ctime.nanoseconds != expected.ctime.nanoseconds or
+        after.size != expected.size or
+        after.mtime.nanoseconds != expected.mtime.nanoseconds or
+        after.ctime.nanoseconds != expected.ctime.nanoseconds)
+    {
+        return error.FileChangedDuringScan;
+    }
+}
+
 pub const WindowReader = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -179,12 +209,10 @@ pub const WindowReader = struct {
 
     pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !WindowReader {
         try query_cancel.check();
-        var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
-        errdefer file.close(io);
-        const stat = try file.stat(io);
-        if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
-        const input: Input = .{ .file = .{ .handle = &file, .io = io, .size = stat.size } };
-        const parsed = try parseAudio(input);
+        var opened = try openParsedAudioFile(io, path);
+        errdefer opened.file.close(io);
+        const input: Input = .{ .file = .{ .handle = &opened.file, .io = io, .size = opened.stat.size } };
+        const parsed = opened.parsed;
         const destination_frames = try resampledFrameCount(parsed.frames, parsed.format.sample_rate, SAMPLE_RATE);
         const planned_windows = audioWindowCount(destination_frames);
         const coefficients = if (parsed.format.sample_rate == SAMPLE_RATE) null else try makePolyphaseTable(allocator, parsed.format.sample_rate, SAMPLE_RATE);
@@ -195,8 +223,8 @@ pub const WindowReader = struct {
         return .{
             .allocator = allocator,
             .io = io,
-            .file = file,
-            .size = stat.size,
+            .file = opened.file,
+            .size = opened.stat.size,
             .parsed = parsed,
             .destination_frames = destination_frames,
             .window_count = planned_windows,
@@ -350,11 +378,9 @@ pub const FingerprintReader = struct {
 
     pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !FingerprintReader {
         try query_cancel.check();
-        var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
-        errdefer file.close(io);
-        const stat = try file.stat(io);
-        if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
-        const parsed = try parseAudio(.{ .file = .{ .handle = &file, .io = io, .size = stat.size } });
+        const opened = try openParsedAudioFile(io, path);
+        errdefer opened.file.close(io);
+        const parsed = opened.parsed;
         if (parsed.frames > @as(u64, parsed.format.sample_rate) * MAX_FINGERPRINT_SECONDS) return error.FingerprintDurationLimit;
         const output_count = (@as(u64, parsed.frames) * FINGERPRINT_SAMPLE_RATE) / parsed.format.sample_rate;
         if (output_count == 0 or output_count > std.math.maxInt(usize)) return error.EmptyAudio;
@@ -365,7 +391,7 @@ pub const FingerprintReader = struct {
         const scratch = try allocator.alloc(u8, SCRATCH_BYTES);
         errdefer allocator.free(scratch);
         const coefficients = if (parsed.format.sample_rate == FINGERPRINT_SAMPLE_RATE) null else try makePolyphaseTable(allocator, parsed.format.sample_rate, FINGERPRINT_SAMPLE_RATE);
-        return .{ .allocator = allocator, .io = io, .file = file, .path = owned_path, .stat = stat, .parsed = parsed, .output_count = @intCast(output_count), .mono = mono, .scratch = scratch, .coefficients = coefficients };
+        return .{ .allocator = allocator, .io = io, .file = opened.file, .path = owned_path, .stat = opened.stat, .parsed = parsed, .output_count = @intCast(output_count), .mono = mono, .scratch = scratch, .coefficients = coefficients };
     }
 
     pub fn deinit(self: *FingerprintReader) void {
@@ -382,9 +408,7 @@ pub const FingerprintReader = struct {
         if (output.len == 0 or output.len > max_chunk) return error.InvalidWindowSize;
         if (self.output_start == self.output_count) {
             if (self.validated_until != self.parsed.frames) return error.TruncatedAudio;
-            const current = try std.Io.Dir.cwd().statFile(self.io, self.path, .{});
-            const after = try self.file.stat(self.io);
-            if (current.inode != self.stat.inode or current.size != self.stat.size or current.mtime.nanoseconds != self.stat.mtime.nanoseconds or current.ctime.nanoseconds != self.stat.ctime.nanoseconds or after.size != self.stat.size or after.mtime.nanoseconds != self.stat.mtime.nanoseconds or after.ctime.nanoseconds != self.stat.ctime.nanoseconds) return error.FileChangedDuringScan;
+            try verifyUnchangedStat(self.io, self.path, self.file, self.stat);
             return 0;
         }
         const end = @min(self.output_count, self.output_start + output.len);
@@ -655,11 +679,9 @@ pub const CoreSharedDecoder = struct {
 
     pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8, need_fingerprint: bool, need_semantic: bool) !CoreSharedDecoder {
         try query_cancel.check();
-        var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
-        errdefer file.close(io);
-        const stat = try file.stat(io);
-        if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
-        const parsed = try parseAudio(.{ .file = .{ .handle = &file, .io = io, .size = stat.size } });
+        const opened = try openParsedAudioFile(io, path);
+        errdefer opened.file.close(io);
+        const parsed = opened.parsed;
         const frames: usize = @intCast(parsed.frames);
         const fp_limit = if (need_fingerprint) PcmStream.fingerprintLimit(frames, parsed.format.sample_rate) else null;
         const owned_path = try allocator.dupe(u8, path);
@@ -673,9 +695,9 @@ pub const CoreSharedDecoder = struct {
         return .{
             .allocator = allocator,
             .io = io,
-            .file = file,
+            .file = opened.file,
             .path = owned_path,
-            .stat = stat,
+            .stat = opened.stat,
             .parsed = parsed,
             .stream = stream,
             .mono = mono,
@@ -699,9 +721,7 @@ pub const CoreSharedDecoder = struct {
         try query_cancel.check();
         const total: usize = @intCast(self.parsed.frames);
         if (self.frame_pos >= total) {
-            const current = try std.Io.Dir.cwd().statFile(self.io, self.path, .{});
-            const after = try self.file.stat(self.io);
-            if (current.inode != self.stat.inode or current.size != self.stat.size or current.mtime.nanoseconds != self.stat.mtime.nanoseconds or current.ctime.nanoseconds != self.stat.ctime.nanoseconds or after.size != self.stat.size or after.mtime.nanoseconds != self.stat.mtime.nanoseconds or after.ctime.nanoseconds != self.stat.ctime.nanoseconds) return error.FileChangedDuringScan;
+            try verifyUnchangedStat(self.io, self.path, self.file, self.stat);
             return false;
         }
         const count = @min(self.mono.len, total - self.frame_pos);
@@ -718,59 +738,19 @@ fn preprocessInput(allocator: std.mem.Allocator, input: Input) ![]f32 {
     const dst_frames = try resampledFrameCount(parsed.frames, parsed.format.sample_rate, SAMPLE_RATE);
     if (parsed.format.encoding == .float) try validateFiniteFloatData(allocator, input, parsed);
 
-    const is_short = dst_frames < WINDOW_SAMPLES;
     const dst_start: usize = if (dst_frames > WINDOW_SAMPLES) (dst_frames - WINDOW_SAMPLES) / 2 else 0;
+    const range = windowSourceRange(parsed.frames, parsed.format.sample_rate, dst_frames, dst_start);
 
-    var source_start: usize = 0;
-    var source_count: usize = parsed.frames;
-    if (!is_short and parsed.format.sample_rate != SAMPLE_RATE) {
-        const first_base = sourceBase(dst_start, parsed.format.sample_rate, SAMPLE_RATE);
-        const last_base = sourceBase(dst_start + WINDOW_SAMPLES - 1, parsed.format.sample_rate, SAMPLE_RATE);
-        source_start = first_base -| FILTER_RADIUS;
-        const wanted_end = @min(parsed.frames, last_base + FILTER_RADIUS + 2);
-        source_count = wanted_end - source_start;
-    } else if (!is_short and parsed.format.sample_rate == SAMPLE_RATE) {
-        source_start = dst_start;
-        source_count = WINDOW_SAMPLES;
-    }
-
-    const mono = try decodeMonoRange(allocator, input, parsed, source_start, source_count);
+    const mono = try decodeMonoRange(allocator, input, parsed, range.start, range.count);
     defer allocator.free(mono);
     if (mono.len == 0) return error.EmptyAudio;
 
     const output = try allocator.alloc(f32, WINDOW_SAMPLES);
     errdefer allocator.free(output);
 
-    if (parsed.format.sample_rate == SAMPLE_RATE) {
-        const repeated_samples = if (is_short) (WINDOW_SAMPLES / mono.len) * mono.len else WINDOW_SAMPLES;
-        for (output, 0..) |*sample, i| {
-            if (i % 1024 == 0) try query_cancel.check();
-            const value = if (is_short and i >= repeated_samples) 0 else mono[if (is_short) i % mono.len else i];
-            sample.* = int16CompatibilityRoundTrip(value);
-        }
-        try query_cancel.check();
-        return output;
-    }
-
-    const coefficients = try makePolyphaseTable(allocator, parsed.format.sample_rate, SAMPLE_RATE);
-    defer coefficients.deinit(allocator);
-    const repeated_samples = if (is_short) (WINDOW_SAMPLES / dst_frames) * dst_frames else WINDOW_SAMPLES;
-    var step = RationalStep.init(dst_start, parsed.format.sample_rate, SAMPLE_RATE);
-    for (output, 0..) |*sample, i| {
-        if (i % 1024 == 0) try query_cancel.check();
-        if (is_short and i >= repeated_samples) {
-            sample.* = 0;
-            continue;
-        }
-        const value = if (is_short)
-            resampleOne(mono, source_start, parsed.frames, i % dst_frames, parsed.format.sample_rate, SAMPLE_RATE, true, coefficients.weights())
-        else
-            resampleAt(mono, source_start, parsed.frames, step, false, coefficients.weights());
-        if (!is_short) step.advance();
-        if (!std.math.isFinite(value)) return error.NonFiniteSample;
-        sample.* = int16CompatibilityRoundTrip(value);
-    }
-    try query_cancel.check();
+    const coefficients = if (parsed.format.sample_rate == SAMPLE_RATE) null else try makePolyphaseTable(allocator, parsed.format.sample_rate, SAMPLE_RATE);
+    defer if (coefficients) |table| table.deinit(allocator);
+    try renderWindowFromMono(mono, range.start, parsed.frames, parsed.format.sample_rate, dst_frames, dst_start, output, weightsOf(coefficients));
     return output;
 }
 

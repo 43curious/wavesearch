@@ -67,6 +67,13 @@ pub const Condition = if (builtin.os.tag == .windows) struct {
     }
 };
 
+/// Shared synchronous `std.Io` for blocking filesystem calls.
+/// Avoids per-call `std.Io.Threaded.init` CPU-count probing and teardown
+/// while keeping worker stacks small.
+pub fn blockingIo() std.Io {
+    return std.Io.Threaded.global_single_threaded.io();
+}
+
 pub fn Lifecycle(comptime T: type) type {
     return struct {
         const Self = @This();

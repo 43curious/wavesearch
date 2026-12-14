@@ -8,6 +8,7 @@ const ranking = @import("ranking.zig");
 const clap_audio = @import("clap_audio.zig");
 const host_audio = @import("host_audio.zig");
 const query_cancel = @import("query.zig");
+const sync = @import("sync.zig");
 
 const CANDIDATE_LIMIT: usize = 128;
 const EDGE_CANDIDATE_LIMIT: usize = 1024;
@@ -50,9 +51,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     var cursor: i32 = 0;
     var groups_dirty = false;
     var remaining = max_files;
-    var threaded: std.Io.Threaded = .init(allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+    const io = sync.blockingIo();
     while (max_files == 0 or remaining > 0) {
         if (cancel.isCancelled()) return error.Cancelled;
         const batch_size = if (max_files == 0) @as(usize, 16) else @min(remaining, 16);
@@ -285,9 +284,7 @@ pub fn searchPcm(allocator: std.mem.Allocator, samples: []const f32, frames: usi
 
 pub fn searchPath(allocator: std.mem.Allocator, path: []const u8, folder_id: ?i32, max: usize) ![]SearchResult {
     if (max == 0) return allocator.alloc(SearchResult, 0);
-    var threaded: std.Io.Threaded = .init(allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+    const io = sync.blockingIo();
     const landmarks = try fingerprint.fromFile(allocator, io, path);
     defer allocator.free(landmarks);
     return searchWithLandmarksAndPath(allocator, landmarks, path, folder_id, max);

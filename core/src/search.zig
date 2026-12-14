@@ -13,6 +13,7 @@ const semantic = @import("semantic.zig");
 const vector = @import("vector.zig");
 const ranking = @import("ranking.zig");
 const query_cancel = @import("query.zig");
+const sync = @import("sync.zig");
 const text_mod = @import("text.zig");
 const isDelimiter = text_mod.isDelimiter;
 const normalizeText = text_mod.normalize;
@@ -78,9 +79,7 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
     // The expensive and failure-prone filesystem/audio scan happens before the
     // write transaction. WAL readers see an atomic old-or-new catalog throughout
     // publication, without waiting for the indexing connection's transaction.
-    var threaded: std.Io.Threaded = .init(allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+    const io = sync.blockingIo();
 
     var stage = try db.IndexStage.initForSubtrees(folder_id, options.subtrees, options.cancel);
     defer stage.deinit();

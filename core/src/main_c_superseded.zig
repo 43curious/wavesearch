@@ -8,6 +8,7 @@ const main_c = @import("main_c.zig");
 const db = @import("db.zig");
 const audio = @import("audio.zig");
 const types = @import("types.zig");
+const sync = @import("sync.zig");
 
 const allocator = std.heap.c_allocator;
 const setLastError = main_c.setLastError;
@@ -94,9 +95,7 @@ const MAX_WAVEFORM_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const LegacySourceIdentity = struct { file_size: i64, mtime_ns: i64 };
 
 fn legacySourceIdentity(path: []const u8) !LegacySourceIdentity {
-    var threaded: std.Io.Threaded = .init(allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+    const io = sync.blockingIo();
     var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
     defer file.close(io);
     const stat = try file.stat(io);

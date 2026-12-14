@@ -2,6 +2,7 @@ const std = @import("std");
 const audio_formats = @import("audio_formats.zig");
 const clap_audio = @import("clap_audio.zig");
 const audio_file = @import("audio_file.zig");
+const sync = @import("sync.zig");
 
 pub fn waveform(path: []const u8, out: [*]f32, num_points: usize) !void {
     if (num_points == 0) return;
@@ -13,9 +14,7 @@ pub fn waveform(path: []const u8, out: [*]f32, num_points: usize) !void {
 }
 
 pub fn appendMetadataText(allocator: std.mem.Allocator, out: *std.ArrayList(u8), path: []const u8) !void {
-    var threaded: std.Io.Threaded = .init(std.heap.c_allocator, .{});
-    defer threaded.deinit();
-    return appendMetadataTextIo(allocator, out, threaded.io(), path);
+    return appendMetadataTextIo(allocator, out, sync.blockingIo(), path);
 }
 
 pub fn appendMetadataTextIo(allocator: std.mem.Allocator, out: *std.ArrayList(u8), io: std.Io, path: []const u8) !void {
@@ -117,9 +116,7 @@ fn appendCleanText(allocator: std.mem.Allocator, out: *std.ArrayList(u8), bytes:
 }
 
 pub fn durationMs(path: []const u8) !i32 {
-    var threaded: std.Io.Threaded = .init(std.heap.c_allocator, .{});
-    defer threaded.deinit();
-    return durationMsIo(threaded.io(), path);
+    return durationMsIo(sync.blockingIo(), path);
 }
 
 pub fn durationMsIo(io: std.Io, path: []const u8) !i32 {
@@ -163,9 +160,7 @@ fn durationMsFromWavBytes(data: []const u8) !i32 {
 }
 
 fn waveformFromWav(path: []const u8, out: [*]f32, num_points: usize) !void {
-    var threaded: std.Io.Threaded = .init(std.heap.c_allocator, .{});
-    defer threaded.deinit();
-    const samples = try clap_audio.decodeFingerprintFile(std.heap.c_allocator, threaded.io(), path);
+    const samples = try clap_audio.decodeFingerprintFile(std.heap.c_allocator, sync.blockingIo(), path);
     defer std.heap.c_allocator.free(samples);
     for (0..num_points) |point| {
         const first = point * samples.len / num_points;
@@ -183,9 +178,7 @@ fn waveformFromWav(path: []const u8, out: [*]f32, num_points: usize) !void {
 // Retained temporarily as a parser reference while all callers use the shared,
 // validated decoder above.
 fn legacyWaveformFromWav(path: []const u8, out: [*]f32, num_points: usize) !void {
-    var threaded: std.Io.Threaded = .init(std.heap.c_allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+    const io = sync.blockingIo();
 
     var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
     defer file.close(io);

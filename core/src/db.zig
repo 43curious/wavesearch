@@ -920,9 +920,7 @@ pub fn captureMoveIdentity(file_id: i32, expected_hash: i64, cancel: @import("ca
         break :blk .{ .path = try std.heap.c_allocator.dupe(u8, columnSlice(stmt, 0)), .identity = identity, .serial = connection_serial };
     };
     defer std.heap.c_allocator.free(source.path);
-    var threaded: std.Io.Threaded = .init(std.heap.c_allocator, .{});
-    defer threaded.deinit();
-    var file = try file_identity.Source.init(threaded.io(), source.path, source.identity);
+    var file = try file_identity.Source.init(sync.blockingIo(), source.path, source.identity);
     defer file.deinit();
     var sha = std.crypto.hash.sha2.Sha256.init(.{});
     var buffer: [64 * 1024]u8 = undefined;
@@ -1148,9 +1146,7 @@ pub fn verifyDuplicates(file_id: i32) !DuplicateVerification {
         @import("audio_file.zig").bytes_read = previous_counter;
         if (previous_counter) |counter| counter.* += result.bytes_read;
     }
-    var threaded: std.Io.Threaded = .init(std.heap.c_allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+    const io = sync.blockingIo();
     const anchor_stmt = try prepareOn(connection.handle, "SELECT path,content_hash,file_size,mtime_ns,identity_kind,hash_algorithm FROM files WHERE id=?");
     defer _ = c.sqlite3_finalize(anchor_stmt);
     try bindInt(anchor_stmt, 1, file_id);

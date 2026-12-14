@@ -11,6 +11,7 @@ const storage_schema = @import("storage_schema.zig");
 const move_schema = @import("move_schema.zig");
 const metadata_schema = @import("metadata_schema.zig");
 const db = @import("db.zig");
+const sync = @import("sync.zig");
 
 pub const IntegrityReport = struct {
     checks_run: u32 = 0,
@@ -291,9 +292,7 @@ fn migrateRestoredLocked() !void {
 // Explicit offline upgrade: preserve the live database and require a NEW path.
 // The caller can retain its original/backup and restore this verified copy.
 pub fn compactTo(path: []const u8) !void {
-    var threaded: std.Io.Threaded = .init(std.heap.c_allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+    const io = sync.blockingIo();
     const reserved = try std.Io.Dir.cwd().createFile(io, path, .{ .exclusive = true });
     reserved.close(io);
     errdefer std.Io.Dir.cwd().deleteFile(io, path) catch {};

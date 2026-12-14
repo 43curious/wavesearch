@@ -165,9 +165,7 @@ pub const Provider = struct {
 
     pub fn embedAudioWithCancellation(self: *Provider, path: []const u8, cancel: ?cancellation.Token, output: []f32) !void {
         if (output.len != onnx.EMBEDDING_DIMENSION) return error.InvalidEmbeddingDimension;
-        var threaded: std.Io.Threaded = .init(self.allocator, .{});
-        defer threaded.deinit();
-        var reader = try clap_audio.WindowReader.initFile(self.allocator, threaded.io(), path);
+        var reader = try clap_audio.WindowReader.initFile(self.allocator, sync.blockingIo(), path);
         defer reader.deinit();
         return self.embedAudioReader(&reader, cancel, output);
     }
@@ -231,13 +229,12 @@ pub fn load(runtime_library_path: []const u8, model_dir: []const u8, intra_op_th
     // publication lock. Searches remain lexical instead of blocking for the
     // duration of provider startup.
     const allocator = std.heap.c_allocator;
-    var threaded: std.Io.Threaded = .init(allocator, .{});
-    defer threaded.deinit();
-    var manifest = try manifest_mod.loadAndVerify(allocator, threaded.io(), model_dir);
+    const io = sync.blockingIo();
+    var manifest = try manifest_mod.loadAndVerify(allocator, io, model_dir);
     errdefer manifest.deinit();
     const tokenizer_path = try manifest.artifactPath(allocator, 2);
     defer allocator.free(tokenizer_path);
-    var tokenizer_instance = try tokenizer_mod.Tokenizer.initFromFile(allocator, threaded.io(), tokenizer_path);
+    var tokenizer_instance = try tokenizer_mod.Tokenizer.initFromFile(allocator, io, tokenizer_path);
     errdefer tokenizer_instance.deinit();
     const audio_path = try manifest.artifactPath(allocator, 0);
     defer allocator.free(audio_path);
