@@ -91,6 +91,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Unified lexical, exact-name, duration, and semantic SQL filter clause
+  assembly and named-parameter binding (`db.extraFilterClauses`,
+  `db.bindFilterNamed`), eliminating four separate hardcoded positional
+  parameter builders (#65).
 - Core refinement (`acoustic.indexPendingExpected`) now uses
   `clap_audio.CoreSharedDecoder` to share one file open and decode pass for
   fingerprint analysis and CLAP windows when both are pending for a core-decoded

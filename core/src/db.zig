@@ -443,16 +443,49 @@ pub fn columnSlice(stmt: *c.sqlite3_stmt, column: c_int) []const u8 {
     return ptr[0..@intCast(c.sqlite3_column_bytes(stmt, column))];
 }
 
-/// Rows carrying every `tag:` name. ASCII case is ignored, matching SQLite
-/// `lower`; user tags are few, so the grouped subquery runs once.
-pub fn tagClause(comptime id: []const u8, comptime list_param: []const u8, comptime count_param: []const u8) []const u8 {
-    return " AND " ++ id ++ " IN (SELECT s.file_id FROM user_tags t JOIN user_sources s ON s.id=t.source_id WHERE s.file_id IS NOT NULL AND instr(?" ++ list_param ++ ",char(31)||lower(t.name)||char(31))>0 GROUP BY s.file_id HAVING COUNT(DISTINCT lower(t.name))=?" ++ count_param ++ ")";
+/// Named-parameter SQL filter clauses (`:ch`, `:sr`, `:bits`, `:fmt`, `:tags`,
+/// `:tag_count`) shared across lexical, exact-name, duration, and semantic queries.
+pub fn extraFilterClauses(comptime prefix: []const u8, filter: vector.Filter) [3][]const u8 {
+    return .{
+        if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=" ++ prefix ++ "id AND (:ch IS NULL OR m.channels=:ch) AND (:sr IS NULL OR m.sample_rate=:sr) AND (:bits IS NULL OR m.bit_depth=:bits))" else "",
+        if (filter.format_ext != null) " AND lower(substr(" ++ prefix ++ "name,-length(:fmt)))=:fmt" else "",
+        if (filter.tags != null) " AND " ++ prefix ++ "id IN (SELECT s.file_id FROM user_tags t JOIN user_sources s ON s.id=t.source_id WHERE s.file_id IS NOT NULL AND instr(:tags,char(31)||lower(t.name)||char(31))>0 GROUP BY s.file_id HAVING COUNT(DISTINCT lower(t.name))=:tag_count)" else "",
+    };
 }
 
-pub fn bindTags(stmt: *c.sqlite3_stmt, list_index: c_int, count_index: c_int, filter: vector.Filter) !void {
-    const tags = filter.tags orelse return;
-    try bindText(stmt, list_index, tags);
-    try bindInt(stmt, count_index, @intCast(filter.tag_count));
+fn bindNamedInt(stmt: *c.sqlite3_stmt, name: [*:0]const u8, value: i32) !void {
+    const idx = c.sqlite3_bind_parameter_index(stmt, name);
+    if (idx != 0) try bindInt(stmt, idx, value);
+}
+
+fn bindNamedOptionalInt(stmt: *c.sqlite3_stmt, name: [*:0]const u8, value: ?i32) !void {
+    const idx = c.sqlite3_bind_parameter_index(stmt, name);
+    if (idx != 0) try bindOptionalInt(stmt, idx, value);
+}
+
+fn bindNamedText(stmt: *c.sqlite3_stmt, name: [*:0]const u8, value: []const u8) !void {
+    const idx = c.sqlite3_bind_parameter_index(stmt, name);
+    if (idx != 0) try bindText(stmt, idx, value);
+}
+
+/// Binds every named parameter from `filter` that appears in `stmt`.
+pub fn bindFilterNamed(stmt: *c.sqlite3_stmt, filter: vector.Filter) !void {
+    try bindNamedOptionalInt(stmt, ":folder", filter.folder_id);
+    try bindNamedInt(stmt, ":folder_neg", filter.folder_id orelse -1);
+    try bindNamedInt(stmt, ":min_dur", filter.min_duration_ms);
+    try bindNamedInt(stmt, ":max_dur", filter.max_duration_ms);
+    try bindNamedInt(stmt, ":max_dur_inf", if (filter.max_duration_ms == 0) std.math.maxInt(i32) else filter.max_duration_ms);
+    try bindNamedOptionalInt(stmt, ":cat", if (filter.category) |v| @intCast(v) else null);
+    if (filter.hasAudioMeta()) {
+        try bindNamedOptionalInt(stmt, ":ch", if (filter.channels) |v| @intCast(v) else null);
+        try bindNamedOptionalInt(stmt, ":sr", if (filter.sample_rate) |v| @intCast(v) else null);
+        try bindNamedOptionalInt(stmt, ":bits", if (filter.bit_depth) |v| @intCast(v) else null);
+    }
+    if (filter.format_ext) |ext| try bindNamedText(stmt, ":fmt", ext);
+    if (filter.tags) |tags| {
+        try bindNamedText(stmt, ":tags", tags);
+        try bindNamedInt(stmt, ":tag_count", @intCast(filter.tag_count));
+    }
 }
 
 pub fn unicodeCandidates(allocator: std.mem.Allocator, query: []const u8, filter: vector.Filter, limit: usize) ![]Candidate {
@@ -477,36 +510,22 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
     defer reader.release();
     const has_sql_filter = filter.hasSqlFilter();
     const has_text_filter = !filter.text.isEmpty();
-    const meta_clause = if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=files.id AND (?7 IS NULL OR m.channels=?7) AND (?8 IS NULL OR m.sample_rate=?8) AND (?9 IS NULL OR m.bit_depth=?9))" else "";
-    const fmt_clause = if (filter.format_ext != null) " AND lower(substr(name,-length(?10)))=?10" else "";
-    const tag_clause = if (filter.tags != null) comptime tagClause("id", "11", "12") else "";
+    const extra = extraFilterClauses("", filter);
     var filter_buf: [1024]u8 = undefined;
     const predicate = if (has_sql_filter)
-        try std.fmt.bufPrint(&filter_buf, " AND rowid IN (SELECT id FROM files WHERE (?2 IS NULL OR folder_id=?2) AND duration_ms>=?3 AND (?4=0 OR duration_ms<=?4) AND (?5 IS NULL OR ucs_id=?5){s}{s}{s})", .{ meta_clause, fmt_clause, tag_clause })
+        try std.fmt.bufPrint(&filter_buf, " AND rowid IN (SELECT id FROM files WHERE (:folder IS NULL OR folder_id=:folder) AND duration_ms>=:min_dur AND (:max_dur=0 OR duration_ms<=:max_dur) AND (:cat IS NULL OR ucs_id=:cat){s}{s}{s})", .{ extra[0], extra[1], extra[2] })
     else
         "";
     var sql_buf: [1536]u8 = undefined;
     const trigram = comptime std.mem.eql(u8, table, "files_trigram");
     const use_sql_limit = trigram and !has_text_filter;
-    const order = if (use_sql_limit) " ORDER BY rank,rowid LIMIT ?6" else if (trigram) " ORDER BY rank,rowid" else " ORDER BY rank";
-    const sql = try std.mem.printSentinel(&sql_buf, "SELECT rowid,rank FROM {s} WHERE {s} MATCH ?1{s}{s}", .{ table, table, predicate, order }, 0);
+    const order = if (use_sql_limit) " ORDER BY rank,rowid LIMIT :lim" else if (trigram) " ORDER BY rank,rowid" else " ORDER BY rank";
+    const sql = try std.mem.printSentinel(&sql_buf, "SELECT rowid,rank FROM {s} WHERE {s} MATCH :q{s}{s}", .{ table, table, predicate, order }, 0);
     const stmt = try prepareOn(reader.handle, sql);
     defer _ = c.sqlite3_finalize(stmt);
-    try bindText(stmt, 1, query);
-    if (has_sql_filter) {
-        try bindOptionalInt(stmt, 2, filter.folder_id);
-        try bindInt(stmt, 3, filter.min_duration_ms);
-        try bindInt(stmt, 4, filter.max_duration_ms);
-        try bindOptionalInt(stmt, 5, if (filter.category) |value| @intCast(value) else null);
-        if (filter.hasAudioMeta()) {
-            try bindOptionalInt(stmt, 7, if (filter.channels) |v| @intCast(v) else null);
-            try bindOptionalInt(stmt, 8, if (filter.sample_rate) |v| @intCast(v) else null);
-            try bindOptionalInt(stmt, 9, if (filter.bit_depth) |v| @intCast(v) else null);
-        }
-        if (filter.format_ext) |ext| try bindText(stmt, 10, ext);
-        try bindTags(stmt, 11, 12, filter);
-    }
-    if (use_sql_limit) try bindInt64(stmt, 6, @intCast(limit));
+    try bindNamedText(stmt, ":q", query);
+    if (has_sql_filter) try bindFilterNamed(stmt, filter);
+    if (use_sql_limit) try bindNamedInt(stmt, ":lim", @intCast(@min(limit, @as(usize, std.math.maxInt(i32)))));
     const text_check: ?*c.sqlite3_stmt = if (has_text_filter)
         try prepareOn(reader.handle, "SELECT name,path,search_text FROM files WHERE id=?")
     else
@@ -609,30 +628,15 @@ pub fn exactNameCandidates(allocator: std.mem.Allocator, key: []const u8, filter
     const reader = try LexicalReader.acquire();
     defer reader.release();
     const has_text_filter = !filter.text.isEmpty();
-    const meta_clause = if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=f.id AND (?10 IS NULL OR m.channels=?10) AND (?11 IS NULL OR m.sample_rate=?11) AND (?12 IS NULL OR m.bit_depth=?12))" else "";
-    const fmt_clause = if (filter.format_ext != null) " AND lower(substr(f.name,-length(?13)))=?13" else "";
-    const tag_clause = if (filter.tags != null) comptime tagClause("f.id", "14", "15") else "";
-    const limit_clause = if (has_text_filter) "" else " LIMIT ?9";
+    const extra = extraFilterClauses("f.", filter);
+    const limit_clause = if (has_text_filter) "" else " LIMIT :lim";
     var sql_buf: [1280]u8 = undefined;
-    const sql = try std.mem.printSentinel(&sql_buf, "SELECT f.id,f.folder_id,f.path,f.name,f.duration_ms,f.content_hash,f.search_text,0.0 FROM files f NOT INDEXED WHERE f.id IN (SELECT file_id FROM file_search_keys WHERE name_key=?1 UNION SELECT file_id FROM file_search_keys WHERE stem_key=?2) AND (?3 IS NULL OR f.folder_id=?4) AND f.duration_ms>=?5 AND (?6=0 OR f.duration_ms<=?7) AND (?8 IS NULL OR f.ucs_id=?8){s}{s}{s} ORDER BY f.id{s}", .{ meta_clause, fmt_clause, tag_clause, limit_clause }, 0);
+    const sql = try std.mem.printSentinel(&sql_buf, "SELECT f.id,f.folder_id,f.path,f.name,f.duration_ms,f.content_hash,f.search_text,0.0 FROM files f NOT INDEXED WHERE f.id IN (SELECT file_id FROM file_search_keys WHERE name_key=:key UNION SELECT file_id FROM file_search_keys WHERE stem_key=:key) AND (:folder IS NULL OR f.folder_id=:folder) AND f.duration_ms>=:min_dur AND (:max_dur=0 OR f.duration_ms<=:max_dur) AND (:cat IS NULL OR f.ucs_id=:cat){s}{s}{s} ORDER BY f.id{s}", .{ extra[0], extra[1], extra[2], limit_clause }, 0);
     const stmt = try prepareOn(reader.handle, sql);
     defer _ = c.sqlite3_finalize(stmt);
-    try bindText(stmt, 1, key);
-    try bindText(stmt, 2, key);
-    try bindOptionalInt(stmt, 3, filter.folder_id);
-    try bindOptionalInt(stmt, 4, filter.folder_id);
-    try bindInt(stmt, 5, filter.min_duration_ms);
-    try bindInt(stmt, 6, filter.max_duration_ms);
-    try bindInt(stmt, 7, filter.max_duration_ms);
-    try bindOptionalInt(stmt, 8, if (filter.category) |value| @intCast(value) else null);
-    if (!has_text_filter) try bindInt(stmt, 9, @intCast(limit));
-    if (filter.hasAudioMeta()) {
-        try bindOptionalInt(stmt, 10, if (filter.channels) |v| @intCast(v) else null);
-        try bindOptionalInt(stmt, 11, if (filter.sample_rate) |v| @intCast(v) else null);
-        try bindOptionalInt(stmt, 12, if (filter.bit_depth) |v| @intCast(v) else null);
-    }
-    if (filter.format_ext) |ext| try bindText(stmt, 13, ext);
-    try bindTags(stmt, 14, 15, filter);
+    try bindNamedText(stmt, ":key", key);
+    try bindFilterNamed(stmt, filter);
+    if (!has_text_filter) try bindNamedInt(stmt, ":lim", @intCast(@min(limit, @as(usize, std.math.maxInt(i32)))));
     return collectFilteredCandidates(allocator, stmt, filter.text, limit);
 }
 
@@ -678,26 +682,14 @@ pub fn durationCandidates(allocator: std.mem.Allocator, filter: vector.Filter, l
     const reader = try LexicalReader.acquire();
     defer reader.release();
     const has_text_filter = !filter.text.isEmpty();
-    const meta_clause = if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=files.id AND (?6 IS NULL OR m.channels=?6) AND (?7 IS NULL OR m.sample_rate=?7) AND (?8 IS NULL OR m.bit_depth=?8))" else "";
-    const fmt_clause = if (filter.format_ext != null) " AND lower(substr(name,-length(?9)))=?9" else "";
-    const tag_clause = if (filter.tags != null) comptime tagClause("id", "10", "11") else "";
-    const limit_clause = if (has_text_filter) "" else " LIMIT ?5";
+    const extra = extraFilterClauses("", filter);
+    const limit_clause = if (has_text_filter) "" else " LIMIT :lim";
     var sql_buf: [1024]u8 = undefined;
-    const sql = try std.mem.printSentinel(&sql_buf, "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE (?1 IS NULL OR folder_id=?1) AND duration_ms>=?2 AND (?3=0 OR duration_ms<=?3) AND (?4 IS NULL OR ucs_id=?4){s}{s}{s} ORDER BY name COLLATE NOCASE,id{s}", .{ meta_clause, fmt_clause, tag_clause, limit_clause }, 0);
+    const sql = try std.mem.printSentinel(&sql_buf, "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE (:folder IS NULL OR folder_id=:folder) AND duration_ms>=:min_dur AND (:max_dur=0 OR duration_ms<=:max_dur) AND (:cat IS NULL OR ucs_id=:cat){s}{s}{s} ORDER BY name COLLATE NOCASE,id{s}", .{ extra[0], extra[1], extra[2], limit_clause }, 0);
     const stmt = try prepareOn(reader.handle, sql);
     defer _ = c.sqlite3_finalize(stmt);
-    try bindOptionalInt(stmt, 1, filter.folder_id);
-    try bindInt(stmt, 2, filter.min_duration_ms);
-    try bindInt(stmt, 3, filter.max_duration_ms);
-    try bindOptionalInt(stmt, 4, if (filter.category) |value| @intCast(value) else null);
-    if (!has_text_filter) try bindInt64(stmt, 5, @intCast(limit));
-    if (filter.hasAudioMeta()) {
-        try bindOptionalInt(stmt, 6, if (filter.channels) |v| @intCast(v) else null);
-        try bindOptionalInt(stmt, 7, if (filter.sample_rate) |v| @intCast(v) else null);
-        try bindOptionalInt(stmt, 8, if (filter.bit_depth) |v| @intCast(v) else null);
-    }
-    if (filter.format_ext) |ext| try bindText(stmt, 9, ext);
-    try bindTags(stmt, 10, 11, filter);
+    try bindFilterNamed(stmt, filter);
+    if (!has_text_filter) try bindNamedInt(stmt, ":lim", @intCast(@min(limit, @as(usize, std.math.maxInt(i32)))));
     return collectFilteredCandidates(allocator, stmt, filter.text, limit);
 }
 

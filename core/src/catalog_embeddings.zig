@@ -542,7 +542,8 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
             const population = try db.prepareOn(reader, pop_sql);
             defer _ = c.sqlite3_finalize(population);
             try bindVectorFilter(population, info.model_id, filter);
-            try db.bindInt(population, 5, SQ8_MIN_ROWS);
+            const pop_lim = c.sqlite3_bind_parameter_index(population, ":lim");
+            try db.bindInt(population, pop_lim, SQ8_MIN_ROWS);
             const rc = c.sqlite3_step(population);
             try query_cancel.check();
             if (rc != c.SQLITE_ROW) return error.StepFailed;
@@ -640,54 +641,37 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
 }
 
 fn bindVectorFilter(stmt: *c.sqlite3_stmt, model_id: i64, filter: vector.Filter) !void {
-    try db.bindInt64(stmt, 1, model_id);
-    try db.bindInt(stmt, 2, filter.folder_id orelse -1);
-    try db.bindInt(stmt, 3, filter.min_duration_ms);
-    try db.bindInt(stmt, 4, if (filter.max_duration_ms == 0) std.math.maxInt(i32) else filter.max_duration_ms);
-    try db.bindOptionalInt(stmt, 6, if (filter.category) |value| @intCast(value) else null);
-    if (filter.hasAudioMeta()) {
-        try db.bindOptionalInt(stmt, 7, if (filter.channels) |v| @intCast(v) else null);
-        try db.bindOptionalInt(stmt, 8, if (filter.sample_rate) |v| @intCast(v) else null);
-        try db.bindOptionalInt(stmt, 9, if (filter.bit_depth) |v| @intCast(v) else null);
-    }
-    if (filter.format_ext) |ext| try db.bindText(stmt, 10, ext);
-    try db.bindTags(stmt, 11, 12, filter);
-}
-
-fn vectorExtraClauses(filter: vector.Filter) [3][]const u8 {
-    return .{
-        if (filter.hasAudioMeta()) " AND EXISTS(SELECT 1 FROM file_audio_metadata m WHERE m.file_id=f.id AND (?7 IS NULL OR m.channels=?7) AND (?8 IS NULL OR m.sample_rate=?8) AND (?9 IS NULL OR m.bit_depth=?9))" else "",
-        if (filter.format_ext != null) " AND lower(substr(f.name,-length(?10)))=?10" else "",
-        if (filter.tags != null) comptime db.tagClause("f.id", "11", "12") else "",
-    };
+    const model_idx = c.sqlite3_bind_parameter_index(stmt, ":model");
+    if (model_idx != 0) try db.bindInt64(stmt, model_idx, model_id);
+    try db.bindFilterNamed(stmt, filter);
 }
 
 fn vectorPopulationSql(buf: []u8, filter: vector.Filter) ![:0]const u8 {
-    const extra = vectorExtraClauses(filter);
+    const extra = db.extraFilterClauses("f.", filter);
     const base = if (filter.folder_id != null)
-        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_folder_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.folder_id=?2 AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND (?6 IS NULL OR f.ucs_id=?6)"
+        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_folder_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.folder_id=:folder_neg AND f.duration_ms>=:min_dur AND f.duration_ms<=:max_dur_inf AND e.model_id=:model AND e.source_content_hash=f.content_hash AND (:cat IS NULL OR f.ucs_id=:cat)"
     else if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
-        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_ucs CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.ucs_id=?6 AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND ?2<0"
+        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_ucs CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.ucs_id=:cat AND f.duration_ms>=:min_dur AND f.duration_ms<=:max_dur_inf AND e.model_id=:model AND e.source_content_hash=f.content_hash AND :folder_neg<0"
     else
-        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.duration_ms>=?3 AND f.duration_ms<=?4 AND e.model_id=?1 AND e.source_content_hash=f.content_hash AND ?2<0 AND (?6 IS NULL OR f.ucs_id=?6)";
-    return std.mem.printSentinel(buf, "{s}{s}{s}{s} LIMIT ?5)", .{ base, extra[0], extra[1], extra[2] }, 0);
+        "SELECT COUNT(*) FROM (SELECT f.id FROM files f INDEXED BY idx_files_duration CROSS JOIN file_embeddings e ON e.file_id=f.id WHERE f.duration_ms>=:min_dur AND f.duration_ms<=:max_dur_inf AND e.model_id=:model AND e.source_content_hash=f.content_hash AND :folder_neg<0 AND (:cat IS NULL OR f.ucs_id=:cat)";
+    return std.mem.printSentinel(buf, "{s}{s}{s}{s} LIMIT :lim)", .{ base, extra[0], extra[1], extra[2] }, 0);
 }
 
 fn vectorScanSql(buf: []u8, comptime table: []const u8, comptime payload: []const u8, filter: vector.Filter) ![:0]const u8 {
-    const extra = vectorExtraClauses(filter);
+    const extra = db.extraFilterClauses("f.", filter);
     const projection = if (!filter.text.isEmpty())
         "SELECT f.id,e." ++ payload ++ ",f.content_hash,f.name,f.path,f.search_text FROM "
     else
         "SELECT f.id,e." ++ payload ++ ",f.content_hash FROM ";
-    const predicate = " WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND (?6 IS NULL OR f.ucs_id=?6)";
+    const predicate = " WHERE e.model_id=:model AND e.source_content_hash=f.content_hash AND f.duration_ms>=:min_dur AND f.duration_ms<=:max_dur_inf AND (:cat IS NULL OR f.ucs_id=:cat)";
     const base = if (filter.folder_id != null)
-        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_folder_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND f.folder_id=?2", .{projection})
+        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_folder_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND f.folder_id=:folder_neg", .{projection})
     else if (filter.category != null and filter.min_duration_ms == 0 and filter.max_duration_ms == 0)
-        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_ucs CROSS JOIN " ++ table ++ " e ON e.file_id=f.id WHERE e.model_id=?1 AND e.source_content_hash=f.content_hash AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND f.ucs_id=?6 AND ?2<0", .{projection})
+        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_ucs CROSS JOIN " ++ table ++ " e ON e.file_id=f.id WHERE e.model_id=:model AND e.source_content_hash=f.content_hash AND f.duration_ms>=:min_dur AND f.duration_ms<=:max_dur_inf AND f.ucs_id=:cat AND :folder_neg<0", .{projection})
     else if (filter.min_duration_ms > 0 or filter.max_duration_ms != 0)
-        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND ?2<0", .{projection})
+        try std.fmt.bufPrint(buf[0..768], "{s}files f INDEXED BY idx_files_duration CROSS JOIN " ++ table ++ " e ON e.file_id=f.id" ++ predicate ++ " AND :folder_neg<0", .{projection})
     else
-        try std.fmt.bufPrint(buf[0..768], "{s}" ++ table ++ " e NOT INDEXED CROSS JOIN files f ON f.id=e.file_id" ++ predicate ++ " AND ?2<0", .{projection});
+        try std.fmt.bufPrint(buf[0..768], "{s}" ++ table ++ " e NOT INDEXED CROSS JOIN files f ON f.id=e.file_id" ++ predicate ++ " AND :folder_neg<0", .{projection});
     return std.mem.printSentinel(buf[768..], "{s}{s}{s}{s}", .{ base, extra[0], extra[1], extra[2] }, 0);
 }
 
@@ -763,11 +747,11 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
     defer eligible_list.deinit(allocator);
     const has_eligible = filter.hasSqlFilter();
     if (has_eligible) {
-        const extra = vectorExtraClauses(filter);
+        const extra = db.extraFilterClauses("f.", filter);
         var elig_buf: [1024]u8 = undefined;
         const elig_sql = try std.mem.printSentinel(
             &elig_buf,
-            "SELECT f.id FROM files f WHERE ?1>=0 AND (?2<0 OR f.folder_id=?2) AND f.duration_ms>=?3 AND f.duration_ms<=?4 AND (?6 IS NULL OR f.ucs_id=?6){s}{s}{s} ORDER BY f.id",
+            "SELECT f.id FROM files f WHERE (:folder_neg<0 OR f.folder_id=:folder_neg) AND f.duration_ms>=:min_dur AND f.duration_ms<=:max_dur_inf AND (:cat IS NULL OR f.ucs_id=:cat){s}{s}{s} ORDER BY f.id",
             .{ extra[0], extra[1], extra[2] },
             0,
         );
