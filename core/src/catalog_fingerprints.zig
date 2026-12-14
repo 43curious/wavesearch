@@ -580,8 +580,13 @@ pub fn acousticGroupInfo(algorithm_id: i64, file_id: i32) !?AcousticGroupInfo {
 
 /// Batched lookup of reliable (`member_count > 1`, `confidence_ppm >= 120000`,
 /// clean `acoustic_group_state`) family IDs for a bounded candidate set.
-/// Returns an empty map when groups are absent or dirty.
 pub fn reliableAcousticGroupsForIds(allocator: std.mem.Allocator, ids: []const i32) !std.AutoHashMap(i32, i64) {
+    return acousticGroupsForIds(allocator, ids, 120_000);
+}
+
+/// Batched lookup of multi-member clean acoustic groups for `ids` with
+/// `confidence_ppm >= min_confidence_ppm`. Returns empty map if absent/dirty.
+pub fn acousticGroupsForIds(allocator: std.mem.Allocator, ids: []const i32, min_confidence_ppm: u32) !std.AutoHashMap(i32, i64) {
     var groups = std.AutoHashMap(i32, i64).init(allocator);
     errdefer groups.deinit();
     if (ids.len == 0) return groups;
@@ -600,7 +605,7 @@ pub fn reliableAcousticGroupsForIds(allocator: std.mem.Allocator, ids: []const i
         const batch = ids[offset..@min(offset + CHUNK, ids.len)];
         var sql_buf: [512]u8 = undefined;
         var pos: usize = 0;
-        const prefix = "SELECT file_id,group_id FROM acoustic_groups WHERE algorithm_id=? AND member_count>1 AND confidence_ppm>=120000 AND file_id IN (";
+        const prefix = "SELECT file_id,group_id FROM acoustic_groups WHERE algorithm_id=? AND member_count>1 AND confidence_ppm>=? AND file_id IN (";
         @memcpy(sql_buf[pos..][0..prefix.len], prefix);
         pos += prefix.len;
         for (0..batch.len) |i| {
@@ -617,7 +622,8 @@ pub fn reliableAcousticGroupsForIds(allocator: std.mem.Allocator, ids: []const i
         const stmt = try db.prepareLocked(sql_buf[0..pos :0]);
         defer _ = c.sqlite3_finalize(stmt);
         try db.bindInt64(stmt, 1, algorithm_id);
-        for (batch, 0..) |id, i| try db.bindInt(stmt, @intCast(i + 2), id);
+        try db.bindInt64(stmt, 2, min_confidence_ppm);
+        for (batch, 0..) |id, i| try db.bindInt(stmt, @intCast(i + 3), id);
         while (true) {
             const rc = c.sqlite3_step(stmt);
             if (rc == c.SQLITE_DONE) break;
@@ -629,28 +635,63 @@ pub fn reliableAcousticGroupsForIds(allocator: std.mem.Allocator, ids: []const i
 }
 
 pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candidate {
+    if (ids.len == 0) return allocator.alloc(Candidate, 0);
     db.lock();
     defer db.mutex.unlock();
     var rows: std.ArrayList(Candidate) = .empty;
     errdefer rows.deinit(allocator);
-    const stmt = try db.prepareLocked("SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE id=?");
-    defer _ = c.sqlite3_finalize(stmt);
-    for (ids) |id| {
-        _ = c.sqlite3_reset(stmt);
-        _ = c.sqlite3_clear_bindings(stmt);
-        try db.bindInt(stmt, 1, id);
-        const rc = c.sqlite3_step(stmt);
-        if (rc == c.SQLITE_DONE) continue;
-        if (rc != c.SQLITE_ROW) return error.StepFailed;
-        var row = Candidate{};
-        row.file_id = c.sqlite3_column_int(stmt, 0);
-        row.folder_id = c.sqlite3_column_int(stmt, 1);
-        db.copyText(stmt, 2, &row.path);
-        db.copyText(stmt, 3, &row.name);
-        row.duration_ms = c.sqlite3_column_int(stmt, 4);
-        row.content_hash = c.sqlite3_column_int64(stmt, 5);
-        db.copyText(stmt, 6, &row.search_text);
-        try rows.append(allocator, row);
+    try rows.ensureTotalCapacity(allocator, ids.len);
+
+    const CHUNK = 64;
+    var chunk_rows: [CHUNK]Candidate = undefined;
+    var chunk_present: [CHUNK]bool = undefined;
+    var offset: usize = 0;
+    while (offset < ids.len) : (offset += CHUNK) {
+        try query_cancel.check();
+        const batch = ids[offset..@min(offset + CHUNK, ids.len)];
+        @memset(chunk_present[0..batch.len], false);
+        var sql_buf: [512]u8 = undefined;
+        var pos: usize = 0;
+        const prefix = "SELECT id,folder_id,path,name,duration_ms,content_hash FROM files WHERE id IN (";
+        @memcpy(sql_buf[pos..][0..prefix.len], prefix);
+        pos += prefix.len;
+        for (0..batch.len) |i| {
+            if (i > 0) {
+                sql_buf[pos] = ',';
+                pos += 1;
+            }
+            sql_buf[pos] = '?';
+            pos += 1;
+        }
+        sql_buf[pos] = ')';
+        pos += 1;
+        sql_buf[pos] = 0;
+        const stmt = try db.prepareLocked(sql_buf[0..pos :0]);
+        defer _ = c.sqlite3_finalize(stmt);
+        for (batch, 0..) |id, i| try db.bindInt(stmt, @intCast(i + 1), id);
+        while (true) {
+            const rc = c.sqlite3_step(stmt);
+            if (rc == c.SQLITE_DONE) break;
+            if (rc != c.SQLITE_ROW) return error.StepFailed;
+            const file_id = c.sqlite3_column_int(stmt, 0);
+            var row = Candidate{};
+            row.file_id = file_id;
+            row.folder_id = c.sqlite3_column_int(stmt, 1);
+            db.copyText(stmt, 2, &row.path);
+            db.copyText(stmt, 3, &row.name);
+            row.duration_ms = c.sqlite3_column_int(stmt, 4);
+            row.content_hash = c.sqlite3_column_int64(stmt, 5);
+            for (batch, 0..) |wanted_id, idx| {
+                if (wanted_id == file_id and !chunk_present[idx]) {
+                    chunk_rows[idx] = row;
+                    chunk_present[idx] = true;
+                    break;
+                }
+            }
+        }
+        for (0..batch.len) |idx| {
+            if (chunk_present[idx]) rows.appendAssumeCapacity(chunk_rows[idx]);
+        }
     }
     return rows.toOwnedSlice(allocator);
 }

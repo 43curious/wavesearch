@@ -91,6 +91,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Acoustic search now hydrates candidate rows and multi-member group IDs in
+  64-ID batched `IN (...)` queries (skipping unused `search_text` copies) and
+  sorts compact 8-byte indices instead of swapping 3.4 KB `SearchResult`
+  structs during RRF fusion (#67).
 - Cached hot invariant SQLite prepared statements on the main connection
   (`db.HotStmt` / `db.cachedStmtLocked`, finalized cleanly on close) to avoid
   repeated SQL parsing and query planning on revision, pending-queue, acoustic

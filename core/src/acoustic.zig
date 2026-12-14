@@ -374,20 +374,22 @@ pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerpr
     var by_id = std.AutoHashMap(i32, struct { match: fingerprint.Match, rank: usize, source_hash: i64 }).init(allocator);
     defer by_id.deinit();
     for (scored[0..count], 0..) |item, rank| try by_id.put(item.id, .{ .match = item.match, .rank = rank, .source_hash = item.source_hash });
+    var group_by_id = try db.fingerprints.acousticGroupsForIds(allocator, ranked_ids, 0);
+    defer group_by_id.deinit();
     const results = try allocator.alloc(SearchResult, candidates.len);
     errdefer allocator.free(results);
     for (candidates, results) |candidate, *result| {
         try query_cancel.check();
         const item = by_id.get(candidate.file_id) orelse return error.ConcurrentCandidateChange;
         if (candidate.content_hash != item.source_hash) return error.ConcurrentCandidateChange;
-        const persisted_group = if (item.match.highConfidence()) try db.fingerprints.acousticGroupInfo(algorithm_id, candidate.file_id) else null;
+        const group_id = if (item.match.highConfidence()) (group_by_id.get(candidate.file_id) orelse 0) else 0;
         result.* = .{
             .candidate = candidate,
             .fingerprint_score_ppm = item.match.score_ppm,
             .fingerprint_votes = item.match.aligned,
             .offset_frames = item.match.offset_frames,
             .fused_score = ranking.fingerprintConfidence(item.match.score_ppm, item.match.aligned) * 2 + reciprocalRank(item.rank),
-            .group_id = if (persisted_group) |group| if (group.member_count > 1) group.group_id else 0 else 0,
+            .group_id = group_id,
         };
     }
     return results;
@@ -458,10 +460,15 @@ pub fn fuseSearch(
     }
 
     try query_cancel.check();
-    // Results contain full paths. Block sort's 512-record scratch array can
-    // overflow native host worker stacks; heap sort uses constant scratch space.
-    std.sort.heap(SearchResult, fused.items, {}, struct {
-        fn lessThan(_: void, a: SearchResult, b: SearchResult) bool {
+    // Sort lightweight 8-byte indices instead of swapping 3.4 KB SearchResult
+    // structs, keeping both stack usage and memory bandwidth minimal.
+    const order = try allocator.alloc(usize, fused.items.len);
+    defer allocator.free(order);
+    for (order, 0..) |*slot, i| slot.* = i;
+    std.sort.heap(usize, order, fused.items, struct {
+        fn lessThan(items: []const SearchResult, ai: usize, bi: usize) bool {
+            const a = &items[ai];
+            const b = &items[bi];
             const af = a.fingerprint_score_ppm >= 120_000 and a.fingerprint_votes >= 6;
             const bf = b.fingerprint_score_ppm >= 120_000 and b.fingerprint_votes >= 6;
             if (af != bf) return af;
@@ -470,7 +477,10 @@ pub fn fuseSearch(
             return a.candidate.file_id < b.candidate.file_id;
         }
     }.lessThan);
-    return allocator.dupe(SearchResult, fused.items[0..@min(max, fused.items.len)]);
+    const out_count = @min(max, order.len);
+    const out = try allocator.alloc(SearchResult, out_count);
+    for (order[0..out_count], out) |idx, *dst| dst.* = fused.items[idx];
+    return out;
 }
 
 pub fn groupInfo(allocator: std.mem.Allocator, file_id: i32) !?GroupInfo {
