@@ -91,6 +91,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Factored repetitive C-ABI error reporting, struct-size validation,
+  example-result buffer checks, and query-cancellation scoping in
+  `core/src/main_c.zig` (`fail`, `failErr`, `failQueryErr`,
+  `validateOutStruct`, `validateExampleResults`, `QueryScope`), trimming over
+  550 lines while preserving ABI-1 signatures and error messages (#69).
 - Consolidated `clap_audio.zig` file-open/stat validation and window rendering
   (`openParsedAudioFile`, `verifyUnchangedStat`, and reusing `windowSourceRange`
   / `renderWindowFromMono` in `preprocessInput`), and replaced per-call runtime
