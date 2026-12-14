@@ -556,8 +556,8 @@ fn unionAcoustic(parents: []usize, ids: []const i32, a: usize, b: usize) void {
 pub fn acousticGroupsDirty(algorithm_id: i64) !bool {
     db.lock();
     defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("SELECT dirty FROM acoustic_group_state WHERE algorithm_id=?");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try db.cachedStmtLocked(.acoustic_groups_dirty, "SELECT dirty FROM acoustic_group_state WHERE algorithm_id=?");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, algorithm_id);
     const rc = c.sqlite3_step(stmt);
     if (rc == c.SQLITE_DONE) return false;
@@ -568,8 +568,8 @@ pub fn acousticGroupsDirty(algorithm_id: i64) !bool {
 pub fn acousticGroupInfo(algorithm_id: i64, file_id: i32) !?AcousticGroupInfo {
     db.lock();
     defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("SELECT g.group_id,g.member_count,g.confidence_ppm FROM acoustic_groups g JOIN acoustic_group_state s ON s.algorithm_id=g.algorithm_id AND s.dirty=0 WHERE g.algorithm_id=? AND g.file_id=?");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try db.cachedStmtLocked(.acoustic_group_info, "SELECT g.group_id,g.member_count,g.confidence_ppm FROM acoustic_groups g JOIN acoustic_group_state s ON s.algorithm_id=g.algorithm_id AND s.dirty=0 WHERE g.algorithm_id=? AND g.file_id=?");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, algorithm_id);
     try db.bindInt(stmt, 2, file_id);
     const rc = c.sqlite3_step(stmt);
@@ -658,8 +658,8 @@ pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candi
 pub fn fingerprintStatus(algorithm_id: i64) !FingerprintStatus {
     db.lock();
     defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("SELECT a.document_count,a.failed_count,c.file_count FROM fingerprint_algorithms a CROSS JOIN catalog_stats c WHERE a.id=? AND c.singleton=1");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try db.cachedStmtLocked(.fingerprint_status, "SELECT a.document_count,a.failed_count,c.file_count FROM fingerprint_algorithms a CROSS JOIN catalog_stats c WHERE a.id=? AND c.singleton=1");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, algorithm_id);
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
     const indexed = c.sqlite3_column_int64(stmt, 0);

@@ -117,6 +117,42 @@ var lexical_reader_mutex: sync.Mutex = .{};
 pub var connection_serial: u64 = 0;
 pub var pending_query_steps: [2]u64 = .{ 0, 0 };
 
+/// Fixed-slot prepared-statement cache for hot invariant queries on the main
+/// connection (guarded by `db.mutex`, finalized before close/reopen).
+pub const HotStmt = enum {
+    catalog_revision,
+    has_pending_embeddings,
+    is_file_pending_for_model,
+    acoustic_groups_dirty,
+    acoustic_group_info,
+    fingerprint_status,
+    waveform_work_pending,
+};
+
+var main_stmt_cache: [std.enums.values(HotStmt).len]?*c.sqlite3_stmt = @splat(null);
+
+pub fn cachedStmtLocked(slot: HotStmt, comptime sql: [:0]const u8) !*c.sqlite3_stmt {
+    const idx = @backingInt(slot);
+    if (main_stmt_cache[idx]) |stmt| return stmt;
+    const stmt = try prepareLocked(sql);
+    main_stmt_cache[idx] = stmt;
+    return stmt;
+}
+
+pub fn releaseCachedStmt(stmt: *c.sqlite3_stmt) void {
+    _ = c.sqlite3_reset(stmt);
+    _ = c.sqlite3_clear_bindings(stmt);
+}
+
+pub fn clearMainStmtCacheLocked() void {
+    for (&main_stmt_cache) |*slot| {
+        if (slot.*) |stmt| {
+            _ = c.sqlite3_finalize(stmt);
+            slot.* = null;
+        }
+    }
+}
+
 pub fn pendingQueryStepsForTests() [2]u64 {
     lock();
     defer mutex.unlock();
@@ -129,7 +165,10 @@ pub fn catalogRevision() ![2]u64 {
 }
 
 fn catalogRevisionLocked() ![2]u64 {
-    return catalogRevisionOn(try handleLocked(), connection_serial);
+    const stmt = try cachedStmtLocked(.catalog_revision, "SELECT generation FROM catalog_stats WHERE singleton=1");
+    defer releaseCachedStmt(stmt);
+    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
+    return .{ connection_serial, @intCast(c.sqlite3_column_int64(stmt, 0)) };
 }
 
 pub fn catalogRevisionOn(handle: *c.sqlite3, serial: u64) ![2]u64 {
@@ -328,6 +367,7 @@ pub const LexicalReader = struct {
 };
 
 fn closeLocked() void {
+    clearMainStmtCacheLocked();
     closeLexicalReader();
     embeddings.closeSemanticReader();
     if (db_handle) |h| {

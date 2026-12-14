@@ -909,8 +909,8 @@ fn columnBytes(stmt: *c.sqlite3_stmt, column: c_int) []const u8 {
 pub fn hasPendingEmbeddings(model_id: i64) !bool {
     db.lock();
     defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("SELECT EXISTS(SELECT 1 FROM pending_embeddings WHERE model_id=?)");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try db.cachedStmtLocked(.has_pending_embeddings, "SELECT EXISTS(SELECT 1 FROM pending_embeddings WHERE model_id=?)");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, model_id);
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
     return c.sqlite3_column_int(stmt, 0) != 0;
@@ -919,8 +919,8 @@ pub fn hasPendingEmbeddings(model_id: i64) !bool {
 pub fn isFilePendingForModel(model_id: i64, file_id: i32) !bool {
     db.lock();
     defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("SELECT EXISTS(SELECT 1 FROM pending_embeddings WHERE model_id=? AND file_id=?)");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try db.cachedStmtLocked(.is_file_pending_for_model, "SELECT EXISTS(SELECT 1 FROM pending_embeddings WHERE model_id=? AND file_id=?)");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, model_id);
     try db.bindInt(stmt, 2, file_id);
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;

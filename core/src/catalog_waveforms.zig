@@ -505,8 +505,8 @@ pub fn recordWaveformFailure(file_id: i32, expected_hash: i64, expected_size: i6
 pub fn waveformWorkPending() !bool {
     db.lock();
     defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("SELECT universal_scan_complete=0 OR EXISTS(SELECT 1 FROM waveform_failures x JOIN files f ON f.id=x.file_id AND f.content_hash=x.source_content_hash AND f.file_size=x.source_file_size AND f.mtime_ns=x.source_mtime_ns WHERE x.permanent=0 AND x.retry_after_ns<=?) FROM waveform_cache_state WHERE singleton=1");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try db.cachedStmtLocked(.waveform_work_pending, "SELECT universal_scan_complete=0 OR EXISTS(SELECT 1 FROM waveform_failures x JOIN files f ON f.id=x.file_id AND f.content_hash=x.source_content_hash AND f.file_size=x.source_file_size AND f.mtime_ns=x.source_mtime_ns WHERE x.permanent=0 AND x.retry_after_ns<=?) FROM waveform_cache_state WHERE singleton=1");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, db.wallClockNs());
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
     return c.sqlite3_column_int(stmt, 0) != 0;

@@ -91,6 +91,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Cached hot invariant SQLite prepared statements on the main connection
+  (`db.HotStmt` / `db.cachedStmtLocked`, finalized cleanly on close) to avoid
+  repeated SQL parsing and query planning on revision, pending-queue, acoustic
+  group, and status lookups (#66).
 - Unified lexical, exact-name, duration, and semantic SQL filter clause
   assembly and named-parameter binding (`db.extraFilterClauses`,
   `db.bindFilterNamed`), eliminating four separate hardcoded positional
