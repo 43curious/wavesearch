@@ -79,13 +79,7 @@ final class BackgroundRefinementCoordinator {
             startWorkerIfNeeded()
             return
         }
-        guard let stateProvider else { return }
-        var input = stateProvider()
-        input.memoryConstrained = memoryConstrained
-        input.thermalConstrained = Self.thermalConstrained
-        input.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-        input.onBattery = cachedOnBattery
-        input.idleSeconds = Self.systemIdleSeconds
+        guard let input = currentPolicyInput() else { return }
         if RefinementPolicy.blocker(for: input) != nil {
             activeStep?.cancel()
             _ = ws_cancel_refinement()
@@ -194,15 +188,9 @@ final class BackgroundRefinementCoordinator {
         while isRunning, !Task.isCancelled {
             await probeSemanticAvailabilityIfNeeded()
             await refreshBatteryPowerIfNeeded()
-            guard isRunning, !Task.isCancelled, let stateProvider, let folderProvider else { return }
-            var input = stateProvider()
+            guard isRunning, !Task.isCancelled, let folderProvider else { return }
             let folderIDs = folderProvider()
-            input.hasAvailableLibraries = !folderIDs.isEmpty
-            input.memoryConstrained = memoryConstrained
-            input.thermalConstrained = Self.thermalConstrained
-            input.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-            input.onBattery = cachedOnBattery
-            input.idleSeconds = Self.systemIdleSeconds
+            guard let input = currentPolicyInput(hasAvailableLibraries: !folderIDs.isEmpty) else { return }
 
             if input.mode == .fastOnly, semanticLoadedByCoordinator {
                 await unloadSemanticProvider(ownedBy: generation)
@@ -284,14 +272,8 @@ final class BackgroundRefinementCoordinator {
         while !Task.isCancelled, !step.isCancelled {
             try? await Task.sleep(for: .milliseconds(250))
             await refreshBatteryPowerIfNeeded()
-            guard isRunning, !Task.isCancelled, let stateProvider, let folderProvider else { return }
-            var input = stateProvider()
-            input.hasAvailableLibraries = !folderProvider().isEmpty
-            input.memoryConstrained = memoryConstrained
-            input.thermalConstrained = Self.thermalConstrained
-            input.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-            input.onBattery = cachedOnBattery
-            input.idleSeconds = Self.systemIdleSeconds
+            guard isRunning, !Task.isCancelled, let folderProvider,
+                  let input = currentPolicyInput(hasAvailableLibraries: !folderProvider().isEmpty) else { return }
             if RefinementPolicy.blocker(for: input) != nil {
                 step.cancel()
                 _ = ws_cancel_refinement()
@@ -341,38 +323,36 @@ final class BackgroundRefinementCoordinator {
         return await readSnapshot(mode: mode)
     }
 
+    private func currentPolicyInput(hasAvailableLibraries: Bool? = nil) -> RefinementPolicyInput? {
+        guard let stateProvider else { return nil }
+        var input = stateProvider()
+        if let hasAvailableLibraries { input.hasAvailableLibraries = hasAvailableLibraries }
+        input.memoryConstrained = memoryConstrained
+        input.thermalConstrained = Self.thermalConstrained
+        input.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        input.onBattery = cachedOnBattery
+        input.idleSeconds = Self.systemIdleSeconds
+        return input
+    }
+
     private func readSnapshot(mode: RefinementMode) async -> RefinementSnapshot {
-        let status = await Task.detached(priority: .background) { () -> (WSWaveformCacheStatus?, Bool, WSAcousticStatus?, WSSemanticStatus?) in
-            var waveform = WSWaveformCacheStatus()
-            waveform.struct_size = UInt32(MemoryLayout<WSWaveformCacheStatus>.size)
-            let waveformValue = ws_waveform_cache_status(&waveform) == 0 ? waveform : nil
-            let waveformWorkDue = ws_waveform_work_pending() == 1
-            var acoustic = WSAcousticStatus()
-            acoustic.struct_size = UInt32(MemoryLayout<WSAcousticStatus>.size)
-            let acousticValue = ws_acoustic_status(&acoustic) == 0 ? acoustic : nil
-            var semantic = WSSemanticStatus()
-            semantic.struct_size = UInt32(MemoryLayout<WSSemanticStatus>.size)
-            let semanticValue = ws_semantic_status(&semantic) == 0 ? semantic : nil
-            return (waveformValue, waveformWorkDue, acousticValue, semanticValue)
+        let raw = await Task.detached(priority: .background) { () -> WSRefinementStatus? in
+            var status = WSRefinementStatus()
+            status.struct_size = UInt32(MemoryLayout<WSRefinementStatus>.size)
+            return ws_refinement_status_v1(&status) == 0 ? status : nil
         }.value
         var snapshot = RefinementSnapshot(mode: mode, activeQueue: nil, blocker: nil)
         snapshot.semanticConfigured = semanticCanBeConfigured
-        if let waveform = status.0 {
-            snapshot.waveformReady = waveform.universal_count
-            snapshot.waveformPending = max(waveform.pending_count, status.1 ? 1 : 0)
-        } else if status.1 {
-            snapshot.waveformPending = 1
-        }
-        if let acoustic = status.2 {
-            snapshot.acousticReady = acoustic.indexed_count
-            snapshot.acousticPending = acoustic.pending_count
-            snapshot.acousticFailed = acoustic.failed_count
-        }
-        if let semantic = status.3 {
-            snapshot.semanticReady = semantic.embedded_count
-            snapshot.semanticPending = semantic.pending_count
-            snapshot.semanticFailed = semantic.failed_count
-            snapshot.semanticAvailable = semantic.provider_loaded != 0
+        if let raw {
+            snapshot.waveformReady = raw.waveform_ready
+            snapshot.waveformPending = max(raw.waveform_pending, raw.waveform_work_pending != 0 ? 1 : 0)
+            snapshot.acousticReady = raw.acoustic_ready
+            snapshot.acousticPending = raw.acoustic_pending
+            snapshot.acousticFailed = raw.acoustic_failed
+            snapshot.semanticReady = raw.semantic_ready
+            snapshot.semanticPending = raw.semantic_pending
+            snapshot.semanticFailed = raw.semantic_failed
+            snapshot.semanticAvailable = raw.semantic_available != 0
         } else {
             snapshot.semanticAvailable = false
         }

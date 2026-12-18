@@ -91,6 +91,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Collapsed macOS `BackgroundRefinementCoordinator` status polling onto a single
+  `ws_refinement_status_v1` call (one core lock/round-trip instead of four) and
+  unified policy-input assembly (#70).
 - Factored repetitive C-ABI error reporting, struct-size validation,
   example-result buffer checks, and query-cancellation scoping in
   `core/src/main_c.zig` (`fail`, `failErr`, `failQueryErr`,
