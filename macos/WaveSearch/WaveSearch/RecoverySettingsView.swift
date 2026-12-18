@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RecoverySettingsView: View {
     @EnvironmentObject private var store: AppStore
+    @ObservedObject var recovery: RecoveryState
     @State private var confirmingCacheDeletion = false
 
     var body: some View {
@@ -20,10 +21,10 @@ struct RecoverySettingsView: View {
                 if store.isLibraryChanging {
                     ProgressView().controlSize(.small)
                 }
-                if let status = store.recoveryStatus {
+                if let status = recovery.status {
                     Text(status).textSelection(.enabled)
                 }
-                if let error = store.recoveryError {
+                if let error = recovery.error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.red).textSelection(.enabled)
                 }
@@ -68,7 +69,7 @@ struct RecoverySettingsView: View {
                 }
                 Button("Delete Waveform Cache…", role: .destructive) { confirmingCacheDeletion = true }
                     .disabled(!store.canModifyLibraries)
-                if let usage = store.storageUsage {
+                if let usage = recovery.storageUsage {
                     storageRow(String(localized: "Index database"), bytes: usage.indexBytes, url: store.indexURL)
                     storageRow(String(localized: "Index journals"), bytes: usage.journalBytes, url: nil)
                     storageRow(String(localized: "Universal waveforms"), bytes: usage.universalBytes, url: nil)
@@ -80,13 +81,13 @@ struct RecoverySettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     storageRow(String(localized: "Recovery copies"), bytes: usage.recoveryBytes, url: store.recoveryDirectory)
                 }
-                if let error = store.storageError {
+                if let error = recovery.storageError {
                     Text(error).foregroundStyle(.red)
                 }
                 HStack {
                     Button("Refresh Storage") { store.refreshStorage() }
-                        .disabled(!store.canUseLibrary || store.isRefreshingStorage)
-                    if store.isRefreshingStorage { ProgressView().controlSize(.small) }
+                        .disabled(!store.canUseLibrary || recovery.isRefreshingStorage)
+                    if recovery.isRefreshingStorage { ProgressView().controlSize(.small) }
                 }
             }
         }

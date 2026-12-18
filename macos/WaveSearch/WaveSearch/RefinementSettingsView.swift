@@ -3,11 +3,12 @@ import AppKit
 
 struct RefinementSettingsView: View {
     @EnvironmentObject private var store: AppStore
+    @ObservedObject var settings: SettingsState
     @ObservedObject private var player = PlayerController.shared
     @AppStorage(AudioImportBehavior.preferenceKey) private var importBehavior: AudioImportBehavior = .keepInPlace
 
     private var modeBinding: Binding<RefinementMode> {
-        Binding(get: { store.refinementMode }, set: { store.setRefinementMode($0) })
+        Binding(get: { settings.refinementMode }, set: { store.setRefinementMode($0) })
     }
 
     var body: some View {
@@ -16,9 +17,9 @@ struct RefinementSettingsView: View {
             CLAPInstallationView(installer: store.modelInstaller, progress: store.progress)
             Section("Library changes") {
                 Toggle("Keep libraries up to date", isOn: Binding(
-                    get: { store.keepsLibrariesUpdated }, set: { store.setKeepsLibrariesUpdated($0) }
+                    get: { settings.keepsLibrariesUpdated }, set: { store.setKeepsLibrariesUpdated($0) }
                 ))
-                Text(store.libraryWatchStatus)
+                Text(settings.libraryWatchStatus)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -61,17 +62,17 @@ struct RefinementSettingsView: View {
                 }
                 .pickerStyle(.radioGroup)
 
-                Text(store.refinementMode.summary)
+                Text(settings.refinementMode.summary)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if store.refinementMode == .fastOnly {
+                if settings.refinementMode == .fastOnly {
                     Label(
                         "Selected sounds still generate exact waveforms and loudness analysis on demand.",
                         systemImage: "waveform"
                     )
                     .foregroundStyle(.secondary)
-                } else if store.isRefinementPaused {
+                } else if settings.isRefinementPaused {
                     Button("Resume refinement") { store.resumeBackgroundRefinement() }
                 } else {
                     Button("Pause refinement") { store.pauseBackgroundRefinement() }

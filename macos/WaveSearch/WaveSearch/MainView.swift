@@ -24,7 +24,8 @@ struct MainView: View {
                 SearchWorkspaceView(resultsFocused: $resultsFocused)
             }
         }
-        .sheet(isPresented: $store.showsSelects) { SelectsView().environmentObject(store) }
+        .background(SelectsSheetPresenter(selects: store.selects))
+        .background(RefinementPauseAnnouncer(settings: store.settings))
         .background(AppTheme.panel)
         .animation(.spring(response: 0.26, dampingFraction: 0.92), value: store.selectedFile?.id)
         .animation(.easeOut(duration: 0.16), value: store.results.count)
@@ -58,9 +59,6 @@ struct MainView: View {
         }
         .onChange(of: store.isMetadataScanning) { _, _ in
             if !store.progress.indexingPhase.isEmpty { announceAccessibility(store.progress.indexingPhase) }
-        }
-        .onChange(of: store.isRefinementPaused) { _, paused in
-            announceAccessibility(paused ? String(localized: "Background refinement paused") : String(localized: "Background refinement resumed"))
         }
     }
 
@@ -230,25 +228,10 @@ private struct SearchHeader: View {
                     .strokeBorder(AppTheme.hairline, lineWidth: 1)
             )
 
-            Menu {
-                if store.categoryFacets.isEmpty {
-                    Text("No recognized UCS categories. Re-index to refresh metadata.")
-                }
-                ForEach(CategoryFacet.groups(store.categoryFacets), id: \.name) { group in
-                    Menu(group.name) {
-                        ForEach(group.facets) { facet in
-                            Button("\(facet.subcategory) · \(facet.count)") { store.searchCategory(facet.id) }
-                        }
-                    }
-                }
-            } label: {
-                Label("UCS Categories", systemImage: "line.3.horizontal.decrease.circle")
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .disabled(!store.canUseLibrary)
-            .help("Filter by a recognized UCS category; combine with text or duration")
-            .task(id: store.selectedFolderId) { await store.refreshCategories() }
+            UCSCategoryMenu(settings: store.settings)
+                .disabled(!store.canUseLibrary)
+                .help("Filter by a recognized UCS category; combine with text or duration")
+                .task(id: store.selectedFolderId) { await store.refreshCategories() }
 
             Button {
                 store.chooseSearchExample()
@@ -263,7 +246,7 @@ private struct SearchHeader: View {
 
             Spacer()
 
-            IndexingStatusButton(progress: store.progress)
+            IndexingStatusButton(progress: store.progress, settings: store.settings)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -303,11 +286,59 @@ private struct SearchHeader: View {
     }
 }
 
+private struct SelectsSheetPresenter: View {
+    @EnvironmentObject private var store: AppStore
+    @ObservedObject var selects: SelectsState
+
+    var body: some View {
+        Color.clear
+            .sheet(isPresented: $selects.showsSelects) {
+                SelectsView(selects: selects).environmentObject(store)
+            }
+    }
+}
+
+private struct RefinementPauseAnnouncer: View {
+    @ObservedObject var settings: SettingsState
+
+    var body: some View {
+        Color.clear
+            .onChange(of: settings.isRefinementPaused) { _, paused in
+                announceAccessibility(paused ? String(localized: "Background refinement paused") : String(localized: "Background refinement resumed"))
+            }
+    }
+}
+
+private struct UCSCategoryMenu: View {
+    @EnvironmentObject private var store: AppStore
+    @ObservedObject var settings: SettingsState
+
+    var body: some View {
+        Menu {
+            if settings.categoryFacets.isEmpty {
+                Text("No recognized UCS categories. Re-index to refresh metadata.")
+            }
+            ForEach(CategoryFacet.groups(settings.categoryFacets), id: \.name) { group in
+                Menu(group.name) {
+                    ForEach(group.facets) { facet in
+                        Button("\(facet.subcategory) · \(facet.count)") { store.searchCategory(facet.id) }
+                    }
+                }
+            }
+        } label: {
+            Label("UCS Categories", systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+}
+
 /// Observes only scan/refinement progress, so frequent background updates
 /// redraw this button and its popover rather than the whole header.
 private struct IndexingStatusButton: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject var progress: IndexingProgress
+    @ObservedObject var settings: SettingsState
     @State private var showsPopover = false
 
     var body: some View {
@@ -318,7 +349,7 @@ private struct IndexingStatusButton: View {
                 HStack(spacing: 6) {
                     if progress.isIndexing {
                         InlineSpinner(size: 11, lineWidth: 1.5)
-                    } else if store.isRefinementPaused {
+                    } else if settings.isRefinementPaused {
                         Image(systemName: "pause.circle.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(.orange)
@@ -348,7 +379,7 @@ private struct IndexingStatusButton: View {
             .accessibilityLabel("Indexing and refinement status")
             .accessibilityValue([progress.indexingPhase, progress.indexingProgress].filter { !$0.isEmpty }.joined(separator: ". "))
             .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
-                IndexingProgressPopover(progress: progress)
+                IndexingProgressPopover(progress: progress, settings: settings)
                     .environmentObject(store)
             }
         }
@@ -358,10 +389,11 @@ private struct IndexingStatusButton: View {
 private struct IndexingProgressPopover: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject var progress: IndexingProgress
+    @ObservedObject var settings: SettingsState
 
     private var isScanning: Bool { store.isMetadataScanning }
     private var modeBinding: Binding<RefinementMode> {
-        Binding(get: { store.refinementMode }, set: { store.setRefinementMode($0) })
+        Binding(get: { settings.refinementMode }, set: { store.setRefinementMode($0) })
     }
 
     var body: some View {
@@ -369,7 +401,7 @@ private struct IndexingProgressPopover: View {
             HStack(spacing: 9) {
                 if progress.isIndexing {
                     InlineSpinner(size: 15, lineWidth: 2)
-                } else if store.isRefinementPaused {
+                } else if settings.isRefinementPaused {
                     Image(systemName: "pause.circle.fill")
                         .foregroundStyle(.orange)
                 } else if progress.hasRefinementBlocker {
@@ -394,7 +426,7 @@ private struct IndexingProgressPopover: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                Text(store.refinementMode.summary)
+                Text(settings.refinementMode.summary)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -445,7 +477,7 @@ private struct IndexingProgressPopover: View {
 
     private var queueRows: some View {
         let snapshot = progress.refinementSnapshot
-        let semanticStatus: String? = store.refinementMode == .fastOnly
+        let semanticStatus: String? = settings.refinementMode == .fastOnly
             ? String(localized: "Disabled by Fast only mode")
             : !progress.semanticAvailable
                 ? snapshot.semanticConfigured
@@ -497,11 +529,11 @@ private struct IndexingProgressPopover: View {
         if isScanning {
             Button("Cancel") { store.cancelIndexing() }
                 .controlSize(.small)
-        } else if store.isRefinementPaused {
+        } else if settings.isRefinementPaused {
             Button("Resume") { store.resumeBackgroundRefinement() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-        } else if store.refinementMode != .fastOnly {
+        } else if settings.refinementMode != .fastOnly {
             Button("Pause") { store.pauseBackgroundRefinement() }
                 .controlSize(.small)
         }
@@ -589,7 +621,7 @@ struct ResultsList: View {
         ScrollViewReader { proxy in
             List(selection: $selection) {
                 ForEach(store.results) { file in
-                    ResultRow(file: file, isSelected: store.selectedFile?.id == file.id)
+                    ResultRow(file: file, isSelected: store.selectedFile?.id == file.id, selects: store.selects)
                         .tag(file.id)
                         .id(file.id)
                         .listRowInsets(EdgeInsets())
@@ -642,12 +674,14 @@ private struct ResultRow: View {
     let file: SoundFile
     let isSelected: Bool
     @EnvironmentObject private var store: AppStore
+    @ObservedObject var selects: SelectsState
     @ObservedObject private var metadataSignal: AudioMetadataSignal
     private let metadataStore = AudioMetadataStore.shared
 
-    init(file: SoundFile, isSelected: Bool) {
+    init(file: SoundFile, isSelected: Bool, selects: SelectsState) {
         self.file = file
         self.isSelected = isSelected
+        _selects = ObservedObject(wrappedValue: selects)
         _metadataSignal = ObservedObject(wrappedValue: AudioMetadataStore.shared.signal(for: file.path))
     }
 

@@ -696,17 +696,7 @@ struct GlobalPlaybackBar: View {
                     }
                     .disabled(file == nil)
 
-                    Button {
-                        guard let file else { return }
-                        store.toggleFavourite(file)
-                    } label: {
-                        Label(
-                            "Favourite",
-                            systemImage: file.map { store.isFavourite($0) } == true ? "star.fill" : "star"
-                        )
-                    }
-                    .disabled(file == nil)
-                    .accessibilityValue(file.map { store.isFavourite($0) } == true ? "Favourite" : "Not a favourite")
+                    FavouriteToolbarButton(selects: store.selects, file: file)
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 12, weight: .medium))
@@ -761,6 +751,24 @@ struct GlobalPlaybackBar: View {
         .frame(height: 64)
         .background(AppTheme.chrome)
         .overlay(alignment: .top) { Divider() }
+    }
+}
+
+private struct FavouriteToolbarButton: View {
+    @EnvironmentObject private var store: AppStore
+    @ObservedObject var selects: SelectsState
+    let file: SoundFile?
+
+    var body: some View {
+        let favourite = file.map { store.isFavourite($0) } == true
+        Button {
+            guard let file else { return }
+            store.toggleFavourite(file)
+        } label: {
+            Label("Favourite", systemImage: favourite ? "star.fill" : "star")
+        }
+        .disabled(file == nil)
+        .accessibilityValue(favourite ? "Favourite" : "Not a favourite")
     }
 }
 

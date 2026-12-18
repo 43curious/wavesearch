@@ -1,13 +1,15 @@
 import SwiftUI
 
 struct AppSettingsView: View {
+    @EnvironmentObject private var store: AppStore
+
     var body: some View {
         TabView {
-            RefinementSettingsView()
+            RefinementSettingsView(settings: store.settings)
                 .tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettingsView()
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
-            RecoverySettingsView()
+            RecoverySettingsView(recovery: store.recovery)
                 .tabItem { Label("Storage & Recovery", systemImage: "externaldrive") }
         }
         .frame(width: 620, height: 650)

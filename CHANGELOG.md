@@ -91,6 +91,13 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Split `AppStore.swift` (from 1,455 to 478 lines) into focused domain
+  extensions and observable state slices (`SelectsState` in
+  `AppStore+Selects.swift`, `RecoveryState` in `AppStore+Recovery.swift`,
+  `SettingsState` in `AppStore+LibraryMonitoring.swift`, and
+  `AppStore+Search.swift`), keeping selects, recovery/storage, and settings
+  views subscribed only to their own slice so unrelated mutations no longer
+  invalidate the results list or player views (#72).
 - Consolidated the macOS waveform analysis pipeline across
   `AudioAnalysis.swift`, `AudioAnalysisRepository.swift`, and
   `ZigWaveformAnalysis.swift`: removed the unused 189-line legacy WWF2

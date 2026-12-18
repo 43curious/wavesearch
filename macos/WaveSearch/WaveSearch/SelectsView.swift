@@ -14,6 +14,7 @@ private struct SelectsName: Identifiable {
 
 struct SelectsView: View {
     @EnvironmentObject private var store: AppStore
+    @ObservedObject var selects: SelectsState
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = PlayerController.shared
     @State private var tag = ""
@@ -24,9 +25,9 @@ struct SelectsView: View {
     @State private var renamedName = ""
     @FocusState private var renameFocused: Bool
 
-    private var tags: [SelectsName] { SelectsName.unique(store.selectsDocument.sources.flatMap(\.tags)) }
-    private var collections: [SelectsName] { SelectsName.unique(store.selectsDocument.sources.flatMap { $0.collections.map(\.name) }) }
-    private var canEdit: Bool { store.canUseLibrary && !store.isEditingSelects }
+    private var tags: [SelectsName] { SelectsName.unique(selects.document.sources.flatMap(\.tags)) }
+    private var collections: [SelectsName] { SelectsName.unique(selects.document.sources.flatMap { $0.collections.map(\.name) }) }
+    private var canEdit: Bool { store.canUseLibrary && !selects.isEditing }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -63,7 +64,7 @@ struct SelectsView: View {
                 }
                 .disabled(tags.isEmpty && collections.isEmpty)
                 Spacer()
-                if store.isEditingSelects { ProgressView().controlSize(.small) }
+                if selects.isEditing { ProgressView().controlSize(.small) }
             }
             .disabled(!canEdit)
 
@@ -88,7 +89,7 @@ struct SelectsView: View {
                 .disabled(!canEdit)
             }
 
-            List(store.selectsDocument.sources) { source in
+            List(selects.document.sources) { source in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Image(systemName: source.favourite ? "star.fill" : "waveform")
@@ -140,7 +141,7 @@ struct SelectsView: View {
             }
             Text("Browse a tag or collection to select its sounds. To edit a saved entry or use its range, select that sound in the results first. Unresolved entries can be linked to the selected indexed sound.")
                 .font(.caption).foregroundStyle(.secondary)
-            if let status = store.selectsStatus { Text(status).font(.callout).textSelection(.enabled) }
+            if let status = selects.status { Text(status).font(.callout).textSelection(.enabled) }
         }
         .padding(20)
         .frame(minWidth: 760, idealWidth: 840, minHeight: 540)
