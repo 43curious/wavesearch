@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Opaque engine lifecycle handle C API (`WS_CAP_ENGINE_HANDLE`:
+  `ws_engine_create_v1`, `ws_engine_open_v1`, `ws_engine_close_v1`,
+  `ws_engine_destroy_v1`) with single-active-handle exclusivity while
+  preserving ABI-1 compatibility (#39).
 - Non-truncating length-bearing path lookup C API (`WS_CAP_LONG_PATHS`:
   `ws_file_path_v1`) so hosts can retrieve full UTF-8 paths exceeding the
   1024-byte `WSResult` field limit (#39).

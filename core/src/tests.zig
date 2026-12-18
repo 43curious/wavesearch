@@ -1753,6 +1753,38 @@ test "ws_file_path_v1 returns full paths over 1024 bytes without truncation (#39
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_file_path_v1(row_id, buf.ptr, buf.len, null));
 }
 
+test "WSEngine opaque handle manages open/close lifecycle and exclusivity (#39)" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    const db_z = try allocator.dupeSentinel(u8, fixture.db_path, 0);
+    defer allocator.free(db_z);
+
+    try std.testing.expect((main_c.ws_capabilities() & abi_c.WS_CAP_ENGINE_HANDLE) != 0);
+
+    const e1 = main_c.ws_engine_create_v1() orelse return error.OutOfMemory;
+    defer main_c.ws_engine_destroy_v1(e1);
+    const e2 = main_c.ws_engine_create_v1() orelse return error.OutOfMemory;
+    defer main_c.ws_engine_destroy_v1(e2);
+
+    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_engine_open_v1(null, db_z.ptr));
+    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_engine_open_v1(e1, null));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_engine_open_v1(e1, db_z.ptr));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_folder_count(1));
+
+    // A second handle cannot steal the active ABI-1 catalog while e1 is open.
+    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_engine_open_v1(e2, db_z.ptr));
+    try std.testing.expectEqualStrings("EngineAlreadyOpen", std.mem.span(main_c.ws_last_error_message()));
+
+    // Closing e1 is idempotent and releases ownership so e2 can open.
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_engine_close_v1(e1));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_engine_close_v1(e1));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_engine_open_v1(e2, db_z.ptr));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_folder_count(1));
+
+    // Null destroy is harmless.
+    main_c.ws_engine_destroy_v1(null);
+}
+
 test "OR splits plain words into bounded alternatives" {
     const two = search.parseSearchQuery("rain roof OR door creak >1s");
     try std.testing.expectEqual(@as(usize, 2), two.alternativeCount());

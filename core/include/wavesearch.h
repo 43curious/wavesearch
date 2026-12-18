@@ -31,6 +31,7 @@ extern "C" {
 #define WS_CAP_CORE_FORMATS      (UINT64_C(1) << 16)
 #define WS_CAP_PARALLEL_SCAN     (UINT64_C(1) << 17)
 #define WS_CAP_LONG_PATHS        (UINT64_C(1) << 18)
+#define WS_CAP_ENGINE_HANDLE     (UINT64_C(1) << 19)
 // Allocation-free, thread-safe, valid before init and after deinit. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -224,6 +225,17 @@ typedef struct {
 // Initialize the library. db_path is the path to the SQLite file (created if missing).
 int  ws_init(const char *db_path);
 void ws_deinit(void);
+
+// WS_CAP_ENGINE_HANDLE: opaque engine lifecycle handle wrapping the core
+// catalog/provider lifecycle for multiplatform hosts while preserving ABI-1
+// compatibility. Only one handle may hold an open catalog at a time in ABI 1;
+// opening a second returns -1 ("EngineAlreadyOpen"). Destroy closes an open
+// handle automatically; NULL destroy is harmless.
+typedef struct WSEngine WSEngine;
+WSEngine *ws_engine_create_v1(void);
+int ws_engine_open_v1(WSEngine *engine, const char *db_path);
+int ws_engine_close_v1(WSEngine *engine);
+void ws_engine_destroy_v1(WSEngine *engine);
 
 // Index a folder. folder_id is your integer identifier for this folder.
 // Runs synchronously — call from a background thread.

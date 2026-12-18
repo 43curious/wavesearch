@@ -61,7 +61,7 @@ pub export fn ws_capabilities() u64 {
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
         c.WS_CAP_EXTERNAL_SEMANTIC | c.WS_CAP_CLAP |
-        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS;
+        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -126,10 +126,68 @@ const QueryScope = struct {
     }
 };
 
+pub const Engine = struct {
+    open: bool = false,
+};
+
+var active_engine: ?*Engine = null;
+
+pub export fn ws_engine_create_v1() ?*Engine {
+    const engine = allocator.create(Engine) catch {
+        setLastErrorMessage("OutOfMemory");
+        return null;
+    };
+    engine.* = .{};
+    return engine;
+}
+
+pub export fn ws_engine_open_v1(engine: ?*Engine, db_path: ?[*:0]const u8) c_int {
+    const eng = engine orelse return fail("NullEngine");
+    const path = db_path orelse return fail("NullDatabasePath");
+    lockMutations();
+    defer mutation_mutex.unlock();
+    if (active_engine) |current| {
+        if (current != eng) return fail("EngineAlreadyOpen");
+    }
+    clap_provider.unload();
+    semantic.reset();
+    db.open(allocator, std.mem.span(path)) catch |err| {
+        eng.open = false;
+        if (active_engine == eng) active_engine = null;
+        return failErr(err);
+    };
+    eng.open = true;
+    active_engine = eng;
+    return 0;
+}
+
+pub export fn ws_engine_close_v1(engine: ?*Engine) c_int {
+    const eng = engine orelse return fail("NullEngine");
+    lockMutations();
+    defer mutation_mutex.unlock();
+    if (!eng.open) return 0;
+    clap_provider.unload();
+    semantic.reset();
+    db.close();
+    eng.open = false;
+    if (active_engine == eng) active_engine = null;
+    return 0;
+}
+
+pub export fn ws_engine_destroy_v1(engine: ?*Engine) void {
+    const eng = engine orelse return;
+    _ = ws_engine_close_v1(eng);
+    allocator.destroy(eng);
+}
+
 pub export fn ws_init(db_path: ?[*:0]const u8) c_int {
     const path = db_path orelse return fail("NullDatabasePath");
     lockMutations();
     defer mutation_mutex.unlock();
+    if (active_engine) |current| {
+        current.open = false;
+        active_engine = null;
+    }
     clap_provider.unload();
     semantic.reset();
     db.open(allocator, std.mem.span(path)) catch |err| return failErr(err);
@@ -139,6 +197,10 @@ pub export fn ws_init(db_path: ?[*:0]const u8) c_int {
 pub export fn ws_deinit() void {
     lockMutations();
     defer mutation_mutex.unlock();
+    if (active_engine) |current| {
+        current.open = false;
+        active_engine = null;
+    }
     // Provider references can outlive their initiating API call while ONNX is
     // running; detach and drain them before closing SQLite.
     clap_provider.unload();
