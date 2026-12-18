@@ -176,6 +176,10 @@ pub const Pool = struct {
     /// `pool` must stay at this address until `deinit`.
     pub fn start(pool: *Pool, allocator: std.mem.Allocator, io: std.Io, options: search.IndexOptions, workers: usize) !void {
         pool.* = .{ .allocator = allocator, .io = io, .options = options, .threads = &.{}, .capacity = workers * 4 };
+        // Pre-allocate the job ring up front so `submit` never reallocates
+        // `pool.jobs` while worker threads are dequeuing under `pool.mutex`.
+        try pool.jobs.ensureTotalCapacity(allocator, pool.capacity);
+        errdefer pool.jobs.deinit(allocator);
         const threads = try allocator.alloc(std.Thread, workers);
         errdefer allocator.free(threads);
         var started: usize = 0;
@@ -213,7 +217,6 @@ pub const Pool = struct {
         var owned_job = job;
         owned_job.full_path = full_path;
         owned_job.relative_path = relative_path;
-        try pool.jobs.ensureUnusedCapacity(pool.allocator, 1);
         while (true) {
             try pool.drain(stage);
             pool.mutex.lock();

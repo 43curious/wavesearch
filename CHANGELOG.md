@@ -309,6 +309,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Fixed an unlocked `pool.jobs.ensureUnusedCapacity` race in parallel directory
+  scans (`core/src/scan_inspect.zig`) by pre-allocating the bounded job queue
+  before spawning workers (#33).
 - Subtree rescans (`ws_index_subtrees_v1`) now verify candidate move-digest
   uniqueness against the whole library's committed `file_move_identities` via
   `idx_selects_sha`, so an identical source outside the rescanned directories

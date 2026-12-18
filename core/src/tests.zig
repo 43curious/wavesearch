@@ -1680,6 +1680,23 @@ test "subtree rescan checks whole-library move digest uniqueness (#52)" {
     try std.testing.expectEqual(moved_uniq.id, (try db.inspectFile("Doors/unique_moved.wav")).?.id);
 }
 
+test "parallel scan pool pre-allocates job queue safely across many files (#33)" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+
+    try fixture.tmp.dir.createDirPath(io, "lib/pack");
+    for (0..48) |i| {
+        var name_buf: [64]u8 = undefined;
+        const rel = try std.fmt.bufPrint(&name_buf, "lib/pack/sound_{d:0>3}.wav", .{i});
+        try writeWav(fixture.tmp.dir, rel, @intCast(200 + i * 10), @intCast(i + 1));
+    }
+    const root = try std.fs.path.join(allocator, &.{ fixture.root, "lib" });
+    defer allocator.free(root);
+    try search.indexFolderWithOptions(allocator, 1, root, .{ .workers = 4 });
+    try std.testing.expectEqual(@as(i32, 48), try db.countForFolder(1));
+}
+
 test "OR splits plain words into bounded alternatives" {
     const two = search.parseSearchQuery("rain roof OR door creak >1s");
     try std.testing.expectEqual(@as(usize, 2), two.alternativeCount());
