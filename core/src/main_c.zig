@@ -261,6 +261,40 @@ pub export fn ws_refinement_estimator_seconds_per_item(estimator: ?*const refine
     return 0;
 }
 
+pub export fn ws_refinement_schedule_create_v1() ?*refinement_schedule.Scheduler {
+    const sched = allocator.create(refinement_schedule.Scheduler) catch {
+        setLastErrorMessage("OutOfMemory");
+        return null;
+    };
+    sched.* = .{};
+    return sched;
+}
+
+pub export fn ws_refinement_schedule_destroy_v1(schedule: ?*refinement_schedule.Scheduler) void {
+    const sched = schedule orelse return;
+    allocator.destroy(sched);
+}
+
+pub export fn ws_refinement_schedule_next_v1(schedule: ?*refinement_schedule.Scheduler, ready_mask: u32, now_ms: i64) u32 {
+    const sched = schedule orelse return 0;
+    return sched.nextQueue(ready_mask, now_ms);
+}
+
+pub export fn ws_refinement_schedule_defer_v1(schedule: ?*refinement_schedule.Scheduler, queue: u32, until_ms: i64) void {
+    const sched = schedule orelse return;
+    sched.deferQueue(queue, until_ms);
+}
+
+pub export fn ws_refinement_schedule_deferred_mask_v1(schedule: ?*const refinement_schedule.Scheduler, now_ms: i64) u32 {
+    const sched = schedule orelse return 0;
+    return sched.deferredMask(now_ms);
+}
+
+pub export fn ws_refinement_schedule_reset_v1(schedule: ?*refinement_schedule.Scheduler, queue_mask: u32) void {
+    const sched = schedule orelse return;
+    sched.resetDeferrals(queue_mask);
+}
+
 pub export fn ws_refinement_status_v1(out: ?*@import("c").WSRefinementStatus) c_int {
     const c = @import("c");
     const dst = validateOutStruct(c.WSRefinementStatus, out, "NullRefinementStatus", "InvalidRefinementStatusSize") orelse return -1;

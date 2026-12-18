@@ -8,6 +8,12 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Shared refinement queue deferral/backoff scheduler C API
+  (`ws_refinement_schedule_create_v1`, `ws_refinement_schedule_destroy_v1`,
+  `ws_refinement_schedule_next_v1`, `ws_refinement_schedule_defer_v1`,
+  `ws_refinement_schedule_deferred_mask_v1`,
+  `ws_refinement_schedule_reset_v1`) using monotonic millisecond timestamps
+  (#39).
 - Opaque engine lifecycle handle C API (`WS_CAP_ENGINE_HANDLE`:
   `ws_engine_create_v1`, `ws_engine_open_v1`, `ws_engine_close_v1`,
   `ws_engine_destroy_v1`) with single-active-handle exclusivity while

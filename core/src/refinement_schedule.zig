@@ -126,6 +126,39 @@ pub const Estimator = struct {
     }
 };
 
+/// Shared fair queue scheduler with per-queue backoff/deferral deadlines.
+/// Callers pass monotonic millisecond timestamps so scheduling is deterministic
+/// and independent of wall-clock jumps across macOS, Linux, and Windows.
+pub const Scheduler = struct {
+    cursor: u32 = 0,
+    deferred_until_ms: [3]i64 = .{ 0, 0, 0 },
+
+    pub fn deferredMask(self: *const Scheduler, now_ms: i64) u32 {
+        var mask: u32 = 0;
+        if (now_ms < self.deferred_until_ms[0]) mask |= waveform;
+        if (now_ms < self.deferred_until_ms[1]) mask |= acoustic;
+        if (now_ms < self.deferred_until_ms[2]) mask |= semantic;
+        return mask;
+    }
+
+    pub fn nextQueue(self: *Scheduler, ready_mask: u32, now_ms: i64) u32 {
+        const eligible = ready_mask & ~self.deferredMask(now_ms);
+        return next(&self.cursor, eligible);
+    }
+
+    pub fn deferQueue(self: *Scheduler, queue: u32, until_ms: i64) void {
+        const idx = Estimator.queueIndex(queue) orelse return;
+        if (until_ms > self.deferred_until_ms[idx]) self.deferred_until_ms[idx] = until_ms;
+    }
+
+    pub fn resetDeferrals(self: *Scheduler, queue_mask: u32) void {
+        const mask = if (queue_mask == 0) (waveform | acoustic | semantic) else queue_mask;
+        if (mask & waveform != 0) self.deferred_until_ms[0] = 0;
+        if (mask & acoustic != 0) self.deferred_until_ms[1] = 0;
+        if (mask & semantic != 0) self.deferred_until_ms[2] = 0;
+    }
+};
+
 /// Select one admitted step, skipping unavailable queues without losing fairness.
 /// A continuously ready queue is selected within four completed selections.
 pub fn next(cursor: *u32, ready_mask: u32) u32 {
@@ -214,4 +247,30 @@ test "refinement estimator learns after 3 valid samples and slides over 20-step 
     // Sliding past 20 samples evicts older slow samples.
     for (0..20) |_| est.record(waveform, 1, 0.5);
     try std.testing.expectApproxEqAbs(@as(f64, 0.5), est.secondsPerItem(waveform).?, 1e-9);
+}
+
+test "refinement scheduler respects per-queue deferral deadlines and resets" {
+    var sched = Scheduler{};
+    const all = waveform | acoustic | semantic;
+    try std.testing.expectEqual(@as(u32, 0), sched.deferredMask(1000));
+    try std.testing.expectEqual(waveform, sched.nextQueue(all, 1000));
+
+    sched.deferQueue(acoustic, 5000);
+    try std.testing.expectEqual(acoustic, sched.deferredMask(2000));
+    try std.testing.expectEqual(waveform, sched.nextQueue(all, 2000));
+    try std.testing.expectEqual(semantic, sched.nextQueue(all, 2000));
+
+    // Once now_ms reaches the deadline, acoustic becomes eligible again.
+    try std.testing.expectEqual(@as(u32, 0), sched.deferredMask(5000));
+    try std.testing.expectEqual(waveform, sched.nextQueue(all, 5000));
+    try std.testing.expectEqual(acoustic, sched.nextQueue(all, 5000));
+
+    // Explicit reset clears deferred queues immediately.
+    sched.deferQueue(waveform, 9000);
+    sched.deferQueue(semantic, 9000);
+    try std.testing.expectEqual(waveform | semantic, sched.deferredMask(6000));
+    sched.resetDeferrals(waveform);
+    try std.testing.expectEqual(semantic, sched.deferredMask(6000));
+    sched.resetDeferrals(0);
+    try std.testing.expectEqual(@as(u32, 0), sched.deferredMask(6000));
 }

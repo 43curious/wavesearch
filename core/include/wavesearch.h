@@ -341,6 +341,21 @@ int ws_refinement_estimator_seconds_per_item(
     const WSRefinementEstimator *estimator, uint32_t queue,
     double *out_seconds_per_item);
 
+// Shared per-queue deferral/backoff scheduler using monotonic millisecond
+// timestamps. Not thread-safe: use from one coordinator isolation domain.
+typedef struct WSRefinementSchedule WSRefinementSchedule;
+WSRefinementSchedule *ws_refinement_schedule_create_v1(void);
+void ws_refinement_schedule_destroy_v1(WSRefinementSchedule *schedule);
+uint32_t ws_refinement_schedule_next_v1(WSRefinementSchedule *schedule,
+                                        uint32_t ready_mask, int64_t now_ms);
+void ws_refinement_schedule_defer_v1(WSRefinementSchedule *schedule,
+                                     uint32_t queue, int64_t until_ms);
+uint32_t ws_refinement_schedule_deferred_mask_v1(
+    const WSRefinementSchedule *schedule, int64_t now_ms);
+// Pass queue_mask=0 to clear all queue deferrals.
+void ws_refinement_schedule_reset_v1(WSRefinementSchedule *schedule,
+                                     uint32_t queue_mask);
+
 #define WS_REFINEMENT_STATUS_VERSION 1u
 typedef struct {
     uint32_t struct_size;

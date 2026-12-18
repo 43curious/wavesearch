@@ -1785,6 +1785,20 @@ test "WSEngine opaque handle manages open/close lifecycle and exclusivity (#39)"
     main_c.ws_engine_destroy_v1(null);
 }
 
+test "ws_refinement_schedule_* C API manages queue deferrals and fairness (#39)" {
+    const sched = main_c.ws_refinement_schedule_create_v1() orelse return error.OutOfMemory;
+    defer main_c.ws_refinement_schedule_destroy_v1(sched);
+    const all = abi_c.WS_REFINEMENT_QUEUE_WAVEFORM | abi_c.WS_REFINEMENT_QUEUE_ACOUSTIC | abi_c.WS_REFINEMENT_QUEUE_SEMANTIC;
+    try std.testing.expectEqual(@as(u32, abi_c.WS_REFINEMENT_QUEUE_WAVEFORM), main_c.ws_refinement_schedule_next_v1(sched, all, 1000));
+    main_c.ws_refinement_schedule_defer_v1(sched, abi_c.WS_REFINEMENT_QUEUE_ACOUSTIC, 5000);
+    try std.testing.expectEqual(@as(u32, abi_c.WS_REFINEMENT_QUEUE_ACOUSTIC), main_c.ws_refinement_schedule_deferred_mask_v1(sched, 2000));
+    try std.testing.expectEqual(@as(u32, abi_c.WS_REFINEMENT_QUEUE_WAVEFORM), main_c.ws_refinement_schedule_next_v1(sched, all, 2000));
+    try std.testing.expectEqual(@as(u32, abi_c.WS_REFINEMENT_QUEUE_SEMANTIC), main_c.ws_refinement_schedule_next_v1(sched, all, 2000));
+    main_c.ws_refinement_schedule_reset_v1(sched, 0);
+    try std.testing.expectEqual(@as(u32, 0), main_c.ws_refinement_schedule_deferred_mask_v1(sched, 2000));
+    main_c.ws_refinement_schedule_destroy_v1(null);
+}
+
 test "OR splits plain words into bounded alternatives" {
     const two = search.parseSearchQuery("rain roof OR door creak >1s");
     try std.testing.expectEqual(@as(usize, 2), two.alternativeCount());
