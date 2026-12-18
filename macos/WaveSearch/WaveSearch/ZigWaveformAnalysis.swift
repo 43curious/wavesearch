@@ -58,6 +58,7 @@ nonisolated enum ZigWaveformCore {
         guard status == 0, let analyzer else { throw WaveformCoreError(status: status) }
         defer { ws_waveform_analyzer_destroy(analyzer) }
 
+        var planes = [UnsafePointer<Float>?](repeating: nil, count: sourceChannels)
         var consumed: Int64 = 0
         while consumed < reader.frameCount {
             do {
@@ -73,7 +74,7 @@ nonisolated enum ZigWaveformCore {
             guard frameCount > 0, let sourcePlanes = buffer.floatChannelData else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            let planes = (0..<sourceChannels).map { UnsafePointer<Float>(sourcePlanes[$0]) as UnsafePointer<Float>? }
+            for ch in 0..<sourceChannels { planes[ch] = UnsafePointer<Float>(sourcePlanes[ch]) }
             var pcm = WSWaveformPCMBuffer()
             pcm.struct_size = UInt32(MemoryLayout<WSWaveformPCMBuffer>.size)
             pcm.version = 1
@@ -102,7 +103,7 @@ nonisolated enum ZigWaveformCore {
 
         let after = try WaveformSourceSignature.capture(file, analyzerVersion: analyzerVersion)
         guard after == signature else { throw CocoaError(.fileReadUnknown) }
-        return try waveformData(from: result, standardizedPath: signature.standardizedPath)
+        return try waveformData(from: result, standardizedPath: signature.standardizedPath).data
     }
 
     static func encode(_ waveform: WaveformData, tier: PersistentWaveformTier) throws -> Data {
@@ -142,14 +143,9 @@ nonisolated enum ZigWaveformCore {
         }
         guard status == 0, let result else { throw WaveformCoreError(status: status) }
         defer { ws_waveform_result_destroy(result) }
-        let data = try waveformData(from: result, standardizedPath: standardizedPath)
-        var info = WSWaveformResultInfo()
-        info.struct_size = UInt32(MemoryLayout<WSWaveformResultInfo>.size)
-        info.version = 1
-        let infoStatus = ws_waveform_result_info_v1(result, &info)
-        guard infoStatus == 0 else { throw WaveformCoreError(status: infoStatus) }
+        let (purpose, data) = try waveformData(from: result, standardizedPath: standardizedPath)
         let tier: PersistentWaveformTier
-        switch info.purpose {
+        switch purpose {
         case 1: tier = .detailed
         case 2: tier = .universal
         default: throw CocoaError(.fileReadCorruptFile)
@@ -214,7 +210,7 @@ nonisolated enum ZigWaveformCore {
     private static func waveformData(
         from result: OpaquePointer,
         standardizedPath: String
-    ) throws -> WaveformData {
+    ) throws -> (purpose: UInt32, data: WaveformData) {
         var info = WSWaveformResultInfo()
         info.struct_size = UInt32(MemoryLayout<WSWaveformResultInfo>.size)
         info.version = 1
@@ -248,7 +244,7 @@ nonisolated enum ZigWaveformCore {
         }
         let lufsValid = (info.flags & 2) != 0
         let peakValid = (info.flags & 4) != 0
-        return WaveformData(
+        return (info.purpose, WaveformData(
             signature: .init(
                 standardizedPath: standardizedPath,
                 fileSize: info.source_file_size,
@@ -266,7 +262,7 @@ nonisolated enum ZigWaveformCore {
                 samplePeakDBFS: peakValid && info.sample_peak_dbfs.isFinite ? info.sample_peak_dbfs : nil,
                 analysisComplete: (info.flags & 1) != 0
             )
-        )
+        ))
     }
 
     private static func setBucketCount(_ info: inout WSWaveformResultInfo, index: Int, value: UInt32) {

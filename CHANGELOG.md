@@ -91,6 +91,14 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Consolidated the macOS waveform analysis pipeline across
+  `AudioAnalysis.swift`, `AudioAnalysisRepository.swift`, and
+  `ZigWaveformAnalysis.swift`: removed the unused 189-line legacy WWF2
+  `WaveformCacheCodec`, merged source signature capture and legacy identity
+  refresh into one detached task, kept WVT3 encode/decode off the actor
+  executor, collapsed redundant `ExactWorkKind` branches, hoisted per-chunk
+  plane-pointer array allocation out of the decode loop, and removed the
+  duplicate `ws_waveform_result_info_v1` call during tier decode (#71).
 - Collapsed macOS `BackgroundRefinementCoordinator` status polling onto a single
   `ws_refinement_status_v1` call (one core lock/round-trip instead of four) and
   unified policy-input assembly (#70).

@@ -154,27 +154,21 @@ private nonisolated final class MappedPCMReader: SequentialPCMReader {
 
     private init(url: URL) throws {
         data = try Data(contentsOf: url, options: [.mappedIfSafe, .uncached])
+        let parsed: Parsed
         if data.count >= 12, data.ascii(at: 0, count: 4) == "RIFF", data.ascii(at: 8, count: 4) == "WAVE" {
-            let parsed = try Self.parseWave(data)
-            dataOffset = parsed.offset
-            dataByteCount = parsed.byteCount
-            encoding = parsed.encoding
-            blockAlignment = parsed.blockAlignment
-            sampleRate = parsed.sampleRate
-            frameCount = parsed.frameCount
-            channelCount = parsed.channels
+            parsed = try Self.parseWave(data)
         } else if data.count >= 12, data.ascii(at: 0, count: 4) == "FORM" {
-            let parsed = try Self.parseAIFF(data)
-            dataOffset = parsed.offset
-            dataByteCount = parsed.byteCount
-            encoding = parsed.encoding
-            blockAlignment = parsed.blockAlignment
-            sampleRate = parsed.sampleRate
-            frameCount = parsed.frameCount
-            channelCount = parsed.channels
+            parsed = try Self.parseAIFF(data)
         } else {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
+        dataOffset = parsed.offset
+        dataByteCount = parsed.byteCount
+        encoding = parsed.encoding
+        blockAlignment = parsed.blockAlignment
+        sampleRate = parsed.sampleRate
+        frameCount = parsed.frameCount
+        channelCount = parsed.channels
         guard let format = planarFloatAudioFormat(sampleRate: sampleRate, channels: channelCount) else {
             throw CocoaError(.fileReadCorruptFile)
         }
