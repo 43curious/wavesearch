@@ -1697,6 +1697,62 @@ test "parallel scan pool pre-allocates job queue safely across many files (#33)"
     try std.testing.expectEqual(@as(i32, 48), try db.countForFolder(1));
 }
 
+test "ws_file_path_v1 returns full paths over 1024 bytes without truncation (#39)" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+
+    try std.testing.expect((main_c.ws_capabilities() & abi_c.WS_CAP_LONG_PATHS) != 0);
+
+    var long_path: std.ArrayList(u8) = .empty;
+    defer long_path.deinit(allocator);
+    try long_path.appendSlice(allocator, "/long-root");
+    for (0..45) |_| try long_path.appendSlice(allocator, "/very_long_directory_segment");
+    try long_path.appendSlice(allocator, "/sfx_clip.wav");
+    try std.testing.expect(long_path.items.len > 1200);
+
+    try db.applyFolderIndex(1, &.{.{
+        .path = long_path.items,
+        .relative_path = long_path.items[11..],
+        .name = "sfx_clip.wav",
+        .search_text = "sfx clip wav",
+        .duration_ms = 500,
+        .content_hash = 999,
+        .identity_kind = .full,
+        .hash_algorithm = .wyhash_size_le64_v1,
+        .file_size = 512,
+        .mtime_ns = 100,
+    }});
+    const row = (try db.inspectFile(long_path.items[11..])).?;
+
+    const row_id: c_int = @intCast(row.id);
+
+    var required: u64 = 0;
+    // Size query returns -2 and reports exact byte length including NUL.
+    try std.testing.expectEqual(@as(c_int, -2), main_c.ws_file_path_v1(row_id, null, 0, &required));
+    try std.testing.expectEqual(@as(u64, long_path.items.len + 1), required);
+
+    // Too-small buffer also returns -2 and leaves required populated.
+    var small: [32]u8 = undefined;
+    try std.testing.expectEqual(@as(c_int, -2), main_c.ws_file_path_v1(row_id, &small, small.len, &required));
+    try std.testing.expectEqual(@as(u64, long_path.items.len + 1), required);
+
+    // Exact buffer copies the full NUL-terminated UTF-8 path.
+    const buf = try allocator.alloc(u8, @intCast(required));
+    defer allocator.free(buf);
+    try std.testing.expectEqual(@as(c_int, 1), main_c.ws_file_path_v1(row_id, buf.ptr, buf.len, &required));
+    try std.testing.expectEqualStrings(long_path.items, std.mem.sliceTo(buf, 0));
+
+    // Missing ID returns 0 and sets required to 0.
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_file_path_v1(999_999, buf.ptr, buf.len, &required));
+    try std.testing.expectEqual(@as(u64, 0), required);
+
+    // Invalid arguments return -1.
+    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_file_path_v1(0, buf.ptr, buf.len, &required));
+    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_file_path_v1(row_id, null, 16, &required));
+    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_file_path_v1(row_id, buf.ptr, buf.len, null));
+}
+
 test "OR splits plain words into bounded alternatives" {
     const two = search.parseSearchQuery("rain roof OR door creak >1s");
     try std.testing.expectEqual(@as(usize, 2), two.alternativeCount());

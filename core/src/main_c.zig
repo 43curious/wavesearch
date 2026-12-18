@@ -61,7 +61,7 @@ pub export fn ws_capabilities() u64 {
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
         c.WS_CAP_EXTERNAL_SEMANTIC | c.WS_CAP_CLAP |
-        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN;
+        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -380,6 +380,23 @@ pub export fn ws_file_lookup_path_v1(path: ?[*:0]const u8, out: ?*WSResult) c_in
     if (path == null or out == null) return fail("InvalidArgument");
     const row = (db.lookupFile(0, std.mem.span(path.?)) catch |err| return failErr(err)) orelse return 0;
     search.copyResult(&row, out.?);
+    return 1;
+}
+
+pub export fn ws_file_path_v1(file_id: c_int, out_buf: ?[*]u8, capacity: u64, out_required: ?*u64) c_int {
+    const required_out = out_required orelse return fail("InvalidArgument");
+    if (file_id <= 0 or (capacity > 0 and out_buf == null)) return fail("InvalidArgument");
+    const path = (db.filePath(allocator, file_id) catch |err| return failErr(err)) orelse {
+        required_out.* = 0;
+        return 0;
+    };
+    defer allocator.free(path);
+    const needed: u64 = @as(u64, path.len) + 1;
+    required_out.* = needed;
+    if (capacity < needed) return -2;
+    const dst = out_buf orelse return fail("InvalidArgument");
+    @memcpy(dst[0..path.len], path);
+    dst[path.len] = 0;
     return 1;
 }
 

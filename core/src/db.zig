@@ -902,6 +902,19 @@ pub fn lookupFile(id: i32, path: ?[]const u8) !?Candidate {
     return try candidateAt(stmt);
 }
 
+/// Copies the full stored path for `id` without fixed-buffer truncation.
+pub fn filePath(allocator: std.mem.Allocator, id: i32) !?[]u8 {
+    lock();
+    defer mutex.unlock();
+    const stmt = try prepareLocked("SELECT path FROM files WHERE id=?");
+    defer _ = c.sqlite3_finalize(stmt);
+    try bindInt(stmt, 1, id);
+    const rc = c.sqlite3_step(stmt);
+    if (rc == c.SQLITE_DONE) return null;
+    if (rc != c.SQLITE_ROW) return error.StepFailed;
+    return try allocator.dupe(u8, columnSlice(stmt, 0));
+}
+
 /// Establish a full-byte move proof during admitted background analysis, without
 /// holding SQLite's metadata mutex during I/O or changing the public hash policy.
 pub fn captureMoveIdentity(file_id: i32, expected_hash: i64, cancel: @import("cancellation.zig").Token) !void {

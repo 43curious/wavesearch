@@ -30,6 +30,7 @@ extern "C" {
 #define WS_CAP_REFINEMENT_POLICY (UINT64_C(1) << 15)
 #define WS_CAP_CORE_FORMATS      (UINT64_C(1) << 16)
 #define WS_CAP_PARALLEL_SCAN     (UINT64_C(1) << 17)
+#define WS_CAP_LONG_PATHS        (UINT64_C(1) << 18)
 // Allocation-free, thread-safe, valid before init and after deinit. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -485,6 +486,15 @@ int ws_file_metadata_v1(int file_id, WSFileMetadata *out);
 // found, 0 when absent, -1 on error; out is unchanged when absent or on error.
 int ws_file_lookup_v1(int file_id, WSResult *out);
 int ws_file_lookup_path_v1(const char *path, WSResult *out);
+
+// WS_CAP_LONG_PATHS: copy the full NUL-terminated UTF-8 path for file_id
+// without the 1024-byte WSResult truncation limit. Sets *out_required to the
+// byte length including the trailing NUL when found (0 when absent).
+// Call with out_buf=NULL, capacity=0 to query the required length.
+// Returns 1 when copied, 0 when absent, -2 when capacity < *out_required
+// (*out_required is still populated), or -1 on error.
+int ws_file_path_v1(int file_id, char *out_buf, uint64_t capacity,
+                    uint64_t *out_required);
 
 // Generate/resume robust WAV acoustic fingerprints. max_files=0 means all.
 WS_SUPERSEDED("ws_acoustic_index_pending_v2")

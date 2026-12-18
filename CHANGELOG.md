@@ -8,6 +8,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Non-truncating length-bearing path lookup C API (`WS_CAP_LONG_PATHS`:
+  `ws_file_path_v1`) so hosts can retrieve full UTF-8 paths exceeding the
+  1024-byte `WSResult` field limit (#39).
 - `WSWaveformAnalyzerConfig` now accepts additive speaker-layout flags
   (`WS_WAVEFORM_ANALYZE_CHANNEL_MASK` with `WS_SPEAKER_*` bitmask in
   `reserved[0]`, or `WS_WAVEFORM_ANALYZE_UNKNOWN_LAYOUT` for uniform 1.0
