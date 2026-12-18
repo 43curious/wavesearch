@@ -309,6 +309,11 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Subtree rescans (`ws_index_subtrees_v1`) now verify candidate move-digest
+  uniqueness against the whole library's committed `file_move_identities` via
+  `idx_selects_sha`, so an identical source outside the rescanned directories
+  declines ambiguous ID transfer just like a full scan (#52).
+
 - Unicode phrase/exclusion checks, trigram query generation, and short-typo
   lookup now fold Latin case and diacritics (matching FTS5 `unicode61
   remove_diacritics 1`, including composed/decomposed forms and `ñ`/`Ñ` → `n`)

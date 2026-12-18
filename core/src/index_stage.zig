@@ -290,8 +290,13 @@ pub const IndexStage = struct {
         _ = c.sqlite3_reset(probe);
         if (!possible) return;
         try self.ensureMoveIndexes();
-        const moves = try prepareOn(self.handle, "SELECT o.file_id,s.relative_path,s.path,s.name,s.search_text,s.duration_ms,s.mtime_ns,s.content_hash,o.content_hash FROM old_files o JOIN scanned s ON s.sha256=o.sha256 AND s.file_size=o.file_size WHERE o.seen=0 AND o.sha256 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM old_files p WHERE p.relative_path=s.relative_path) AND (SELECT COUNT(*) FROM old_files d WHERE d.sha256=o.sha256)=1 AND (SELECT COUNT(*) FROM scanned d WHERE d.sha256=s.sha256)=1 ORDER BY o.relative_path");
+        const moves = try prepareOn(self.handle, "SELECT o.file_id,s.relative_path,s.path,s.name,s.search_text,s.duration_ms,s.mtime_ns,s.content_hash,o.content_hash,o.sha256 FROM old_files o JOIN scanned s ON s.sha256=o.sha256 AND s.file_size=o.file_size WHERE o.seen=0 AND o.sha256 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM old_files p WHERE p.relative_path=s.relative_path) AND (SELECT COUNT(*) FROM old_files d WHERE d.sha256=o.sha256)=1 AND (SELECT COUNT(*) FROM scanned d WHERE d.sha256=s.sha256)=1 ORDER BY o.relative_path");
         defer _ = c.sqlite3_finalize(moves);
+        // Subtree scans stage only changed directories into `old_files`, so
+        // check uniqueness against the whole library's committed proofs via
+        // `idx_selects_sha` before transferring any ID.
+        const library_matches = try prepareOn(live, "SELECT COUNT(*) FROM file_move_identities m JOIN files f ON f.id=m.file_id WHERE m.sha256=?1 AND f.folder_id=?2");
+        defer _ = c.sqlite3_finalize(library_matches);
         const move = try prepareOn(live, "UPDATE files SET relative_path=?,path=?,name=?,search_text=?,duration_ms=?,mtime_ns=?,content_hash=? WHERE id=?");
         defer _ = c.sqlite3_finalize(move);
         const observed = try prepareOn(self.handle, "UPDATE old_files SET seen=4 WHERE file_id=?");
@@ -301,6 +306,12 @@ pub const IndexStage = struct {
             const rc = c.sqlite3_step(moves);
             if (rc == c.SQLITE_DONE) break;
             if (rc != c.SQLITE_ROW) return error.StageReadFailed;
+            const digest = db.columnDigest(moves, 9) orelse continue;
+            _ = c.sqlite3_reset(library_matches);
+            try bindOptionalDigest(library_matches, 1, digest);
+            try bindInt(library_matches, 2, self.folder_id);
+            if (c.sqlite3_step(library_matches) != c.SQLITE_ROW) return error.StepFailed;
+            if (c.sqlite3_column_int64(library_matches, 0) != 1) continue;
             const id = c.sqlite3_column_int64(moves, 0);
             const mtime = c.sqlite3_column_int64(moves, 6);
             const hash = c.sqlite3_column_int64(moves, 7);

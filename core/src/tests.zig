@@ -1630,6 +1630,56 @@ test "single-insert publication, subtree-scoped staging, and root-unchanged rete
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
 }
 
+test "subtree rescan checks whole-library move digest uniqueness (#52)" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try openFixture(&fixture);
+
+    try fixture.tmp.dir.createDirPath(io, "lib1/Doors");
+    try fixture.tmp.dir.createDirPath(io, "lib1/Backup");
+    try fixture.tmp.dir.createDirPath(io, "lib2/Other");
+    try writeWav(fixture.tmp.dir, "lib1/Doors/slam.wav", 4000, 16000);
+    try writeWav(fixture.tmp.dir, "lib1/Backup/slam.wav", 4000, 16000);
+    try writeWav(fixture.tmp.dir, "lib1/Doors/unique.wav", 6000, 16000);
+    // Identical bytes in an unrelated library must NOT block a unique rename in lib1.
+    try writeWav(fixture.tmp.dir, "lib2/Other/unique.wav", 6000, 16000);
+
+    const root1 = try std.fs.path.join(allocator, &.{ fixture.root, "lib1" });
+    defer allocator.free(root1);
+    const root2 = try std.fs.path.join(allocator, &.{ fixture.root, "lib2" });
+    defer allocator.free(root2);
+
+    try search.indexFolderWithOptions(allocator, 1, root1, .{});
+    try search.indexFolderWithOptions(allocator, 2, root2, .{});
+
+    const doors_slam = (try db.inspectFile("Doors/slam.wav")).?;
+    const backup_slam = (try db.inspectFile("Backup/slam.wav")).?;
+    const doors_uniq = (try db.inspectFile("Doors/unique.wav")).?;
+
+    // Rename both files inside Doors/ and rescan only Doors/.
+    try fixture.tmp.dir.rename("lib1/Doors/slam.wav", fixture.tmp.dir, "lib1/Doors/slam_moved.wav", io);
+    try fixture.tmp.dir.rename("lib1/Doors/unique.wav", fixture.tmp.dir, "lib1/Doors/unique_moved.wav", io);
+    try search.indexFolderWithOptions(allocator, 1, root1, .{ .subtrees = &.{"Doors"} });
+
+    // Ambiguous duplicate (identical copy in unscanned Backup/) declines ID transfer.
+    const moved_slam = (try db.inspectFile("Doors/slam_moved.wav")).?;
+    try std.testing.expect(moved_slam.id != doors_slam.id);
+    try std.testing.expectEqual(backup_slam.id, (try db.inspectFile("Backup/slam.wav")).?.id);
+    try std.testing.expect(try db.inspectFile("Doors/slam.wav") == null);
+
+    // Unique proof inside lib1 preserves ID even though lib2 has identical bytes.
+    const moved_uniq = (try db.inspectFile("Doors/unique_moved.wav")).?;
+    try std.testing.expectEqual(doors_uniq.id, moved_uniq.id);
+    try std.testing.expect(try db.inspectFile("Doors/unique.wav") == null);
+
+    // Copying a file while its original remains gets a fresh ID.
+    try writeWav(fixture.tmp.dir, "lib1/Doors/unique_copy.wav", 6000, 16000);
+    try search.indexFolderWithOptions(allocator, 1, root1, .{ .subtrees = &.{"Doors"} });
+    const copied = (try db.inspectFile("Doors/unique_copy.wav")).?;
+    try std.testing.expect(copied.id != moved_uniq.id);
+    try std.testing.expectEqual(moved_uniq.id, (try db.inspectFile("Doors/unique_moved.wav")).?.id);
+}
+
 test "OR splits plain words into bounded alternatives" {
     const two = search.parseSearchQuery("rain roof OR door creak >1s");
     try std.testing.expectEqual(@as(usize, 2), two.alternativeCount());

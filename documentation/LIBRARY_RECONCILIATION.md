@@ -88,22 +88,25 @@ escalate to a complete walk:
 A scan deferred for foreground work keeps its directories and merges them
 with later hints; a complete request absorbs them.
 
-The core stages the library's complete previous snapshot as before, then marks
-every file outside the subtrees as observed unchanged. Publication uses the same
-transaction, root identity check, and move rules: a moved file keeps its ID
-when its old and new paths are both rescanned and its proof is unique across
-the whole library. A source outside the rescanned directories is retained,
-so its copy gets a fresh ID. Each path component must be listed with exactly
-the given bytes as a real directory. Symbolic links are not followed, and a
-differently spelled name that a case- or normalization-insensitive volume
+The core stages only the affected directory ranges into `old_files` via
+`idx_files_folder_relative`, leaving rows outside those subtrees untouched in
+SQLite. Publication uses the same revision-guarded transaction, root identity
+check, and move rules: before transferring an ID, each candidate digest is also
+checked against the whole library's committed `file_move_identities` via
+`idx_selects_sha`, so an identical source outside the rescanned directories
+still declines ambiguous ID transfer just like a full scan. A unique proven
+rename inside the rescanned directories preserves its ID, while a copy whose
+original remains gets a fresh ID. Each path component must be listed with
+exactly the given bytes as a real directory. Symbolic links are not followed,
+and a differently spelled name that a case- or normalization-insensitive volume
 would open counts as absent, so staged paths cannot diverge from indexed ones.
 An absent directory removes its indexed files. Deep Re-index and manual
 Re-index always walk the whole root.
 
-Filesystem open/stat work is proportional to the rescanned directories. The
-staging copy and publication still visit every indexed row of the library in
-SQLite; that cost was not separately measured. A real FSEvents probe of the
-directory events this relies on is in the
+Filesystem open/stat work and staging copies are proportional to the rescanned
+directories, and move-digest uniqueness uses an indexed lookup per candidate
+move rather than scanning the library. A real FSEvents probe of the directory
+events this relies on is in the
 [validation records](history/LIBRARY_RECONCILIATION_RECORDS.md).
 
 The host persists a volume UUID when available and checks it before scanning;
