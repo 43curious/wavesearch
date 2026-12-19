@@ -373,11 +373,15 @@ final class BackgroundRefinementCoordinator {
             return 0
         }
 
-        let path = withUnsafeBytes(of: claimed.path) {
+        let claimedPath = withUnsafeBytes(of: claimed.path) {
             String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
         }
-        let pathExists = await Task.detached(priority: .background) {
-            FileManager.default.fileExists(atPath: path)
+        let pathCapacity = MemoryLayout.size(ofValue: claimed.path) - 1
+        let (path, pathExists) = await Task.detached(priority: .background) { () -> (String, Bool) in
+            let resolved = claimedPath.utf8.count >= pathCapacity
+                ? (SearchRequest.fullPath(for: claimed.file_id) ?? claimedPath)
+                : claimedPath
+            return (resolved, FileManager.default.fileExists(atPath: resolved))
         }.value
         guard isRunning, !Task.isCancelled else {
             await release(claimed)

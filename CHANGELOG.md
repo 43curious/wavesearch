@@ -104,6 +104,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Added `ws_file_path_v1` long-path resolution for background waveform work
+  claims in `BackgroundRefinementCoordinator` (#39).
 - Updated `LibraryRecovery.prepareRecoveredCopy` to use the opaque `WSEngine`
   handle, completing the macOS host migration off global `ws_init`/`ws_deinit`
   (#39).
