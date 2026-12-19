@@ -70,6 +70,7 @@ struct AppStoreLifecycleCheck {
             return
         }
         try savedPreferencesRemainCompatible()
+        await stateSliceIsolationChecks()
         try await appearancePreferencesPersistAndRefresh()
         await registryDrainsUncooperativeWork()
         await startupIsAsyncAndIdempotent()
@@ -94,6 +95,34 @@ struct AppStoreLifecycleCheck {
         try await refinementProgressesBeforeWaveformBacklogDrains()
         try await waveformDragExportsRealSelectionURL()
         print("PASS: library lifecycle (startup, removal, shutdown, blocked work, availability, preferences)")
+    }
+
+    @MainActor private static func stateSliceIsolationChecks() async {
+        let store = AppStore(storageDirectory: URL(fileURLWithPath: NSTemporaryDirectory()),
+                             backend: fakeBackend(Events()), preferences: preferences,
+                             startsRefinement: false, watchesLibraries: false)
+        var storeChanges = 0
+        var selectsChanges = 0
+        var recoveryChanges = 0
+        var settingsChanges = 0
+        let c1 = store.objectWillChange.sink { _ in storeChanges += 1 }
+        let c2 = store.selects.objectWillChange.sink { _ in selectsChanges += 1 }
+        let c3 = store.recovery.objectWillChange.sink { _ in recoveryChanges += 1 }
+        let c4 = store.settings.objectWillChange.sink { _ in settingsChanges += 1 }
+        defer { _ = (c1, c2, c3, c4) }
+
+        store.showsSelects = true
+        store.selects.status = "Saved"
+        store.recovery.status = "OK"
+        store.setKeepsLibrariesUpdated(false)
+        store.setRefinementMode(.complete)
+
+        precondition(storeChanges == 0, "Mutating selects/recovery/settings slices must not invalidate AppStore")
+        precondition(selectsChanges >= 2, "SelectsState must publish its own mutations")
+        precondition(recoveryChanges >= 1, "RecoveryState must publish its own mutations")
+        precondition(settingsChanges >= 2, "SettingsState must publish its own mutations")
+        await store.shutdown()
+        print("PASS: AppStore state slices isolate selects, recovery and settings mutations")
     }
 
     private static func fakeBackend(_ events: Events) -> LibraryBackend {

@@ -152,7 +152,8 @@ private enum LatestRequestWorkerCheck {
             operation: { await gate.run($0) },
             onActivityChange: { observed.activity.append($0) }
         )
-        weak var weakWorker = worker
+        final class WeakRef { weak var value: AnyObject?; init(_ v: AnyObject?) { value = v } }
+        let weakWorker = WeakRef(worker)
         worker!.submit("A") { output in
             observed.outputs.append(output)
             worker!.submit("B") { observed.outputs.append($0) }
@@ -171,7 +172,7 @@ private enum LatestRequestWorkerCheck {
         precondition(starts == ["A", "C"])
         precondition(maximum == 1)
         worker = nil
-        precondition(weakWorker == nil, "Finished task must not retain its worker")
+        precondition(weakWorker.value == nil, "Finished task must not retain its worker")
     }
 
     private static func activityReentrancy() async {

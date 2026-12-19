@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Added an `AppStore` state-slice redraw-isolation check in
+  `AppStoreLifecycleCheck.swift` and eliminated the Swift `weak var` compiler
+  warning in `LatestRequestWorkerCheck.swift` (#72, #48).
 - Added a `ws_file_path_v1` long-path fallback in macOS `SearchRequest` so
   results and indexed example lookups retrieve full paths exceeding the
   1024-byte `WSResult.path` ceiling without truncation (#39).
