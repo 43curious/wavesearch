@@ -96,11 +96,14 @@ nonisolated final class SearchRequest: @unchecked Sendable {
                 if status == 0 {
                     return SearchOutcome(error: String(localized: "This sound is no longer in the catalog. Refresh the list and try again."))
                 }
-                guard status == 1 else {
+                if status == 1 {
+                    url = file(row).url
+                } else if let full = fullPath(for: id) {
+                    url = URL(fileURLWithPath: full)
+                } else {
                     exampleLogger.error("Example lookup failed: \(ifBackendError() ?? "Core lookup failed", privacy: .private)")
                     return SearchOutcome(error: String(localized: "Search failed"))
                 }
-                url = file(row).url
                 // Reuse stored fingerprint and/or active embedding without reading source audio.
                 var storedRaw = [WSExampleResult](repeating: WSExampleResult(), count: 200)
                 for index in storedRaw.indices { storedRaw[index].struct_size = UInt32(MemoryLayout<WSExampleResult>.size) }
@@ -208,10 +211,27 @@ nonisolated final class SearchRequest: @unchecked Sendable {
         return SearchOutcome(error: String(localized: "Could not use \(url.lastPathComponent) as a search example. Make sure it opens or choose another audio file."))
     }
 
+    static func fullPath(for fileID: Int32) -> String? {
+        var required: UInt64 = 0
+        guard ws_file_path_v1(fileID, nil, 0, &required) == -2,
+              required > 1, required <= 64 * 1024 else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(required))
+        let copied = buffer.withUnsafeMutableBufferPointer {
+            ws_file_path_v1(fileID, $0.baseAddress, required, &required)
+        }
+        guard copied == 1 else { return nil }
+        return buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+    }
+
     static func file(_ result: WSResult, group: Int64 = 0) -> SoundFile {
-        SoundFile(
+        var path = withUnsafeBytes(of: result.path) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
+        if path.utf8.count >= MemoryLayout.size(ofValue: result.path) - 1,
+           let full = fullPath(for: result.file_id) {
+            path = full
+        }
+        return SoundFile(
             id: Int(result.file_id), folderId: Int(result.folder_id),
-            path: withUnsafeBytes(of: result.path) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) },
+            path: path,
             name: withUnsafeBytes(of: result.name) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) },
             durationMs: Int(result.duration_ms), contentHash: result.content_hash, acousticGroupId: group
         )

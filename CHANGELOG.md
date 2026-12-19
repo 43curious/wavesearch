@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Added a `ws_file_path_v1` long-path fallback in macOS `SearchRequest` so
+  results and indexed example lookups retrieve full paths exceeding the
+  1024-byte `WSResult.path` ceiling without truncation (#39).
 - Expanded the curated symmetric English/Spanish lexical sound vocabulary in
   `core/src/sound_vocabulary.zig` (adding concrete SFX groups such as
   thunder/trueno, fire/fuego, water/agua, glass/vidrio, bird/pájaro, dog/perro,
