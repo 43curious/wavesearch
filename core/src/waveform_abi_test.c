@@ -124,5 +124,25 @@ int main(void) {
     if (!(peaks[0].minimum <= -0.99f && peaks[2].maximum >= 0.99f)) return 8;
 
     ws_waveform_result_destroy(result);
+
+    uint64_t caps = ws_capabilities();
+    if ((caps & WS_CAP_LONG_PATHS) == 0 || (caps & WS_CAP_ENGINE_HANDLE) == 0) return 9;
+
+    WSEngine *engine = ws_engine_create_v1();
+    if (!engine) return 10;
+    if (ws_engine_close_v1(engine) != 0) return 11;
+    ws_engine_destroy_v1(engine);
+    ws_engine_destroy_v1(NULL);
+
+    WSRefinementSchedule *sched = ws_refinement_schedule_create_v1();
+    if (!sched) return 12;
+    uint32_t all_q = WS_REFINEMENT_QUEUE_WAVEFORM | WS_REFINEMENT_QUEUE_ACOUSTIC | WS_REFINEMENT_QUEUE_SEMANTIC;
+    if (ws_refinement_schedule_next_v1(sched, all_q, 1000) != WS_REFINEMENT_QUEUE_WAVEFORM) return 13;
+    ws_refinement_schedule_defer_v1(sched, WS_REFINEMENT_QUEUE_ACOUSTIC, 5000);
+    if (ws_refinement_schedule_deferred_mask_v1(sched, 2000) != WS_REFINEMENT_QUEUE_ACOUSTIC) return 14;
+    ws_refinement_schedule_reset_v1(sched, 0);
+    if (ws_refinement_schedule_deferred_mask_v1(sched, 2000) != 0) return 15;
+    ws_refinement_schedule_destroy_v1(sched);
+    ws_refinement_schedule_destroy_v1(NULL);
     return 0;
 }

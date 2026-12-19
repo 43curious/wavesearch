@@ -41,7 +41,8 @@ source files. `WS_CAP_SUBTREE_SCAN` adds `ws_index_subtrees_v1`, which rescans
 only given relative directories and publishes like `ws_index_folder_ex`; see
 [subtree rescans](LIBRARY_RECONCILIATION.md#subtree-rescans).
 `WS_CAP_REFINEMENT_POLICY` adds `ws_refinement_policy_evaluate_v1`,
-`ws_refinement_estimator_*` throughput tracking, and the unified
+`ws_refinement_estimator_*` throughput tracking, `ws_refinement_schedule_*_v1`
+monotonic queue deferral/backoff scheduling, and the unified
 `ws_refinement_status_v1` snapshot. `WS_CAP_CORE_FORMATS` adds
 `ws_core_decodes_path`, which tells hosts whether the core decodes a file
 itself or needs host-decoded PCM, from the core's single format table
@@ -50,7 +51,13 @@ itself or needs host-decoded PCM, from the core's single format table
 four worker threads open, read metadata from and hash changed files while the
 calling thread walks and stages, and publication is unchanged. Hosts set it
 only for storage that serves concurrent reads well; the macOS app uses it for
-internal volumes on Apple silicon.
+internal volumes on Apple silicon. `WS_CAP_LONG_PATHS` adds `ws_file_path_v1`,
+which copies a file's full UTF-8 path without the 1024-byte `WSResult.path`
+limit (call with `out_buf = NULL, capacity = 0` to query the required length).
+`WS_CAP_ENGINE_HANDLE` adds the opaque `WSEngine` lifecycle handle
+(`ws_engine_create_v1`, `ws_engine_open_v1`, `ws_engine_close_v1`,
+`ws_engine_destroy_v1`), enforcing single-active-catalog exclusivity while
+preserving ABI-1 compatibility.
 
 Additive functions and capability bits retain the ABI version. Existing function
 signatures, struct layouts, capability-bit assignments and ownership semantics

@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Documented `WS_CAP_LONG_PATHS`, `WS_CAP_ENGINE_HANDLE`, and
+  `ws_refinement_schedule_*_v1` in `documentation/C_API.md` and added C ABI
+  smoke coverage in `core/src/waveform_abi_test.c` (#39).
 - Backed macOS `RefinementSchedule` and `BackgroundRefinementCoordinator`
   queue backoff/deferrals with the core `ws_refinement_schedule_*` monotonic
   scheduler instead of per-queue `Date` timers (#39).
