@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Updated `LibraryRecovery.prepareRecoveredCopy` to use the opaque `WSEngine`
+  handle, completing the macOS host migration off global `ws_init`/`ws_deinit`
+  (#39).
 - Aligned missing Spanish singular/plural SFX prompt entries in
   `core/src/spanish_prompts.zig` (`aplauso`, `risas`, `gritos`, `sirenas`,
   `trenes`, `llama`/`llamas`, `explosiones`, `alarmas`, `ambientes`, `subidas`,

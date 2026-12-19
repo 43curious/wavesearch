@@ -112,8 +112,9 @@ nonisolated enum LibraryRecovery {
 
     private static func prepareRecoveredCopy(source: URL, staging: URL, candidate: URL) throws {
         let work = staging.appendingPathComponent("work.sqlite")
-        guard work.path.withCString({ ws_init($0) }) == 0 else { throw backendFailure(String(localized: "Could not open recovery workspace")) }
-        defer { ws_deinit() }
+        guard let engine = ws_engine_create_v1() else { throw backendFailure(String(localized: "Could not open recovery workspace")) }
+        defer { ws_engine_destroy_v1(engine) }
+        guard work.path.withCString({ ws_engine_open_v1(engine, $0) }) == 0 else { throw backendFailure(String(localized: "Could not open recovery workspace")) }
         try restore(at: source)
         _ = try checkIntegrity()
         guard candidate.path.withCString({ ws_backup_create($0) }) == 0 else { throw backendFailure(String(localized: "Could not prepare recovered catalog")) }
