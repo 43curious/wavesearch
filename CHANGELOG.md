@@ -104,6 +104,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Added `ws_file_path_v1` long-path fallback for post-scan favourite move
+  resolution in macOS `LibraryBackend.scan` (#39).
 - Updated macOS `LibraryBackend.live` to open and close the catalog through the
   opaque `WSEngine` lifecycle handle (`ws_engine_create_v1`,
   `ws_engine_open_v1`, `ws_engine_destroy_v1`) (#39).

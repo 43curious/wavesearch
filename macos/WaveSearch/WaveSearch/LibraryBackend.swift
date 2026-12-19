@@ -99,9 +99,13 @@ nonisolated struct LibraryBackend: Sendable {
         guard code == 0, count >= 0 else { return result }
         for (oldPath, fileID) in references {
             var row = WSResult()
-            if ws_file_lookup_v1(fileID, &row) == 1, row.folder_id == id {
+            let lookup = ws_file_lookup_v1(fileID, &row)
+            if lookup == 1, row.folder_id == id {
                 let current = SearchRequest.file(row)
                 if current.path != oldPath { result.favouriteMoves[oldPath] = current.path }
+            } else if lookup < 0, let currentPath = SearchRequest.fullPath(for: fileID),
+                      currentPath != oldPath {
+                result.favouriteMoves[oldPath] = currentPath
             }
         }
         if let selectedID {
