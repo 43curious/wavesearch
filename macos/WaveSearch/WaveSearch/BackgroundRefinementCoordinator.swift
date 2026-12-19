@@ -31,10 +31,7 @@ final class BackgroundRefinementCoordinator {
     private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
     private var schedule = RefinementSchedule()
     private var estimator = RefinementEstimator()
-    private var waveformDeferredUntil = Date.distantPast
     private var consecutiveMissingWaveforms = 0
-    private var acousticDeferredUntil = Date.distantPast
-    private var semanticDeferredUntil = Date.distantPast
     private var acousticNoProgressFolders: Set<Int32> = []
     private var semanticNoProgressFolders: Set<Int32> = []
     private var semanticLoadAttempted = false
@@ -99,7 +96,7 @@ final class BackgroundRefinementCoordinator {
         lastModelProbe = .distantPast
         lastError = nil
         cachedSnapshot = nil
-        semanticDeferredUntil = .distantPast
+        schedule.resetDeferrals(.semantic)
         semanticNoProgressFolders.removeAll()
         startWorkerIfNeeded()
     }
@@ -284,21 +281,19 @@ final class BackgroundRefinementCoordinator {
     }
 
     private func chooseQueue(snapshot: RefinementSnapshot) -> RefinementQueue? {
-        let now = Date()
-        let waveformPending = snapshot.waveformPending > 0 && now >= waveformDeferredUntil
-        let acousticPending = snapshot.acousticPending > 0 && now >= acousticDeferredUntil
+        let waveformPending = snapshot.waveformPending > 0
+        let acousticPending = snapshot.acousticPending > 0
         let semanticPending = (snapshot.semanticPending > 0 || !snapshot.semanticAvailable)
             && semanticCanBeConfigured
             && (!semanticLoadAttempted || snapshot.semanticAvailable)
-            && now >= semanticDeferredUntil
         return schedule.next(waveform: waveformPending, acoustic: acousticPending, semantic: semanticPending)
     }
 
     private func hasDeferredPendingWork(_ snapshot: RefinementSnapshot) -> Bool {
-        let now = Date()
-        return (snapshot.waveformPending > 0 && now < waveformDeferredUntil)
-            || (snapshot.acousticPending > 0 && now < acousticDeferredUntil)
-            || (snapshot.semanticPending > 0 && semanticCanBeConfigured && now < semanticDeferredUntil)
+        let deferred = schedule.deferredQueues()
+        return (snapshot.waveformPending > 0 && deferred.contains(.waveform))
+            || (snapshot.acousticPending > 0 && deferred.contains(.acoustic))
+            || (snapshot.semanticPending > 0 && semanticCanBeConfigured && deferred.contains(.semantic))
     }
 
     private func probeSemanticAvailabilityIfNeeded() async {
@@ -370,7 +365,7 @@ final class BackgroundRefinementCoordinator {
             return ws_waveform_work_claim_v2(&item) == 1 ? item : nil
         }.value
         guard let claimed else {
-            waveformDeferredUntil = Date().addingTimeInterval(1)
+            schedule.deferQueue(.waveform, forSeconds: 1)
             return 0
         }
         if Task.isCancelled {
@@ -393,7 +388,7 @@ final class BackgroundRefinementCoordinator {
             consecutiveMissingWaveforms += 1
             if consecutiveMissingWaveforms >= 8 {
                 consecutiveMissingWaveforms = 0
-                waveformDeferredUntil = Date().addingTimeInterval(30)
+                schedule.deferQueue(.waveform, forSeconds: 30)
             }
             return 0
         }
@@ -486,7 +481,7 @@ final class BackgroundRefinementCoordinator {
                 // drained so an offline library cannot leave groups hidden.
                 _ = await Task.detached(priority: .background) { ws_acoustic_flush_groups_v1() }.value
                 acousticNoProgressFolders.removeAll()
-                acousticDeferredUntil = Date().addingTimeInterval(30)
+                schedule.deferQueue(.acoustic, forSeconds: 30)
             }
         }
         // One-file calls can also resolve a terminal failure without a ready result.
@@ -519,7 +514,7 @@ final class BackgroundRefinementCoordinator {
             semanticNoProgressFolders.insert(folderID)
             if Set(folderIDs).isSubset(of: semanticNoProgressFolders) {
                 semanticNoProgressFolders.removeAll()
-                semanticDeferredUntil = Date().addingTimeInterval(30)
+                schedule.deferQueue(.semantic, forSeconds: 30)
             }
         }
         // One-file calls can also resolve a terminal failure without a ready result.
@@ -584,20 +579,15 @@ final class BackgroundRefinementCoordinator {
     private func publish(_ value: RefinementSnapshot) {
         var snapshot = value
         snapshot.estimates = estimator.estimates
-        let now = Date()
-        if now < waveformDeferredUntil { snapshot.deferredQueues.insert(.waveform) }
-        if now < acousticDeferredUntil { snapshot.deferredQueues.insert(.acoustic) }
-        if now < semanticDeferredUntil { snapshot.deferredQueues.insert(.semantic) }
+        snapshot.deferredQueues = schedule.deferredQueues()
         snapshotHandler?(snapshot)
     }
 
     private func resetUnavailableBackoff() {
         guard isRunning else { return }
         lastModelProbe = .distantPast
-        waveformDeferredUntil = .distantPast
+        schedule.resetDeferrals()
         consecutiveMissingWaveforms = 0
-        acousticDeferredUntil = .distantPast
-        semanticDeferredUntil = .distantPast
         acousticNoProgressFolders.removeAll()
         semanticNoProgressFolders.removeAll()
         if !semanticLoadedByCoordinator { semanticLoadAttempted = false }

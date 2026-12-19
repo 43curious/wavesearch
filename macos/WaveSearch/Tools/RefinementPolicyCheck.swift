@@ -49,7 +49,7 @@ enum RefinementPolicyCheck {
 
         let invalid = RefinementMode(rawValue: "not-a-mode") ?? .balanced
         precondition(invalid == .balanced)
-        var schedule = RefinementSchedule()
+        let schedule = RefinementSchedule()
         let folders: [Int32] = [10, 20]
         var visited: [RefinementQueue: [Int32]] = [:]
         // Interleaving producers must not partition two folders between them.
@@ -65,12 +65,21 @@ enum RefinementPolicyCheck {
         // Exercise the actual C bridge with one unavailable optional producer.
         var acousticTurns = 0
         for _ in 0..<12 {
-            let queue = schedule.next(waveform: true, acoustic: true, semantic: false)
+            let queue = schedule.next(waveform: true, acoustic: true, semantic: false, nowMs: 1_000)
             precondition(queue != nil && queue != .semantic)
             if queue == .acoustic { acousticTurns += 1 }
         }
         precondition(acousticTurns >= 3)
-        precondition(schedule.next(waveform: false, acoustic: false, semantic: false) == nil)
+        precondition(schedule.next(waveform: false, acoustic: false, semantic: false, nowMs: 1_000) == nil)
+        // Verify monotonic per-queue deferrals and resets via libwavesearch.
+        schedule.deferQueue(.acoustic, forSeconds: 30, nowMs: 1_000)
+        precondition(schedule.deferredQueues(nowMs: 10_000) == [.acoustic])
+        precondition(schedule.isDeferred(.acoustic, nowMs: 10_000))
+        precondition(schedule.next(waveform: false, acoustic: true, semantic: false, nowMs: 10_000) == nil)
+        precondition(schedule.next(waveform: false, acoustic: true, semantic: false, nowMs: 31_000) == .acoustic)
+        schedule.deferQueue(.semantic, forSeconds: 10, nowMs: 40_000)
+        schedule.resetDeferrals(.semantic)
+        precondition(schedule.deferredQueues(nowMs: 41_000).isEmpty)
         let estimator = RefinementEstimator()
         estimator.record(.waveform, items: 1, seconds: 2)
         estimator.record(.waveform, items: 1, seconds: 4)

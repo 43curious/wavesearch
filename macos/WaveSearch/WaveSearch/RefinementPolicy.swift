@@ -50,15 +50,21 @@ nonisolated enum RefinementQueue: String, Sendable {
     }
 }
 
-nonisolated struct RefinementSchedule {
-    private var cursor: UInt32 = 0
+nonisolated final class RefinementSchedule {
+    private let handle = ws_refinement_schedule_create_v1()
     private var folderOffsets: [RefinementQueue: Int] = [:]
 
-    mutating func next(waveform: Bool, acoustic: Bool, semantic: Bool) -> RefinementQueue? {
+    deinit { ws_refinement_schedule_destroy_v1(handle) }
+
+    static func monotonicMs() -> Int64 {
+        Int64(ProcessInfo.processInfo.systemUptime * 1000)
+    }
+
+    func next(waveform: Bool, acoustic: Bool, semantic: Bool, nowMs: Int64 = RefinementSchedule.monotonicMs()) -> RefinementQueue? {
         let ready = (waveform ? RefinementQueue.waveform.coreQueue : 0)
             | (acoustic ? RefinementQueue.acoustic.coreQueue : 0)
             | (semantic ? RefinementQueue.semantic.coreQueue : 0)
-        switch ws_refinement_next_queue(&cursor, ready) {
+        switch ws_refinement_schedule_next_v1(handle, ready, nowMs) {
         case WS_REFINEMENT_QUEUE_WAVEFORM: return .waveform
         case WS_REFINEMENT_QUEUE_ACOUSTIC: return .acoustic
         case WS_REFINEMENT_QUEUE_SEMANTIC: return .semantic
@@ -66,8 +72,29 @@ nonisolated struct RefinementSchedule {
         }
     }
 
+    func deferQueue(_ queue: RefinementQueue, forSeconds seconds: Double, nowMs: Int64 = RefinementSchedule.monotonicMs()) {
+        ws_refinement_schedule_defer_v1(handle, queue.coreQueue, nowMs + Int64(seconds * 1000))
+    }
+
+    func deferredQueues(nowMs: Int64 = RefinementSchedule.monotonicMs()) -> Set<RefinementQueue> {
+        let mask = ws_refinement_schedule_deferred_mask_v1(handle, nowMs)
+        var result: Set<RefinementQueue> = []
+        if mask & WS_REFINEMENT_QUEUE_WAVEFORM != 0 { result.insert(.waveform) }
+        if mask & WS_REFINEMENT_QUEUE_ACOUSTIC != 0 { result.insert(.acoustic) }
+        if mask & WS_REFINEMENT_QUEUE_SEMANTIC != 0 { result.insert(.semantic) }
+        return result
+    }
+
+    func isDeferred(_ queue: RefinementQueue, nowMs: Int64 = RefinementSchedule.monotonicMs()) -> Bool {
+        (ws_refinement_schedule_deferred_mask_v1(handle, nowMs) & queue.coreQueue) != 0
+    }
+
+    func resetDeferrals(_ queue: RefinementQueue? = nil) {
+        ws_refinement_schedule_reset_v1(handle, queue?.coreQueue ?? 0)
+    }
+
     /// Each producer visits every available folder independently.
-    mutating func nextFolder(for queue: RefinementQueue, from folders: [Int32]) -> Int32? {
+    func nextFolder(for queue: RefinementQueue, from folders: [Int32]) -> Int32? {
         guard !folders.isEmpty else { return nil }
         let offset = folderOffsets[queue, default: 0] % folders.count
         folderOffsets[queue] = (offset + 1) % folders.count

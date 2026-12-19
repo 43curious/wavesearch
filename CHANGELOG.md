@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Backed macOS `RefinementSchedule` and `BackgroundRefinementCoordinator`
+  queue backoff/deferrals with the core `ws_refinement_schedule_*` monotonic
+  scheduler instead of per-queue `Date` timers (#39).
 - Split `AppStore.swift` (from 1,455 to 478 lines) into focused domain
   extensions and observable state slices (`SelectsState` in
   `AppStore+Selects.swift`, `RecoveryState` in `AppStore+Recovery.swift`,
