@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Updated macOS `LibraryBackend.live` to open and close the catalog through the
+  opaque `WSEngine` lifecycle handle (`ws_engine_create_v1`,
+  `ws_engine_open_v1`, `ws_engine_destroy_v1`) (#39).
 - Added an `AppStore` state-slice redraw-isolation check in
   `AppStoreLifecycleCheck.swift` and eliminated the Swift `weak var` compiler
   warning in `LatestRequestWorkerCheck.swift` (#72, #48).

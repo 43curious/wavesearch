@@ -113,6 +113,29 @@ nonisolated struct LibraryBackend: Sendable {
         return result
     }
 
+    private final class LiveEngineBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var handle: OpaquePointer?
+
+        func open(_ path: String) -> Int32 {
+            lock.lock()
+            defer { lock.unlock() }
+            if handle == nil { handle = ws_engine_create_v1() }
+            guard let engine = handle else { return -1 }
+            return path.withCString { ws_engine_open_v1(engine, $0) }
+        }
+
+        func close() {
+            lock.lock()
+            let engine = handle
+            handle = nil
+            lock.unlock()
+            if let engine { ws_engine_destroy_v1(engine) }
+        }
+    }
+
+    private static let liveEngine = LiveEngineBox()
+
     static let live = LibraryBackend(
         open: { path, savedData in
             do {
@@ -123,7 +146,7 @@ nonisolated struct LibraryBackend: Sendable {
             } catch {
                 return .init(opened: false, error: error.localizedDescription)
             }
-            guard path.withCString({ ws_init($0) }) == 0 else {
+            guard liveEngine.open(path) == 0 else {
                 return .init(opened: false, error: ifBackendError() ?? String(localized: "Database initialization failed"))
             }
             let saved = savedData.flatMap { try? JSONDecoder().decode([LibraryFolder].self, from: $0) } ?? []
@@ -151,7 +174,7 @@ nonisolated struct LibraryBackend: Sendable {
             }
         },
         releaseScope: { $0.stopAccessingSecurityScopedResource() },
-        close: { ws_deinit() }
+        close: { liveEngine.close() }
     )
 
     private static func resolveAccess(_ original: LibraryFolder) -> LibraryAccess {
