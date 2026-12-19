@@ -104,6 +104,12 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Expanded the curated symmetric English/Spanish lexical sound vocabulary in
+  `core/src/sound_vocabulary.zig` (adding concrete SFX groups such as
+  thunder/trueno, fire/fuego, water/agua, glass/vidrio, bird/pájaro, dog/perro,
+  crowd/público, siren/sirena, bell/campana, clock/reloj, gunshot/disparo,
+  scream/grito, laugh/risa, applause/aplauso, car/coche, train/tren) while
+  keeping exact-match ordering and zero false positives (#12).
 - Documented `WS_CAP_LONG_PATHS`, `WS_CAP_ENGINE_HANDLE`, and
   `ws_refinement_schedule_*_v1` in `documentation/C_API.md` and added C ABI
   smoke coverage in `core/src/waveform_abi_test.c` (#39).

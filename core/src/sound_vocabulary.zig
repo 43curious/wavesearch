@@ -16,6 +16,22 @@ const groups = [_][]const []const u8{
     &.{ "door", "doors", "puerta", "puertas" },
     &.{ "bark", "barking", "ladrido", "ladridos" },
     &.{ "explosion", "explosions", "explosión", "explosiones" },
+    &.{ "thunder", "trueno", "truenos" },
+    &.{ "fire", "flame", "fuego", "llama", "llamas" },
+    &.{ "water", "agua" },
+    &.{ "glass", "vidrio", "cristal" },
+    &.{ "bird", "birds", "pájaro", "pájaros", "ave", "aves" },
+    &.{ "dog", "dogs", "perro", "perros" },
+    &.{ "crowd", "multitud", "público" },
+    &.{ "siren", "sirens", "sirena", "sirenas" },
+    &.{ "bell", "bells", "campana", "campanas" },
+    &.{ "clock", "reloj" },
+    &.{ "gunshot", "gunshots", "disparo", "disparos" },
+    &.{ "scream", "screams", "grito", "gritos" },
+    &.{ "laugh", "laughter", "risa", "risas" },
+    &.{ "applause", "clap", "aplauso", "aplausos" },
+    &.{ "car", "cars", "coche", "coches", "auto", "autos" },
+    &.{ "train", "trains", "tren", "trenes" },
 };
 
 /// Returns the entire symmetric group, including the input when canonical.
@@ -64,5 +80,8 @@ test "vocabulary groups are symmetric and Spanish lookup folds accents" {
         for (group) |word| try std.testing.expect(equivalents(word).ptr == group.ptr);
     }
     try std.testing.expect(equivalents("EXPLOSIÓN").ptr == equivalents("explosion").ptr);
+    try std.testing.expect(equivalents("PÁJAROS").ptr == equivalents("bird").ptr);
+    try std.testing.expect(equivalents("público").ptr == equivalents("crowd").ptr);
+    try std.testing.expect(equivalents("disparos").ptr == equivalents("gunshot").ptr);
     for ([_][]const u8{ "bed", "tone", "build", "drop", "a", "s", "efecto" }) |word| try std.testing.expectEqual(@as(usize, 0), equivalents(word).len);
 }
