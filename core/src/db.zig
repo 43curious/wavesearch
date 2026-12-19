@@ -133,6 +133,12 @@ pub const HotStmt = enum {
     file_category_by_id,
     file_metadata_by_id,
     file_identity_by_id,
+    waveform_tier_size_detailed,
+    waveform_tier_size_universal,
+    waveform_tier_load_detailed,
+    waveform_tier_load_universal,
+    waveform_tier_touch_detailed,
+    waveform_cache_status,
 };
 
 var main_stmt_cache: [std.enums.values(HotStmt).len]?*c.sqlite3_stmt = @splat(null);

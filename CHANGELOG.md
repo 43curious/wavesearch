@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Cached hot waveform-tier SQLite statements (`waveformTierBlobSize`,
+  `loadWaveformTierBlob`, `touchDetailedWaveform`, `waveformCacheStatus`) in
+  `db.HotStmt` (#66).
 - Cached hot per-row lookup statements (`lookupFile`, `filePath`,
   `fileCategory`, `fileMetadata`, `fileIdentity`) in `db.HotStmt` to avoid
   repeated SQL preparation during result scrolling and playback selection (#66).

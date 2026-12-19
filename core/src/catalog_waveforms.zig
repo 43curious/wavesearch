@@ -172,12 +172,11 @@ pub fn refreshLegacyWaveformIdentity(file_id: i32, expected_hash: i64, file_size
 pub fn waveformTierBlobSize(file_id: i32, detailed: bool, max_bytes: usize) !?usize {
     db.lock();
     defer db.mutex.unlock();
-    const sql = if (detailed)
-        "SELECT length(detailed_blob) FROM waveform_tiers WHERE file_id=? AND detailed_blob IS NOT NULL"
+    const stmt = if (detailed)
+        try db.cachedStmtLocked(.waveform_tier_size_detailed, "SELECT length(detailed_blob) FROM waveform_tiers WHERE file_id=? AND detailed_blob IS NOT NULL")
     else
-        "SELECT length(universal_blob) FROM waveform_tiers WHERE file_id=?";
-    const stmt = try db.prepareLocked(sql);
-    defer _ = c.sqlite3_finalize(stmt);
+        try db.cachedStmtLocked(.waveform_tier_size_universal, "SELECT length(universal_blob) FROM waveform_tiers WHERE file_id=?");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt(stmt, 1, file_id);
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return null;
     const byte_len = c.sqlite3_column_int64(stmt, 0);
@@ -188,12 +187,11 @@ pub fn waveformTierBlobSize(file_id: i32, detailed: bool, max_bytes: usize) !?us
 pub fn loadWaveformTierBlob(file_id: i32, detailed: bool, output: []u8) !?usize {
     db.lock();
     defer db.mutex.unlock();
-    const sql = if (detailed)
-        "SELECT detailed_blob FROM waveform_tiers WHERE file_id=? AND detailed_blob IS NOT NULL"
+    const stmt = if (detailed)
+        try db.cachedStmtLocked(.waveform_tier_load_detailed, "SELECT detailed_blob FROM waveform_tiers WHERE file_id=? AND detailed_blob IS NOT NULL")
     else
-        "SELECT universal_blob FROM waveform_tiers WHERE file_id=?";
-    const stmt = try db.prepareLocked(sql);
-    defer _ = c.sqlite3_finalize(stmt);
+        try db.cachedStmtLocked(.waveform_tier_load_universal, "SELECT universal_blob FROM waveform_tiers WHERE file_id=?");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt(stmt, 1, file_id);
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return null;
     const blob = c.sqlite3_column_blob(stmt, 0) orelse return null;
@@ -323,8 +321,8 @@ pub fn storeWaveformTiers(
 pub fn touchDetailedWaveform(file_id: i32) !void {
     db.lock();
     defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("UPDATE waveform_tiers SET detailed_access_ns=? WHERE file_id=? AND detailed_blob IS NOT NULL");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try db.cachedStmtLocked(.waveform_tier_touch_detailed, "UPDATE waveform_tiers SET detailed_access_ns=? WHERE file_id=? AND detailed_blob IS NOT NULL");
+    defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, db.wallClockNs());
     try db.bindInt(stmt, 2, file_id);
     if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.StepFailed;
@@ -530,8 +528,8 @@ pub fn clearWaveformCache() !void {
 pub fn waveformCacheStatus() !WaveformCacheStatus {
     db.lock();
     defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("SELECT s.universal_count,s.detailed_count,s.file_count-s.universal_count-s.waveform_failure_count,s.waveform_terminal_count,s.universal_bytes,s.detailed_bytes,w.detailed_budget_bytes FROM catalog_stats s JOIN waveform_cache_state w ON w.singleton=s.singleton WHERE s.singleton=1");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try db.cachedStmtLocked(.waveform_cache_status, "SELECT s.universal_count,s.detailed_count,s.file_count-s.universal_count-s.waveform_failure_count,s.waveform_terminal_count,s.universal_bytes,s.detailed_bytes,w.detailed_budget_bytes FROM catalog_stats s JOIN waveform_cache_state w ON w.singleton=s.singleton WHERE s.singleton=1");
+    defer db.releaseCachedStmt(stmt);
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
     return .{
         .universal_count = c.sqlite3_column_int64(stmt, 0),
