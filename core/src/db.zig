@@ -127,6 +127,12 @@ pub const HotStmt = enum {
     acoustic_group_info,
     fingerprint_status,
     waveform_work_pending,
+    lookup_file_by_id,
+    lookup_file_by_path,
+    file_path_by_id,
+    file_category_by_id,
+    file_metadata_by_id,
+    file_identity_by_id,
 };
 
 var main_stmt_cache: [std.enums.values(HotStmt).len]?*c.sqlite3_stmt = @splat(null);
@@ -892,8 +898,11 @@ pub fn duplicateCount(content_hash: i64) !c_int {
 pub fn lookupFile(id: i32, path: ?[]const u8) !?Candidate {
     lock();
     defer mutex.unlock();
-    const stmt = try prepareLocked(if (path != null) "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0 FROM files WHERE path=?" else "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0 FROM files WHERE id=?");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = if (path != null)
+        try cachedStmtLocked(.lookup_file_by_path, "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0 FROM files WHERE path=?")
+    else
+        try cachedStmtLocked(.lookup_file_by_id, "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0 FROM files WHERE id=?");
+    defer releaseCachedStmt(stmt);
     if (path) |value| try bindText(stmt, 1, value) else try bindInt(stmt, 1, id);
     const rc = c.sqlite3_step(stmt);
     if (rc == c.SQLITE_DONE) return null;
@@ -906,8 +915,8 @@ pub fn lookupFile(id: i32, path: ?[]const u8) !?Candidate {
 pub fn filePath(allocator: std.mem.Allocator, id: i32) !?[]u8 {
     lock();
     defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT path FROM files WHERE id=?");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try cachedStmtLocked(.file_path_by_id, "SELECT path FROM files WHERE id=?");
+    defer releaseCachedStmt(stmt);
     try bindInt(stmt, 1, id);
     const rc = c.sqlite3_step(stmt);
     if (rc == c.SQLITE_DONE) return null;
@@ -1048,8 +1057,8 @@ pub fn categoryList(folder: ?i32, out: []@import("types.zig").WSCategory) !usize
 pub fn fileCategory(file_id: i32) !?@import("types.zig").WSCategory {
     lock();
     defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT ucs_id FROM files WHERE id=? AND ucs_id IS NOT NULL");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try cachedStmtLocked(.file_category_by_id, "SELECT ucs_id FROM files WHERE id=? AND ucs_id IS NOT NULL");
+    defer releaseCachedStmt(stmt);
     try bindInt(stmt, 1, file_id);
     const rc = c.sqlite3_step(stmt);
     if (rc == c.SQLITE_DONE) return null;
@@ -1060,8 +1069,8 @@ pub fn fileCategory(file_id: i32) !?@import("types.zig").WSCategory {
 pub fn fileMetadata(file_id: i32) !?@import("types.zig").WSFileMetadata {
     lock();
     defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT f.content_hash,f.file_size,f.mtime_ns,m.channels,m.sample_rate,m.bit_depth,m.encoding,m.limited FROM files f JOIN file_audio_metadata m ON m.file_id=f.id WHERE f.id=?");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try cachedStmtLocked(.file_metadata_by_id, "SELECT f.content_hash,f.file_size,f.mtime_ns,m.channels,m.sample_rate,m.bit_depth,m.encoding,m.limited FROM files f JOIN file_audio_metadata m ON m.file_id=f.id WHERE f.id=?");
+    defer releaseCachedStmt(stmt);
     try bindInt(stmt, 1, file_id);
     const rc = c.sqlite3_step(stmt);
     if (rc == c.SQLITE_DONE) return null;
@@ -1087,8 +1096,8 @@ pub fn fileMetadata(file_id: i32) !?@import("types.zig").WSFileMetadata {
 pub fn fileIdentity(file_id: i32) !file_identity.Recorded {
     lock();
     defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT content_hash,file_size,mtime_ns,identity_kind,hash_algorithm FROM files WHERE id=?");
-    defer _ = c.sqlite3_finalize(stmt);
+    const stmt = try cachedStmtLocked(.file_identity_by_id, "SELECT content_hash,file_size,mtime_ns,identity_kind,hash_algorithm FROM files WHERE id=?");
+    defer releaseCachedStmt(stmt);
     try bindInt(stmt, 1, file_id);
     const rc = c.sqlite3_step(stmt);
     if (rc == c.SQLITE_DONE) return error.FileNotFound;

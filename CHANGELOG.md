@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Cached hot per-row lookup statements (`lookupFile`, `filePath`,
+  `fileCategory`, `fileMetadata`, `fileIdentity`) in `db.HotStmt` to avoid
+  repeated SQL preparation during result scrolling and playback selection (#66).
 - Added `ws_file_path_v1` long-path resolution for background waveform work
   claims in `BackgroundRefinementCoordinator` (#39).
 - Updated `LibraryRecovery.prepareRecoveredCopy` to use the opaque `WSEngine`
