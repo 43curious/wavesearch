@@ -104,6 +104,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Expanded C ABI test coverage in `core/src/waveform_abi_test.c` to exercise
+  `ws_refinement_policy_evaluate_v1`, `ws_refinement_estimator_*`, and
+  `ws_file_path_v1` argument validation directly from C (#39).
 - Cached hot waveform-tier SQLite statements (`waveformTierBlobSize`,
   `loadWaveformTierBlob`, `touchDetailedWaveform`, `waveformCacheStatus`) in
   `db.HotStmt` (#66).

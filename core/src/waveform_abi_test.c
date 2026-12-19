@@ -144,5 +144,32 @@ int main(void) {
     if (ws_refinement_schedule_deferred_mask_v1(sched, 2000) != 0) return 15;
     ws_refinement_schedule_destroy_v1(sched);
     ws_refinement_schedule_destroy_v1(NULL);
+
+    if ((caps & WS_CAP_REFINEMENT_POLICY) == 0) return 16;
+    WSRefinementPolicyInput pin = {0};
+    pin.struct_size = sizeof(pin);
+    pin.version = WS_REFINEMENT_POLICY_VERSION;
+    pin.mode = WS_REFINEMENT_MODE_BALANCED;
+    pin.flags = WS_REFINEMENT_FLAG_HAS_AVAILABLE_LIBRARY;
+    pin.idle_seconds = 10.0;
+    WSRefinementPolicyDecision pdec = {0};
+    pdec.struct_size = sizeof(pdec);
+    if (ws_refinement_policy_evaluate_v1(&pin, &pdec) != 0) return 17;
+    if (pdec.blocker != WS_REFINEMENT_BLOCKER_WAITING_FOR_IDLE || pdec.idle_seconds_remaining != 20) return 18;
+
+    WSRefinementEstimator *est = ws_refinement_estimator_create();
+    if (!est) return 19;
+    double spi = 0.0;
+    ws_refinement_estimator_record(est, WS_REFINEMENT_QUEUE_WAVEFORM, 1, 2.0);
+    ws_refinement_estimator_record(est, WS_REFINEMENT_QUEUE_WAVEFORM, 1, 4.0);
+    if (ws_refinement_estimator_seconds_per_item(est, WS_REFINEMENT_QUEUE_WAVEFORM, &spi) != 0) return 20;
+    ws_refinement_estimator_record(est, WS_REFINEMENT_QUEUE_WAVEFORM, 1, 6.0);
+    if (ws_refinement_estimator_seconds_per_item(est, WS_REFINEMENT_QUEUE_WAVEFORM, &spi) != 1 || !(spi > 3.9 && spi < 4.1)) return 21;
+    ws_refinement_estimator_destroy(est);
+    ws_refinement_estimator_destroy(NULL);
+
+    uint64_t path_req = 123;
+    if (ws_file_path_v1(0, NULL, 0, &path_req) != -1) return 22;
+    if (ws_file_path_v1(1, NULL, 0, NULL) != -1) return 23;
     return 0;
 }
