@@ -114,11 +114,17 @@ const terms = [_]Entry{
     .{ "sonidos", "sounds" },                .{ "musica", "music" },              .{ "metalico", "metallic" },
     .{ "plastico", "plastic" },              .{ "piedra", "stone" },              .{ "grava", "gravel" },
     .{ "barro", "mud" },                     .{ "fuerte", "loud" },               .{ "suave", "soft" },
-    .{ "lejano", "distant" },                .{ "cercano", "close" },             .{ "noche", "night" },
-    .{ "rapido", "fast" },                   .{ "lento", "slow" },                .{ "grande", "large" },
+    .{ "lejano", "distant" },                .{ "lejana", "distant" },            .{ "lejanas", "distant" },
+    .{ "cercano", "close" },                 .{ "cercana", "close" },             .{ "cercanas", "close" },
+    .{ "noche", "night" },                   .{ "rapido", "fast" },               .{ "lento", "slow" },
+    .{ "grande", "large" },
     .{ "pequeño", "small" },
-    .{ "agudo", "high pitched" },            .{ "ambiente", "ambience" },         .{ "subida", "riser" },
-    .{ "zumbidos", "hum" },
+    .{ "agudo", "high pitched" },            .{ "ambiente", "ambience" },         .{ "ambientes", "ambience" },
+    .{ "subida", "riser" },                  .{ "subidas", "riser" },             .{ "zumbidos", "hum" },
+    .{ "aplauso", "applause" },              .{ "risas", "laughter" },            .{ "gritos", "screams" },
+    .{ "sirenas", "sirens" },                .{ "trenes", "trains" },             .{ "llama", "flame" },
+    .{ "llamas", "flames" },                 .{ "explosiones", "explosions" },    .{ "alarmas", "alarms" },
+    .{ "impactos", "impacts" },
 };
 
 /// Spanish function words, dropped from translated prompts only.
@@ -273,6 +279,9 @@ test "Spanish sound queries become English prompts and English queries stay unch
         .{ "Kansas", "Kansas" },
         .{ "¡árbol cayendo en el bosque!", "árbol cayendo forest" },
         .{ "¿Lluvia?", "rain" },
+        .{ "sirenas lejanas", "sirens distant" },
+        .{ "aplauso y risas", "applause laughter" },
+        .{ "explosiones con llamas", "explosions flames" },
     };
     for (cases) |case| try std.testing.expectEqualStrings(case[1], prompt(case[0], &buffer));
     // A prompt that does not fit falls back to the original query.

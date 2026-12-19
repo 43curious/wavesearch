@@ -104,6 +104,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Aligned missing Spanish singular/plural SFX prompt entries in
+  `core/src/spanish_prompts.zig` (`aplauso`, `risas`, `gritos`, `sirenas`,
+  `trenes`, `llama`/`llamas`, `explosiones`, `alarmas`, `ambientes`, `subidas`,
+  `impactos`) with `core/src/sound_vocabulary.zig` (#12).
 - Added `ws_file_path_v1` long-path fallback for post-scan favourite move
   resolution in macOS `LibraryBackend.scan` (#39).
 - Updated macOS `LibraryBackend.live` to open and close the catalog through the
