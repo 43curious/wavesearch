@@ -35,13 +35,13 @@ const Peak = struct {
 };
 
 pub fn fromFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]Landmark {
-    var reader = try clap_audio.FingerprintReader.initFile(allocator, io, path);
+    var reader = try clap_audio.CoreSharedDecoder.initFingerprint(allocator, io, path);
     defer reader.deinit();
     var analyzer = Analyzer.init(allocator);
     defer analyzer.deinit();
     var samples: [4096]f32 = undefined;
     while (true) {
-        const count = try reader.next(&samples);
+        const count = try reader.nextFingerprint(&samples);
         if (count == 0) break;
         try analyzer.push(samples[0..count]);
     }

@@ -168,10 +168,16 @@ explicitly assigned. Entries describe changes, not planned features.
   `core/src/main_c.zig` (`fail`, `failErr`, `failQueryErr`,
   `validateOutStruct`, `validateExampleResults`, `QueryScope`), trimming over
   550 lines while preserving ABI-1 signatures and error messages (#69).
-- Consolidated `clap_audio.zig` file-open/stat validation and window rendering
-  (`openParsedAudioFile`, `verifyUnchangedStat`, and reusing `windowSourceRange`
-  / `renderWindowFromMono` in `preprocessInput`), and replaced per-call runtime
-  `std.Io.Threaded.init` allocations with shared `sync.blockingIo()` (#68).
+- Consolidated `clap_audio.zig` decoding (#68): one `AudioFile` owns file
+  open, size cap, header parse, and post-read stat identity checks; core file
+  fingerprints (`CoreSharedDecoder.initFingerprint`/`nextFingerprint`, which
+  replaces `FingerprintReader`) and in-memory query PCM
+  (`canonicalizeInterleavedPcm`) stream through the same `PcmStream` downmix
+  and 16 kHz resampler as host-decoded audio, with byte-identical fingerprints
+  and CLAP windows. Query PCM no longer keeps a full-length mono copy, and PCM
+  shorter than one 16 kHz sample now fails as `EmptyAudio` rather than
+  `AudioTooLarge`. The unused `preprocessFile` was removed. Per-call runtime
+  `std.Io.Threaded.init` allocations use the shared `sync.blockingIo()`.
 - Acoustic search now hydrates candidate rows and multi-member group IDs in
   64-ID batched `IN (...)` queries (skipping unused `search_text` copies) and
   sorts compact 8-byte indices instead of swapping 3.4 KB `SearchResult`

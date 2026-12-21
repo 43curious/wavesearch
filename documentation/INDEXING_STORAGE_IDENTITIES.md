@@ -18,7 +18,7 @@ without changing those hash modes or analysis algorithms.
 
 ## Bounded extraction
 
-`clap_audio.FingerprintReader` streams canonical 16 kHz mono blocks into
+`clap_audio.CoreSharedDecoder` streams canonical 16 kHz mono blocks into
 `fingerprint.Analyzer`. State consists of bounded decoder buffers, a 1,024-sample
 overlap buffer, five spectrogram rows, delayed peak/anchor rings, and at most
 100,000 output landmarks. Source reads include the sinc neighborhood and final

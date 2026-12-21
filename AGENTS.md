@@ -105,8 +105,9 @@ historical notes against the implementation before relying on them.
 - Scanned audio formats, and which of them the core decodes, live only in
   `core/src/audio_formats.zig`; hosts ask `ws_core_decodes_path`.
 - Compressed library files are refined from host-decoded PCM through
-  `clap_audio.PcmStream`, which must stay byte-identical to the core's WAV/AIFF
-  fingerprint and CLAP window readers. See
+  `clap_audio.PcmStream`, which also carries core file fingerprints
+  (`CoreSharedDecoder`); its windows must stay byte-identical to the sparse
+  `WindowReader`. See
   [host-decoded refinement](documentation/C_API.md#host-decoded-refinement).
 - Publish frequently changing scan/refinement status through
   `IndexingProgress`, not `AppStore`, and the playhead through

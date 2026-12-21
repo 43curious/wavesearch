@@ -26,6 +26,10 @@ const FILTER_RADIUS: usize = 16;
 const FILTER_TAPS: usize = FILTER_RADIUS * 2;
 const FILTER_PHASES: usize = 1024;
 const SCRATCH_BYTES: usize = 64 * 1024;
+/// Source frames decoded or pushed per streaming step.
+const DECODE_CHUNK_FRAMES: usize = 8192;
+/// Largest output slice one `PcmStream.nextFingerprint` call accepts.
+pub const MAX_FINGERPRINT_CHUNK: usize = 8192;
 
 const Encoding = enum { pcm, float };
 
@@ -76,46 +80,35 @@ const Input = union(enum) {
     }
 };
 
+/// Canonical 16 kHz fingerprint samples for in-memory host PCM, through the
+/// same `PcmStream` downmix and resampler as file and host-decoded input.
 pub fn canonicalizeInterleavedPcm(allocator: std.mem.Allocator, samples: []const f32, frames: usize, channels: u16, sample_rate: u32) ![]f32 {
     try query_cancel.check();
-    if (frames == 0 or channels == 0 or channels > MAX_CHANNELS or sample_rate == 0 or sample_rate > MAX_SAMPLE_RATE) return error.InvalidPcmContract;
+    if (!validPcmContract(frames, channels, sample_rate)) return error.InvalidPcmContract;
     if (frames > @as(usize, sample_rate) * MAX_EXTERNAL_PCM_SECONDS) return error.ExternalPcmDurationLimit;
     const expected = std.math.mul(usize, frames, channels) catch return error.AudioTooLarge;
     if (samples.len != expected) return error.InvalidPcmContract;
-    const mono = try allocator.alloc(f32, frames);
-    defer allocator.free(mono);
-    for (mono, 0..) |*destination, frame| {
-        if (frame % 1024 == 0) try query_cancel.check();
-        var sum: f64 = 0;
-        for (0..channels) |channel| {
-            const value = samples[frame * channels + channel];
-            if (!std.math.isFinite(value)) return error.NonFiniteSample;
-            sum += value;
-        }
-        destination.* = @floatCast(sum / @as(f64, @floatFromInt(channels)));
-    }
-    const output_count = (@as(u128, frames) * FINGERPRINT_SAMPLE_RATE) / sample_rate;
-    if (output_count == 0 or output_count > std.math.maxInt(usize)) return error.AudioTooLarge;
-    const output = try allocator.alloc(f32, @intCast(output_count));
+    var stream = try PcmStream.init(allocator, frames, channels, sample_rate, true, false);
+    defer stream.deinit();
+    const output = try allocator.alloc(f32, stream.fingerprint.?.output_count);
     errdefer allocator.free(output);
-    if (sample_rate == FINGERPRINT_SAMPLE_RATE) {
-        for (output, mono, 0..) |*destination, value, index| {
-            if (index % 1024 == 0) try query_cancel.check();
-            destination.* = int16CompatibilityRoundTrip(value);
+    var produced: usize = 0;
+    var pushed: usize = 0;
+    while (pushed < frames) {
+        const count = @min(DECODE_CHUNK_FRAMES, frames - pushed);
+        try stream.push(samples[pushed * channels ..][0 .. count * channels]);
+        pushed += count;
+        while (produced < output.len) {
+            const amount = try stream.nextFingerprint(output[produced..@min(output.len, produced + MAX_FINGERPRINT_CHUNK)]);
+            if (amount == 0) break;
+            produced += amount;
         }
-        try query_cancel.check();
-        return output;
     }
-    const table = try makePolyphaseTable(allocator, sample_rate, FINGERPRINT_SAMPLE_RATE);
-    defer table.deinit(allocator);
-    var step = RationalStep.init(0, sample_rate, FINGERPRINT_SAMPLE_RATE);
-    for (output, 0..) |*destination, index| {
-        if (index % 1024 == 0) try query_cancel.check();
-        destination.* = int16CompatibilityRoundTrip(resampleAt(mono, 0, mono.len, step, false, table.weights()));
-        step.advance();
-    }
-    try query_cancel.check();
     return output;
+}
+
+fn validPcmContract(frames: usize, channels: u16, sample_rate: u32) bool {
+    return frames != 0 and channels != 0 and channels <= MAX_CHANNELS and sample_rate != 0 and sample_rate <= MAX_SAMPLE_RATE;
 }
 
 pub fn durationMsFile(io: std.Io, path: []const u8) !i32 {
@@ -146,58 +139,66 @@ pub fn durationMsFromFile(reader: audio_file.Reader) !i32 {
     return @intCast(@min(milliseconds, std.math.maxInt(i32)));
 }
 
-pub fn preprocessFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]f32 {
-    try query_cancel.check();
-    var file = try std.Io.Dir.cwd().openFile(io, path, .{});
-    defer file.close(io);
-    const stat = try file.stat(io);
-    if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
-    const input: Input = .{ .file = .{ .handle = &file, .io = io, .size = stat.size } };
-    return preprocessInput(allocator, input);
-}
-
 pub fn preprocessWavBytes(allocator: std.mem.Allocator, bytes: []const u8) ![]f32 {
     try query_cancel.check();
     if (bytes.len > MAX_WAV_BYTES) return error.FileTooLarge;
     return preprocessInput(allocator, .{ .bytes = bytes });
 }
 
-const OpenedAudio = struct {
+/// One open core-decoded file (WAV, Wave64, or AIFF): the size cap, parsed
+/// header, and the stat identity `verifyUnchanged` re-checks after a full read.
+/// Readers keep it in place because `input` borrows its handle.
+const AudioFile = struct {
+    io: std.Io,
     file: std.Io.File,
+    path: []u8,
     stat: std.Io.File.Stat,
     parsed: Parsed,
-};
 
-fn openParsedAudioFile(io: std.Io, path: []const u8) !OpenedAudio {
-    var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
-    errdefer file.close(io);
-    const stat = try file.stat(io);
-    if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
-    const parsed = try parseAudio(.{ .file = .{ .handle = &file, .io = io, .size = stat.size } });
-    return .{ .file = file, .stat = stat, .parsed = parsed };
-}
-
-fn verifyUnchangedStat(io: std.Io, path: []const u8, file: std.Io.File, expected: std.Io.File.Stat) !void {
-    const current = try std.Io.Dir.cwd().statFile(io, path, .{});
-    const after = try file.stat(io);
-    if (current.inode != expected.inode or
-        current.size != expected.size or
-        current.mtime.nanoseconds != expected.mtime.nanoseconds or
-        current.ctime.nanoseconds != expected.ctime.nanoseconds or
-        after.size != expected.size or
-        after.mtime.nanoseconds != expected.mtime.nanoseconds or
-        after.ctime.nanoseconds != expected.ctime.nanoseconds)
-    {
-        return error.FileChangedDuringScan;
+    fn open(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !AudioFile {
+        try query_cancel.check();
+        var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
+        errdefer file.close(io);
+        const stat = try file.stat(io);
+        if (stat.size > MAX_WAV_BYTES) return error.FileTooLarge;
+        const parsed = try parseAudio(.{ .file = .{ .handle = &file, .io = io, .size = stat.size } });
+        return .{ .io = io, .file = file, .path = try allocator.dupe(u8, path), .stat = stat, .parsed = parsed };
     }
-}
+
+    fn close(self: *AudioFile, allocator: std.mem.Allocator) void {
+        allocator.free(self.path);
+        self.file.close(self.io);
+    }
+
+    fn input(self: *AudioFile) Input {
+        return .{ .file = .{ .handle = &self.file, .io = self.io, .size = self.stat.size } };
+    }
+
+    fn decodeMono(self: *AudioFile, first_frame: usize, output: []f32, scratch: []u8) !void {
+        return decodeMonoInto(self.input(), self.parsed, first_frame, output, scratch);
+    }
+
+    /// Fails unless both the path and the open handle still match the opening stat.
+    fn verifyUnchanged(self: *const AudioFile) !void {
+        const current = try std.Io.Dir.cwd().statFile(self.io, self.path, .{});
+        const after = try self.file.stat(self.io);
+        const expected = self.stat;
+        if (current.inode != expected.inode or
+            current.size != expected.size or
+            current.mtime.nanoseconds != expected.mtime.nanoseconds or
+            current.ctime.nanoseconds != expected.ctime.nanoseconds or
+            after.size != expected.size or
+            after.mtime.nanoseconds != expected.mtime.nanoseconds or
+            after.ctime.nanoseconds != expected.ctime.nanoseconds)
+        {
+            return error.FileChangedDuringScan;
+        }
+    }
+};
 
 pub const WindowReader = struct {
     allocator: std.mem.Allocator,
-    io: std.Io,
-    file: std.Io.File,
-    size: u64,
-    parsed: Parsed,
+    source: AudioFile,
     destination_frames: usize,
     window_count: usize,
     next_window: usize = 0,
@@ -208,26 +209,20 @@ pub const WindowReader = struct {
     scratch: []u8 = &.{},
 
     pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !WindowReader {
-        try query_cancel.check();
-        var opened = try openParsedAudioFile(io, path);
-        errdefer opened.file.close(io);
-        const input: Input = .{ .file = .{ .handle = &opened.file, .io = io, .size = opened.stat.size } };
-        const parsed = opened.parsed;
+        var source = try AudioFile.open(allocator, io, path);
+        errdefer source.close(allocator);
+        const parsed = source.parsed;
         const destination_frames = try resampledFrameCount(parsed.frames, parsed.format.sample_rate, SAMPLE_RATE);
-        const planned_windows = audioWindowCount(destination_frames);
         const coefficients = if (parsed.format.sample_rate == SAMPLE_RATE) null else try makePolyphaseTable(allocator, parsed.format.sample_rate, SAMPLE_RATE);
         errdefer if (coefficients) |table| table.deinit(allocator);
         // Cheap rejections come first. See validateFiniteFloatData for why the
         // whole timeline is checked although windows read only part of it.
-        if (parsed.format.encoding == .float) try validateFiniteFloatData(allocator, input, parsed);
+        if (parsed.format.encoding == .float) try validateFiniteFloatData(allocator, source.input(), parsed);
         return .{
             .allocator = allocator,
-            .io = io,
-            .file = opened.file,
-            .size = opened.stat.size,
-            .parsed = parsed,
+            .source = source,
             .destination_frames = destination_frames,
-            .window_count = planned_windows,
+            .window_count = audioWindowCount(destination_frames),
             .coefficients = coefficients,
         };
     }
@@ -236,7 +231,7 @@ pub const WindowReader = struct {
         self.allocator.free(self.mono);
         self.allocator.free(self.scratch);
         if (self.coefficients) |table| table.deinit(self.allocator);
-        self.file.close(self.io);
+        self.source.close(self.allocator);
         self.* = undefined;
     }
 
@@ -260,8 +255,8 @@ pub const WindowReader = struct {
         try query_cancel.check();
         if (output.len != WINDOW_SAMPLES) return error.InvalidWindowSize;
         if (start > self.destination_frames -| WINDOW_SAMPLES) return error.InvalidFrameRange;
-        const input: Input = .{ .file = .{ .handle = &self.file, .io = self.io, .size = self.size } };
-        const range = windowSourceRange(self.parsed.frames, self.parsed.format.sample_rate, self.destination_frames, start);
+        const parsed = self.source.parsed;
+        const range = windowSourceRange(parsed.frames, parsed.format.sample_rate, self.destination_frames, start);
         if (self.scratch.len == 0) self.scratch = try self.allocator.alloc(u8, SCRATCH_BYTES);
         if (self.mono.len < range.count) {
             self.allocator.free(self.mono);
@@ -269,8 +264,8 @@ pub const WindowReader = struct {
             self.mono = try self.allocator.alloc(f32, range.count);
         }
         const mono = self.mono[0..range.count];
-        try decodeMonoInto(input, self.parsed, range.start, mono, self.scratch);
-        try renderWindowFromMono(mono, range.start, self.parsed.frames, self.parsed.format.sample_rate, self.destination_frames, start, output, weightsOf(self.coefficients));
+        try self.source.decodeMono(range.start, mono, self.scratch);
+        try renderWindowFromMono(mono, range.start, parsed.frames, parsed.format.sample_rate, self.destination_frames, start, output, weightsOf(self.coefficients));
     }
 
     /// Whole-source mono energy for the opt-in coverage experiment. Callers
@@ -278,25 +273,25 @@ pub const WindowReader = struct {
     pub fn energyBins(self: *WindowReader, bins: []f64) !void {
         if (bins.len == 0 or bins.len > 4096) return error.InvalidEnergyBins;
         @memset(bins, 0);
-        const mono = try self.allocator.alloc(f32, 8192);
+        const mono = try self.allocator.alloc(f32, DECODE_CHUNK_FRAMES);
         defer self.allocator.free(mono);
         const scratch = try self.allocator.alloc(u8, SCRATCH_BYTES);
         defer self.allocator.free(scratch);
-        const input: Input = .{ .file = .{ .handle = &self.file, .io = self.io, .size = self.size } };
+        const frames = self.source.parsed.frames;
         var offset: usize = 0;
-        while (offset < self.parsed.frames) {
-            const amount = @min(mono.len, self.parsed.frames - offset);
-            try decodeMonoInto(input, self.parsed, offset, mono[0..amount], scratch);
+        while (offset < frames) {
+            const amount = @min(mono.len, frames - offset);
+            try self.source.decodeMono(offset, mono[0..amount], scratch);
             for (mono[0..amount], 0..) |value, index| {
-                const bin: usize = @intCast((@as(u128, offset + index) * bins.len) / self.parsed.frames);
+                const bin: usize = @intCast((@as(u128, offset + index) * bins.len) / frames);
                 bins[bin] += @as(f64, value) * value;
             }
             offset += amount;
         }
         for (bins, 0..) |*value, index| {
             // ceil boundaries match floor(frame * bin_count / frame_count).
-            const first = (@as(u128, index) * self.parsed.frames + bins.len - 1) / bins.len;
-            const end = (@as(u128, index + 1) * self.parsed.frames + bins.len - 1) / bins.len;
+            const first = (@as(u128, index) * frames + bins.len - 1) / bins.len;
+            const end = (@as(u128, index + 1) * frames + bins.len - 1) / bins.len;
             if (end > first) value.* /= @as(f64, @floatFromInt(end - first));
         }
     }
@@ -351,7 +346,7 @@ fn renderWindowFromMono(mono: []const f32, source_start: usize, frames: usize, s
             continue;
         }
         // Short sources wrap their destination index, so only long ones step.
-        const value = if (is_short) resampleOne(mono, source_start, frames, i % destination_frames, sample_rate, SAMPLE_RATE, true, table) else resampleAt(mono, source_start, frames, step, false, table);
+        const value = if (is_short) resampleAt(mono, source_start, frames, RationalStep.init(i % destination_frames, sample_rate, SAMPLE_RATE), true, table) else resampleAt(mono, source_start, frames, step, false, table);
         if (!is_short) step.advance();
         if (!std.math.isFinite(value)) return error.NonFiniteSample;
         sample.* = int16CompatibilityRoundTrip(value);
@@ -359,88 +354,11 @@ fn renderWindowFromMono(mono: []const f32, source_start: usize, frames: usize, s
     try query_cancel.check();
 }
 
-/// Full-timeline decoder with bounded source/work buffers and fused Float
-/// validation. Sparse semantic windows deliberately keep their separate pass.
-pub const FingerprintReader = struct {
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    file: std.Io.File,
-    path: []u8,
-    stat: std.Io.File.Stat,
-    parsed: Parsed,
-    output_count: usize,
-    output_start: usize = 0,
-    validated_until: usize = 0,
-    mono: []f32,
-    scratch: []u8,
-    coefficients: ?Polyphase,
-    pub const max_chunk = 8192;
-
-    pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !FingerprintReader {
-        try query_cancel.check();
-        const opened = try openParsedAudioFile(io, path);
-        errdefer opened.file.close(io);
-        const parsed = opened.parsed;
-        if (parsed.frames > @as(u64, parsed.format.sample_rate) * MAX_FINGERPRINT_SECONDS) return error.FingerprintDurationLimit;
-        const output_count = (@as(u64, parsed.frames) * FINGERPRINT_SAMPLE_RATE) / parsed.format.sample_rate;
-        if (output_count == 0 or output_count > std.math.maxInt(usize)) return error.EmptyAudio;
-        const owned_path = try allocator.dupe(u8, path);
-        errdefer allocator.free(owned_path);
-        const mono = try allocator.alloc(f32, ((max_chunk + 1) * @as(usize, parsed.format.sample_rate)) / FINGERPRINT_SAMPLE_RATE + FILTER_TAPS + 4);
-        errdefer allocator.free(mono);
-        const scratch = try allocator.alloc(u8, SCRATCH_BYTES);
-        errdefer allocator.free(scratch);
-        const coefficients = if (parsed.format.sample_rate == FINGERPRINT_SAMPLE_RATE) null else try makePolyphaseTable(allocator, parsed.format.sample_rate, FINGERPRINT_SAMPLE_RATE);
-        return .{ .allocator = allocator, .io = io, .file = opened.file, .path = owned_path, .stat = opened.stat, .parsed = parsed, .output_count = @intCast(output_count), .mono = mono, .scratch = scratch, .coefficients = coefficients };
-    }
-
-    pub fn deinit(self: *FingerprintReader) void {
-        if (self.coefficients) |table| table.deinit(self.allocator);
-        self.allocator.free(self.scratch);
-        self.allocator.free(self.mono);
-        self.allocator.free(self.path);
-        self.file.close(self.io);
-        self.* = undefined;
-    }
-
-    pub fn next(self: *FingerprintReader, output: []f32) !usize {
-        try query_cancel.check();
-        if (output.len == 0 or output.len > max_chunk) return error.InvalidWindowSize;
-        if (self.output_start == self.output_count) {
-            if (self.validated_until != self.parsed.frames) return error.TruncatedAudio;
-            try verifyUnchangedStat(self.io, self.path, self.file, self.stat);
-            return 0;
-        }
-        const end = @min(self.output_count, self.output_start + output.len);
-        const rate = self.parsed.format.sample_rate;
-        const first_base = sourceBase(self.output_start, rate, FINGERPRINT_SAMPLE_RATE);
-        const last_base = sourceBase(end - 1, rate, FINGERPRINT_SAMPLE_RATE);
-        const first = if (self.coefficients == null) self.output_start else first_base -| FILTER_RADIUS;
-        const last = if (end == self.output_count) self.parsed.frames else if (self.coefficients == null) end else @min(self.parsed.frames, last_base + FILTER_RADIUS + 2);
-        // Every source frame must be decoded, including the final fractional
-        // resampling tail. Supported rate ratios keep adjacent ranges overlapping.
-        if (first > self.validated_until or last - first > self.mono.len) return error.InvalidFrameRange;
-        const mono = self.mono[0 .. last - first];
-        try decodeMonoInto(.{ .file = .{ .handle = &self.file, .io = self.io, .size = self.stat.size } }, self.parsed, first, mono, self.scratch);
-        self.validated_until = last;
-        var step = RationalStep.init(self.output_start, rate, FINGERPRINT_SAMPLE_RATE);
-        for (output[0 .. end - self.output_start], self.output_start..) |*destination, index| {
-            if (index % 1024 == 0) try query_cancel.check();
-            defer step.advance();
-            const value = if (self.coefficients) |table| resampleAt(mono, first, self.parsed.frames, step, false, table.weights()) else mono[index - first];
-            if (!std.math.isFinite(value)) return error.NonFiniteSample;
-            destination.* = int16CompatibilityRoundTrip(value);
-        }
-        const count = end - self.output_start;
-        self.output_start = end;
-        return count;
-    }
-};
-
-/// Host-decoded PCM for formats the core cannot parse. Frames arrive in order
-/// and are downmixed like `decodeMonoInto`. Fingerprint samples and CLAP
-/// windows equal the file readers' output for the same mono source; buffers
-/// are bounded by one fingerprint chunk and the planned window ranges.
+/// The one fingerprint and streaming-window pipeline. Host-decoded PCM,
+/// in-memory query PCM, and `CoreSharedDecoder` file chunks all arrive here in
+/// order and are downmixed like `decodeMonoInto` (one channel passes through
+/// unchanged). Windows equal `WindowReader` output for the same mono source;
+/// buffers are bounded by one fingerprint chunk and the planned window ranges.
 pub const PcmStream = struct {
     allocator: std.mem.Allocator,
     frames: usize,
@@ -476,7 +394,7 @@ pub const PcmStream = struct {
     }
 
     pub fn init(allocator: std.mem.Allocator, frames: usize, channels: u16, sample_rate: u32, want_fingerprint: bool, want_windows: bool) !PcmStream {
-        if (frames == 0 or channels == 0 or channels > MAX_CHANNELS or sample_rate == 0 or sample_rate > MAX_SAMPLE_RATE) return error.InvalidPcmContract;
+        if (!validPcmContract(frames, channels, sample_rate)) return error.InvalidPcmContract;
         var stream: PcmStream = .{ .allocator = allocator, .frames = frames, .channels = channels, .sample_rate = sample_rate };
         errdefer stream.deinit();
         if (want_fingerprint) {
@@ -559,13 +477,12 @@ pub const PcmStream = struct {
         return self.received == self.frames;
     }
 
-    /// Writes the next available 16 kHz fingerprint samples, as
-    /// `FingerprintReader.next` would. Returns 0 until more frames arrive and
-    /// after the timeline ends.
+    /// Writes the next available canonical 16 kHz fingerprint samples.
+    /// Returns 0 until more frames arrive and after the timeline ends.
     pub fn nextFingerprint(self: *PcmStream, output: []f32) !usize {
         try query_cancel.check();
         const state = &(self.fingerprint orelse return 0);
-        if (output.len == 0 or output.len > FingerprintReader.max_chunk) return error.InvalidWindowSize;
+        if (output.len == 0 or output.len > MAX_FINGERPRINT_CHUNK) return error.InvalidWindowSize;
         if (state.output_start == state.output_count) return 0;
         const end = @min(state.output_count, state.output_start + output.len);
         const first = fingerprintChunkStart(state.output_start, self.sample_rate, state.coefficients != null);
@@ -621,16 +538,17 @@ fn fingerprintChunkStart(output_start: usize, sample_rate: u32, resampled: bool)
 }
 
 /// Compatibility helper for legacy waveform clients needing a PCM array.
-/// Acoustic extraction uses FingerprintReader directly and never calls this.
+/// Acoustic extraction streams `CoreSharedDecoder` directly and never calls this.
 pub fn decodeFingerprintFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]f32 {
-    var reader = try FingerprintReader.initFile(allocator, io, path);
-    defer reader.deinit();
-    const output = try allocator.alloc(f32, reader.output_count);
+    var decoder = try CoreSharedDecoder.initFingerprint(allocator, io, path);
+    defer decoder.deinit();
+    const output = try allocator.alloc(f32, decoder.stream.fingerprint.?.output_count);
     errdefer allocator.free(output);
     var offset: usize = 0;
-    while (offset < output.len) offset += try reader.next(output[offset..@min(output.len, offset + FingerprintReader.max_chunk)]);
+    while (offset < output.len) offset += try decoder.nextFingerprint(output[offset..@min(output.len, offset + MAX_FINGERPRINT_CHUNK)]);
+    // The final call re-verifies the file identity.
     var tail: [1]f32 = undefined;
-    _ = try reader.next(&tail);
+    _ = try decoder.nextFingerprint(&tail);
     return output;
 }
 
@@ -662,43 +580,31 @@ pub fn hasPolarityCancellation(interleaved: []const f32, channels: u16) bool {
 /// Streams one open core-decoded file (WAV, Wave64, or AIFF) in bounded mono
 /// chunks into a `PcmStream` so fingerprint analysis and CLAP window rendering
 /// share one file open and one decode pass without retaining the full timeline.
+/// Every source frame is decoded, so Float validation is fused with the pass.
 pub const CoreSharedDecoder = struct {
     allocator: std.mem.Allocator,
-    io: std.Io,
-    file: std.Io.File,
-    path: []u8,
-    stat: std.Io.File.Stat,
-    parsed: Parsed,
+    source: AudioFile,
     stream: PcmStream,
     mono: []f32,
     scratch: []u8,
     frame_pos: usize = 0,
     fingerprint_limit: ?anyerror = null,
 
-    const CHUNK_FRAMES: usize = 8192;
-
     pub fn initFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8, need_fingerprint: bool, need_semantic: bool) !CoreSharedDecoder {
-        try query_cancel.check();
-        const opened = try openParsedAudioFile(io, path);
-        errdefer opened.file.close(io);
-        const parsed = opened.parsed;
-        const frames: usize = @intCast(parsed.frames);
-        const fp_limit = if (need_fingerprint) PcmStream.fingerprintLimit(frames, parsed.format.sample_rate) else null;
-        const owned_path = try allocator.dupe(u8, path);
-        errdefer allocator.free(owned_path);
-        var stream = try PcmStream.init(allocator, frames, 1, parsed.format.sample_rate, need_fingerprint and fp_limit == null, need_semantic);
+        var source = try AudioFile.open(allocator, io, path);
+        errdefer source.close(allocator);
+        const frames = source.parsed.frames;
+        const rate = source.parsed.format.sample_rate;
+        const fp_limit = if (need_fingerprint) PcmStream.fingerprintLimit(frames, rate) else null;
+        var stream = try PcmStream.init(allocator, frames, 1, rate, need_fingerprint and fp_limit == null, need_semantic);
         errdefer stream.deinit();
-        const mono = try allocator.alloc(f32, @min(frames, CHUNK_FRAMES));
+        const mono = try allocator.alloc(f32, @min(frames, DECODE_CHUNK_FRAMES));
         errdefer allocator.free(mono);
         const scratch = try allocator.alloc(u8, SCRATCH_BYTES);
         errdefer allocator.free(scratch);
         return .{
             .allocator = allocator,
-            .io = io,
-            .file = opened.file,
-            .path = owned_path,
-            .stat = opened.stat,
-            .parsed = parsed,
+            .source = source,
             .stream = stream,
             .mono = mono,
             .scratch = scratch,
@@ -706,12 +612,19 @@ pub const CoreSharedDecoder = struct {
         };
     }
 
+    /// Fingerprint-only decoding; a duration the fingerprint cannot cover fails here.
+    pub fn initFingerprint(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !CoreSharedDecoder {
+        var decoder = try initFile(allocator, io, path, true, false);
+        errdefer decoder.deinit();
+        if (decoder.fingerprint_limit) |err| return err;
+        return decoder;
+    }
+
     pub fn deinit(self: *CoreSharedDecoder) void {
         self.allocator.free(self.scratch);
         self.allocator.free(self.mono);
         self.stream.deinit();
-        self.allocator.free(self.path);
-        self.file.close(self.io);
+        self.source.close(self.allocator);
         self.* = undefined;
     }
 
@@ -719,17 +632,26 @@ pub const CoreSharedDecoder = struct {
     /// frame has been decoded and the file's stat identity re-verified.
     pub fn step(self: *CoreSharedDecoder) !bool {
         try query_cancel.check();
-        const total: usize = @intCast(self.parsed.frames);
+        const total = self.source.parsed.frames;
         if (self.frame_pos >= total) {
-            try verifyUnchangedStat(self.io, self.path, self.file, self.stat);
+            try self.source.verifyUnchanged();
             return false;
         }
-        const count = @min(self.mono.len, total - self.frame_pos);
-        const chunk = self.mono[0..count];
-        try decodeMonoInto(.{ .file = .{ .handle = &self.file, .io = self.io, .size = self.stat.size } }, self.parsed, self.frame_pos, chunk, self.scratch);
+        const chunk = self.mono[0..@min(self.mono.len, total - self.frame_pos)];
+        try self.source.decodeMono(self.frame_pos, chunk, self.scratch);
         try self.stream.push(chunk);
-        self.frame_pos += count;
+        self.frame_pos += chunk.len;
         return true;
+    }
+
+    /// Next fingerprint samples (see `PcmStream.nextFingerprint`), decoding
+    /// as needed. Returns 0 once the timeline ends and `step` has re-verified
+    /// the file identity.
+    pub fn nextFingerprint(self: *CoreSharedDecoder, output: []f32) !usize {
+        while (true) {
+            const produced = try self.stream.nextFingerprint(output);
+            if (produced != 0 or !try self.step()) return produced;
+        }
     }
 };
 
@@ -1231,19 +1153,6 @@ const RationalStep = struct {
     }
 };
 
-fn resampleOne(
-    source: []const f32,
-    source_start: usize,
-    total_frames: usize,
-    dst_index: usize,
-    source_rate: u32,
-    destination_rate: u32,
-    wrap: bool,
-    coefficients: []const f32,
-) f32 {
-    return resampleAt(source, source_start, total_frames, RationalStep.init(dst_index, source_rate, destination_rate), wrap, coefficients);
-}
-
 fn resampleAt(
     source: []const f32,
     source_start: usize,
@@ -1526,24 +1435,6 @@ test "nonfinite and zero-frame audio are rejected" {
     try std.testing.expectError(error.EmptyAudio, preprocessWavBytes(allocator, empty));
 }
 
-test "file API streams the same preprocessing result" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const wav = try makeTestWav(allocator, .{ .encoding = .pcm, .bits = 16 }, &.{0.25});
-    defer allocator.free(wav);
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "sample.wav", .data = wav });
-    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(root);
-    const path = try std.fmt.allocPrint(allocator, "{s}/sample.wav", .{root});
-    defer allocator.free(path);
-    const output = try preprocessFile(allocator, io, path);
-    defer allocator.free(output);
-    try expectNear(0.25, output[0], 0.0001);
-    try std.testing.expectEqual(@as(usize, WINDOW_SAMPLES), output.len);
-}
-
 test "short input repeats whole waveforms then zero pads the remainder" {
     const allocator = std.testing.allocator;
     const wav = try makeTestWav(allocator, .{ .encoding = .float, .bits = 32 }, &.{ 0.125, -0.25, 0.5 });
@@ -1643,13 +1534,13 @@ test "full streaming decode equals canonical PCM across rates, chunks and fracti
         const expected = try canonicalizeInterleavedPcm(allocator, pcm, 8201, 2, rate);
         defer allocator.free(expected);
         for ([_]usize{ 17, 4096, 8192 }) |chunk| {
-            var reader = try FingerprintReader.initFile(allocator, io, path);
+            var reader = try CoreSharedDecoder.initFingerprint(allocator, io, path);
             defer reader.deinit();
             var actual: std.ArrayList(f32) = .empty;
             defer actual.deinit(allocator);
             var buffer: [8192]f32 = undefined;
             while (true) {
-                const count = try reader.next(buffer[0..chunk]);
+                const count = try reader.nextFingerprint(buffer[0..chunk]);
                 if (count == 0) break;
                 try actual.appendSlice(allocator, buffer[0..count]);
             }
@@ -1661,12 +1552,12 @@ test "full streaming decode equals canonical PCM across rates, chunks and fracti
         const corrupt = try makeTestWav(allocator, .{ .encoding = .float, .bits = 32, .channels = 2, .rate = rate }, values);
         defer allocator.free(corrupt);
         try tmp.dir.writeFile(io, .{ .sub_path = "stream.wav", .data = corrupt });
-        var reader = try FingerprintReader.initFile(allocator, io, path);
+        var reader = try CoreSharedDecoder.initFingerprint(allocator, io, path);
         defer reader.deinit();
         var buffer: [8192]f32 = undefined;
         var rejected = false;
         while (!rejected) {
-            const count = reader.next(&buffer) catch |err| {
+            const count = reader.nextFingerprint(&buffer) catch |err| {
                 try std.testing.expectEqual(error.NonFiniteSample, err);
                 rejected = true;
                 break;
@@ -1707,12 +1598,12 @@ test "host PCM stream matches file fingerprint samples and CLAP windows" {
 
         var expected: std.ArrayList(f32) = .empty;
         defer expected.deinit(allocator);
-        var buffer: [FingerprintReader.max_chunk]f32 = undefined;
+        var buffer: [MAX_FINGERPRINT_CHUNK]f32 = undefined;
         {
-            var reader = try FingerprintReader.initFile(allocator, io, path);
+            var reader = try CoreSharedDecoder.initFingerprint(allocator, io, path);
             defer reader.deinit();
             while (true) {
-                const count = try reader.next(buffer[0..case.chunk]);
+                const count = try reader.nextFingerprint(buffer[0..case.chunk]);
                 if (count == 0) break;
                 try expected.appendSlice(allocator, buffer[0..count]);
             }
