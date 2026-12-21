@@ -129,8 +129,9 @@ AVFoundation-readable fixture:
 
 The harness runs preview/cache paths 30 times and duration-dependent exact paths
 `WS_WAVEFORM_BENCH_RUNS` times (default 5). It fails when uncached first waveform
-p95 exceeds 50 ms or SQLite tier p95 exceeds 16 ms. It requires byte-identical
-WVT3 against the frozen schema-v10 Swift reference and reports exact envelope,
+p95 exceeds 50 ms or SQLite tier p95 exceeds 16 ms. It requires the analyzer's
+WVT3 tiers to be byte-identical to the frozen schema-v10 Swift reference and
+reports exact envelope,
 selected exact+LUFS, background universal, and real-time factor. On 2026-12-06,
 the vectorized Zig analyzer replaced the Swift/vDSP one. Same-session warm runs
 on a generated 181 s 48 kHz 24-bit stereo WAV:

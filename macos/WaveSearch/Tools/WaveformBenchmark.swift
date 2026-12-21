@@ -67,31 +67,36 @@ struct WaveformBenchmark {
         var envelopeMilliseconds: [Double] = []
         var selectedCompleteMilliseconds: [Double] = []
         var backgroundMilliseconds: [Double] = []
-        var referenceWaveform: WaveformData?
+        var reference: ExactWaveformAnalysis?
         for _ in 0..<analysisRuns {
             var start = ContinuousClock.now
-            let envelope = try AudioAnalyzer.exact(file: file, signature: benchmarkSignature, purpose: .selectedEnvelopeOnly)
+            let envelope = try AudioAnalyzer.exact(file: file, signature: benchmarkSignature, purpose: .selectedEnvelopeOnly).waveform
             envelopeMilliseconds.append(elapsedMilliseconds(since: start))
             start = .now
             let selectedComplete = try AudioAnalyzer.exact(file: file, signature: benchmarkSignature, purpose: .selectedLoudnessComplete)
             selectedCompleteMilliseconds.append(elapsedMilliseconds(since: start))
-            guard selectedComplete.levels == envelope.levels,
-                  selectedComplete.loudness.analysisComplete else { throw CocoaError(.fileReadCorruptFile) }
-            referenceWaveform = selectedComplete
+            guard selectedComplete.waveform.levels == envelope.levels,
+                  selectedComplete.waveform.loudness.analysisComplete,
+                  selectedComplete.tiers?.detailed != nil else { throw CocoaError(.fileReadCorruptFile) }
+            reference = selectedComplete
             start = .now
             let universal = try AudioAnalyzer.exact(file: file, signature: benchmarkSignature, purpose: .backgroundUniversal)
             backgroundMilliseconds.append(elapsedMilliseconds(since: start))
-            guard universal.levels.count == 1,
-                  universal.levels[0].bucketCount <= 512,
-                  universal.levels[0] == envelope.levels[0],
-                  universal.loudness.analysisComplete else { throw CocoaError(.fileReadCorruptFile) }
+            guard universal.waveform.levels.count == 1,
+                  universal.waveform.levels[0].bucketCount <= 512,
+                  universal.waveform.levels[0] == envelope.levels[0],
+                  universal.waveform.loudness.analysisComplete,
+                  universal.tiers?.universal == selectedComplete.tiers?.universal,
+                  universal.tiers?.detailed == nil else { throw CocoaError(.fileReadCorruptFile) }
         }
 
-        guard let referenceWaveform else { throw CocoaError(.fileReadCorruptFile) }
-        for tier in [PersistentWaveformTier.universal, .detailed] {
-            let coreBytes = try WaveformTierCodec.encode(referenceWaveform, tier: tier)
-            let legacyBytes = try LegacyWaveformReference.encode(referenceWaveform, tier: tier)
-            guard coreBytes == legacyBytes else { throw CocoaError(.fileReadCorruptFile) }
+        guard let reference, let tiers = reference.tiers else { throw CocoaError(.fileReadCorruptFile) }
+        for (tier, coreBytes) in [(PersistentWaveformTier.universal, tiers.universal), (.detailed, tiers.detailed)] {
+            let legacyBytes = try LegacyWaveformReference.encode(reference.waveform, tier: tier)
+            let (decodedTier, decoded) = try AudioAnalyzer.decodeTier(legacyBytes, standardizedPath: path)
+            guard coreBytes == legacyBytes, decodedTier == tier,
+                  decoded.signature == benchmarkSignature,
+                  decoded.loudness == reference.waveform.loudness else { throw CocoaError(.fileReadCorruptFile) }
         }
         print("waveform wvt3_byte_parity=passed")
 
@@ -99,11 +104,11 @@ struct WaveformBenchmark {
             let av = try AudioAnalyzer.exact(
                 file: file, signature: benchmarkSignature,
                 purpose: .selectedLoudnessComplete, readerPreference: .avFoundation
-            )
+            ).waveform
             let mapped = try AudioAnalyzer.exact(
                 file: file, signature: benchmarkSignature,
                 purpose: .selectedLoudnessComplete, readerPreference: .mappedPCM
-            )
+            ).waveform
             let lufsDelta = abs((av.loudness.integratedLUFS ?? 0) - (mapped.loudness.integratedLUFS ?? 0))
             let peakDelta = abs((av.loudness.samplePeakDBFS ?? 0) - (mapped.loudness.samplePeakDBFS ?? 0))
             guard av.levels == mapped.levels,
@@ -131,7 +136,7 @@ struct WaveformBenchmark {
         var cacheMilliseconds: [Double] = []
         for _ in 0..<30 {
             let start = ContinuousClock.now
-            _ = try await AudioAnalysisRepository().analysis(for: file)
+            for try await _ in AudioAnalysisRepository().analysisStages(for: file) {}
             cacheMilliseconds.append(elapsedMilliseconds(since: start))
         }
 

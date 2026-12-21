@@ -249,8 +249,8 @@ fabricated silence.
 
 ### Stage 0: bounded instant overview
 
-The repository first checks reconstructed memory, the detailed v10 tier, and the
-universal v10 tier. A tier hit decodes no source PCM. If no tier exists and the
+The repository first checks reconstructed memory, then the detailed and universal
+v10 tiers in one detached lookup. A tier hit decodes no source PCM. If no tier exists and the
 source exceeds 131,072 frames, `AudioAnalyzer.preview(...)` decodes eight
 uniformly distributed 2,048-frame windows—at most 16,384 frames regardless of
 source duration. Eight segments per window provide 64 real PCM anchors per
@@ -283,8 +283,10 @@ Zig μ-law-quantizes peaks to Int8, constructs exact 512/1,024/2,048/4,096 tiers
 and immediately reconstructs display values. Selected work reduces a
 512-bucket universal level from detailed extrema. Background work aggregates
 directly into one 512-bucket level and does not construct discarded detail
-levels. Zig also serializes/deserializes WVT3; only loudness-complete universal
-plus optional detailed blobs are committed atomically.
+levels. Zig also serializes/deserializes WVT3: the host serializes the tiers to
+store straight from the analyzer's result handle, without rebuilding a result
+from display peaks. Only loudness-complete universal plus optional detailed
+blobs are committed atomically.
 
 ### Cache-hit path
 
@@ -543,8 +545,9 @@ checking and exercised with a runtime smoke launch.
 
 | File | Responsibility |
 |---|---|
-| `macos/WaveSearch/WaveSearch/AudioAnalysis.swift` | Bounded sparse overview, exact PCM envelopes, level construction, K-weighting, LUFS, sample peak. |
-| `macos/WaveSearch/WaveSearch/AudioAnalysisRepository.swift` | Tier lookup, WVT3 codec, in-flight coalescing, atomic persistence. |
+| `macos/WaveSearch/WaveSearch/AudioAnalysis.swift` | Waveform model types, sequential PCM readers, bounded sparse overview. |
+| `macos/WaveSearch/WaveSearch/ZigWaveformAnalysis.swift` | Streams PCM through the libwavesearch analyzer; WVT3 tier serialization and decoding. |
+| `macos/WaveSearch/WaveSearch/AudioAnalysisRepository.swift` | Staged publication, tier lookup, in-flight coalescing, admission/drain, atomic persistence. |
 | `macos/WaveSearch/WaveSearch/BackgroundRefinementCoordinator.swift` | Resumable one-file universal backfill and pause policy. |
 | `macos/WaveSearch/WaveSearch/WaveformSignposts.swift` | Points-of-Interest latency and queue instrumentation. |
 | `macos/WaveSearch/WaveSearch/WaveformView.swift` | Canvas rendering, playhead, selection display, AppKit pointer and drag session. |

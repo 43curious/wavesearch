@@ -182,7 +182,7 @@ final class PlayerController: ObservableObject {
 
         analysisLoadTask = Task { [weak self] in
             do {
-                await AudioAnalysisRepository.shared.prioritizeForeground(fileID: file.id)
+                await AudioAnalysisRepository.shared.cancelBackgroundAnalysis()
                 var firstStage = true
                 for try await stage in AudioAnalysisRepository.shared.analysisStages(for: file) {
                     guard let self, !Task.isCancelled, self.currentFile == file else { return }

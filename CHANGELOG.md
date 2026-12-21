@@ -159,7 +159,13 @@ explicitly assigned. Entries describe changes, not planned features.
   refresh into one detached task, kept WVT3 encode/decode off the actor
   executor, collapsed redundant `ExactWorkKind` branches, hoisted per-chunk
   plane-pointer array allocation out of the decode loop, and removed the
-  duplicate `ws_waveform_result_info_v1` call during tier decode (#71).
+  duplicate `ws_waveform_result_info_v1` call during tier decode. Exact
+  analysis now serializes WVT3 tiers straight from the analyzer's result
+  instead of rebuilding a native result from display peaks before each store;
+  the detailed and universal tier lookups share one detached task; the
+  `ZigWaveformCore`, `WaveformTierCodec` and `prioritizeForeground` forwarders
+  and an unreachable short-file persist branch are gone. Tiers, LUFS, sample
+  peak and cache behavior are unchanged (#71).
 - Collapsed macOS `BackgroundRefinementCoordinator` status polling onto a single
   `ws_refinement_status_v1` call and unified policy-input assembly. The core now
   reads every queue count under one catalog lock instead of five separate

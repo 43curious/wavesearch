@@ -462,12 +462,6 @@ nonisolated enum SequentialPCMReaderFactory {
     }
 }
 
-nonisolated enum ExactAnalysisPurpose: Sendable, Hashable {
-    case selectedEnvelopeOnly
-    case selectedLoudnessComplete
-    case backgroundUniversal
-}
-
 nonisolated func planarFloatAudioFormat(sampleRate: Double, channels: Int) -> AVAudioFormat? {
     guard sampleRate.isFinite, sampleRate >= 1, sampleRate <= 768_000,
           channels > 0, channels <= 256 else { return nil }
@@ -484,6 +478,8 @@ nonisolated func planarFloatAudioFormat(sampleRate: Double, channels: Int) -> AV
     return AVAudioFormat(standardFormatWithSampleRate: sampleRate, channelLayout: layout)
 }
 
+/// Sparse provisional overviews; exact analysis and the WVT3 tier codec live in
+/// ZigWaveformAnalysis.swift.
 nonisolated enum AudioAnalyzer {
     static let version: UInt32 = 3
     static let sparsePreviewThresholdFrames: Int64 = 131_072
@@ -502,7 +498,7 @@ nonisolated enum AudioAnalyzer {
         // Publish exact extrema for short effects without making first display
         // wait for the substantially more expensive BS.1770 pass.
         if totalFrames <= sparsePreviewThresholdFrames {
-            return try exact(file: file, signature: signature, purpose: .selectedEnvelopeOnly)
+            return try exact(file: file, signature: signature, purpose: .selectedEnvelopeOnly).waveform
         }
 
         let outputBuckets = 256
@@ -590,17 +586,6 @@ nonisolated enum AudioAnalyzer {
             fidelity: .provisional,
             loudness: .init(integratedLUFS: nil, samplePeakDBFS: nil, analysisComplete: false)
         )
-    }
-
-    /// Exact extrema and, for loudness purposes, BS.1770 integrated loudness
-    /// and sample peak, from libwavesearch's streaming analyzer.
-    static func exact(
-        file: SoundFile,
-        signature: WaveformSourceSignature,
-        purpose: ExactAnalysisPurpose,
-        readerPreference: PCMReaderPreference = .automatic
-    ) throws -> WaveformData {
-        try ZigWaveformCore.analyze(file: file, signature: signature, purpose: purpose, readerPreference: readerPreference)
     }
 
     private static func scaledFloor(_ value: Int64, multiplier: Int, divisor: Int64) -> Int64 {

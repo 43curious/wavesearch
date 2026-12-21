@@ -14,17 +14,42 @@ nonisolated struct WaveformCoreError: Error, CustomStringConvertible, Sendable {
     var description: String { message }
 }
 
-nonisolated enum ZigWaveformCore {
-    static let analyzerVersion: UInt32 = 3
+nonisolated enum PersistentWaveformTier: UInt32, Sendable {
+    case universal = 1
+    case detailed = 2
+}
+
+nonisolated enum ExactAnalysisPurpose: Sendable, Hashable {
+    case selectedEnvelopeOnly
+    case selectedLoudnessComplete
+    case backgroundUniversal
+}
+
+/// WVT3 blobs serialized from the analyzer's own result handle.
+nonisolated struct EncodedWaveformTiers: Sendable {
+    let universal: Data
+    let detailed: Data?
+}
+
+nonisolated struct ExactWaveformAnalysis: Sendable {
+    let waveform: WaveformData
+    /// Present for loudness-complete purposes; `detailed` only for selected work.
+    let tiers: EncodedWaveformTiers?
+}
+
+nonisolated extension AudioAnalyzer {
     static let codecVersion: UInt32 = 3
     private static let chunkFrames: AVAudioFrameCount = 32_768
 
-    static func analyze(
+    /// Streams host-decoded PCM through libwavesearch's analyzer for exact
+    /// extrema and, for loudness purposes, BS.1770 integrated loudness, sample
+    /// peak and the WVT3 tiers to persist.
+    static func exact(
         file: SoundFile,
         signature: WaveformSourceSignature,
         purpose: ExactAnalysisPurpose,
         readerPreference: PCMReaderPreference = .automatic
-    ) throws -> WaveformData {
+    ) throws -> ExactWaveformAnalysis {
         let reader = try SequentialPCMReaderFactory.open(
             url: URL(fileURLWithPath: file.path),
             signature: signature,
@@ -57,16 +82,16 @@ nonisolated enum ZigWaveformCore {
         var status = ws_waveform_analyzer_create_v1(&config, &analyzer)
         guard status == 0, let analyzer else { throw WaveformCoreError(status: status) }
         defer { ws_waveform_analyzer_destroy(analyzer) }
+        func checkCancellation() throws {
+            guard Task.isCancelled else { return }
+            _ = ws_waveform_analyzer_cancel(analyzer)
+            throw CancellationError()
+        }
 
         var planes = [UnsafePointer<Float>?](repeating: nil, count: sourceChannels)
         var consumed: Int64 = 0
         while consumed < reader.frameCount {
-            do {
-                try Task.checkCancellation()
-            } catch {
-                _ = ws_waveform_analyzer_cancel(analyzer)
-                throw error
-            }
+            try checkCancellation()
             buffer.frameLength = 0
             let requested = AVAudioFrameCount(min(Int64(chunkFrames), reader.frameCount - consumed))
             try reader.read(into: buffer, frameCount: requested)
@@ -89,30 +114,42 @@ nonisolated enum ZigWaveformCore {
             consumed += Int64(frameCount)
         }
         guard consumed == reader.frameCount else { throw CocoaError(.fileReadCorruptFile) }
-        do {
-            try Task.checkCancellation()
-        } catch {
-            _ = ws_waveform_analyzer_cancel(analyzer)
-            throw error
-        }
+        try checkCancellation()
 
         var result: OpaquePointer?
         status = ws_waveform_analyzer_finish_v1(analyzer, &result)
         guard status == 0, let result else { throw WaveformCoreError(status: status) }
         defer { ws_waveform_result_destroy(result) }
 
-        let after = try WaveformSourceSignature.capture(file, analyzerVersion: analyzerVersion)
+        let after = try WaveformSourceSignature.capture(file, analyzerVersion: version)
         guard after == signature else { throw CocoaError(.fileReadUnknown) }
-        return try waveformData(from: result, standardizedPath: signature.standardizedPath).data
+        let tiers: EncodedWaveformTiers? = purpose == .selectedEnvelopeOnly ? nil : .init(
+            universal: try serialize(result, tier: .universal),
+            detailed: purpose == .selectedLoudnessComplete ? try serialize(result, tier: .detailed) : nil
+        )
+        return .init(waveform: try waveformData(from: result, standardizedPath: signature.standardizedPath).data, tiers: tiers)
     }
 
-    static func encode(_ waveform: WaveformData, tier: PersistentWaveformTier) throws -> Data {
-        guard waveform.fidelity == .exact, waveform.loudness.analysisComplete,
-              let level = tier == .universal ? waveform.levels.first : waveform.levels.last else {
-            throw CocoaError(.fileWriteInvalidFileName)
+    static func decodeTier(_ blob: Data, standardizedPath: String) throws -> (PersistentWaveformTier, WaveformData) {
+        var result: OpaquePointer?
+        let status = blob.withUnsafeBytes { raw in
+            ws_waveform_result_deserialize_wvt3_v1(
+                raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                UInt64(raw.count),
+                &result
+            )
         }
-        let result = try makeResult(from: waveform, level: level, tier: tier)
+        guard status == 0, let result else { throw WaveformCoreError(status: status) }
         defer { ws_waveform_result_destroy(result) }
+        let (purpose, data) = try waveformData(from: result, standardizedPath: standardizedPath)
+        switch purpose {
+        case 1: return (.detailed, data)
+        case 2: return (.universal, data)
+        default: throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
+    private static func serialize(_ result: OpaquePointer, tier: PersistentWaveformTier) throws -> Data {
         var required: UInt64 = 0
         var status = ws_waveform_result_serialize_wvt3_v1(result, tier.rawValue, nil, 0, &required)
         guard status == 0, required > 0, required <= 4 * 1024 * 1024 else {
@@ -132,81 +169,6 @@ nonisolated enum ZigWaveformCore {
         return output
     }
 
-    static func decode(_ blob: Data, standardizedPath: String) throws -> (PersistentWaveformTier, WaveformData) {
-        var result: OpaquePointer?
-        let status = blob.withUnsafeBytes { raw in
-            ws_waveform_result_deserialize_wvt3_v1(
-                raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                UInt64(raw.count),
-                &result
-            )
-        }
-        guard status == 0, let result else { throw WaveformCoreError(status: status) }
-        defer { ws_waveform_result_destroy(result) }
-        let (purpose, data) = try waveformData(from: result, standardizedPath: standardizedPath)
-        let tier: PersistentWaveformTier
-        switch purpose {
-        case 1: tier = .detailed
-        case 2: tier = .universal
-        default: throw CocoaError(.fileReadCorruptFile)
-        }
-        return (tier, data)
-    }
-
-    private static func makeResult(
-        from waveform: WaveformData,
-        level: WaveformLevel,
-        tier: PersistentWaveformTier
-    ) throws -> OpaquePointer {
-        guard waveform.sampleRate.isFinite, waveform.sampleRate >= 1, waveform.sampleRate <= 768_000,
-              waveform.frameCount > 0,
-              waveform.sourceChannelCount > 0, waveform.sourceChannelCount <= 256,
-              waveform.signature.fileSize >= 0, waveform.signature.modificationNanoseconds >= 0,
-              level.bucketCount > 0, level.bucketCount <= 4_096,
-              !level.channels.isEmpty, level.channels.count <= 2 else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        var info = WSWaveformResultInfo()
-        info.struct_size = UInt32(MemoryLayout<WSWaveformResultInfo>.size)
-        info.version = 1
-        info.analyzer_version = analyzerVersion
-        info.codec_version = codecVersion
-        info.purpose = tier == .universal ? 2 : 1
-        info.resolved_backend = 2 // Host-supplied canonical peaks.
-        info.flags = 8 | (tier == .detailed ? 16 : 0)
-        if waveform.loudness.analysisComplete { info.flags |= 1 }
-        if let lufs = waveform.loudness.integratedLUFS {
-            info.flags |= 2
-            info.integrated_lufs = lufs
-        }
-        if let peak = waveform.loudness.samplePeakDBFS {
-            info.flags |= 4
-            info.sample_peak_dbfs = peak
-        }
-        info.level_count = 1
-        setBucketCount(&info, index: 0, value: UInt32(level.bucketCount))
-        info.sample_rate = waveform.sampleRate
-        info.frame_count = UInt64(waveform.frameCount)
-        info.source_channel_count = UInt32(waveform.sourceChannelCount)
-        info.rendered_channel_count = UInt32(level.channels.count)
-        info.source_file_size = waveform.signature.fileSize
-        info.source_mtime_ns = waveform.signature.modificationNanoseconds
-        info.source_content_hash = waveform.signature.contentHash
-
-        var peaks: [WSWaveformPeak] = []
-        peaks.reserveCapacity(level.bucketCount * level.channels.count)
-        for channel in level.channels {
-            guard channel.count == level.bucketCount else { throw CocoaError(.fileWriteUnknown) }
-            peaks.append(contentsOf: channel.map { WSWaveformPeak(minimum: $0.minimum, maximum: $0.maximum) })
-        }
-        var result: OpaquePointer?
-        let status = peaks.withUnsafeBufferPointer {
-            ws_waveform_result_create_v1(&info, $0.baseAddress, UInt64($0.count), &result)
-        }
-        guard status == 0, let result else { throw WaveformCoreError(status: status) }
-        return result
-    }
-
     private static func waveformData(
         from result: OpaquePointer,
         standardizedPath: String
@@ -215,29 +177,34 @@ nonisolated enum ZigWaveformCore {
         info.struct_size = UInt32(MemoryLayout<WSWaveformResultInfo>.size)
         info.version = 1
         var status = ws_waveform_result_info_v1(result, &info)
-        guard status == 0, info.level_count > 0, info.level_count <= 4 else {
+        let renderedChannels = Int(info.rendered_channel_count)
+        guard status == 0, info.level_count > 0, info.level_count <= 4, renderedChannels > 0 else {
             throw WaveformCoreError(status: status)
         }
+        let bucketCounts = withUnsafeBytes(of: info.level_bucket_counts) {
+            Array($0.bindMemory(to: UInt32.self).prefix(Int(info.level_count))).map(Int.init)
+        }
+        guard let largest = bucketCounts.max(), bucketCounts.allSatisfy({ $0 > 0 }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        // One channel-major scratch buffer serves every level.
+        let peaks = UnsafeMutableBufferPointer<WSWaveformPeak>.allocate(capacity: largest * renderedChannels)
+        defer { peaks.deallocate() }
         var levels: [WaveformLevel] = []
-        levels.reserveCapacity(Int(info.level_count))
-        for index in 0..<Int(info.level_count) {
-            let bucketCount = Int(getBucketCount(info, index: index))
-            let renderedChannels = Int(info.rendered_channel_count)
-            guard bucketCount > 0, renderedChannels > 0 else { throw CocoaError(.fileReadCorruptFile) }
-            var required: UInt64 = 0
-            status = ws_waveform_result_copy_level_v1(result, UInt32(index), nil, 0, &required)
+        levels.reserveCapacity(bucketCounts.count)
+        for (index, bucketCount) in bucketCounts.enumerated() {
+            var required = UInt64(bucketCount * renderedChannels)
+            status = ws_waveform_result_copy_level_v1(result, UInt32(index), peaks.baseAddress, required, &required)
             guard status == 0, required == UInt64(bucketCount * renderedChannels) else {
                 throw WaveformCoreError(status: status)
             }
-            var peaks = [WSWaveformPeak](repeating: .init(minimum: 0, maximum: 0), count: Int(required))
-            status = peaks.withUnsafeMutableBufferPointer {
-                ws_waveform_result_copy_level_v1(result, UInt32(index), $0.baseAddress, UInt64($0.count), &required)
-            }
-            guard status == 0 else { throw WaveformCoreError(status: status) }
             let channels = (0..<renderedChannels).map { channel in
-                (0..<bucketCount).map { bucket in
-                    let peak = peaks[channel * bucketCount + bucket]
-                    return WaveformPeak(minimum: peak.minimum, maximum: peak.maximum)
+                [WaveformPeak](unsafeUninitializedCapacity: bucketCount) { output, initialized in
+                    for bucket in 0..<bucketCount {
+                        let peak = peaks[channel * bucketCount + bucket]
+                        output[bucket] = .init(minimum: peak.minimum, maximum: peak.maximum)
+                    }
+                    initialized = bucketCount
                 }
             }
             levels.append(.init(bucketCount: bucketCount, channels: channels))
@@ -263,16 +230,5 @@ nonisolated enum ZigWaveformCore {
                 analysisComplete: (info.flags & 1) != 0
             )
         ))
-    }
-
-    private static func setBucketCount(_ info: inout WSWaveformResultInfo, index: Int, value: UInt32) {
-        withUnsafeMutableBytes(of: &info.level_bucket_counts) { raw in
-            raw.bindMemory(to: UInt32.self)[index] = value
-        }
-    }
-
-    private static func getBucketCount(_ info: WSWaveformResultInfo, index: Int) -> UInt32 {
-        var counts = info.level_bucket_counts
-        return withUnsafeBytes(of: &counts) { $0.bindMemory(to: UInt32.self)[index] }
     }
 }

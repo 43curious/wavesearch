@@ -2,11 +2,6 @@ import Foundation
 import OSLog
 import WaveSearchKit
 
-nonisolated enum PersistentWaveformTier: UInt32, Sendable {
-    case universal = 1
-    case detailed = 2
-}
-
 actor AudioAnalysisRepository {
     static let shared = AudioAnalysisRepository()
 
@@ -14,7 +9,7 @@ actor AudioAnalysisRepository {
     private var order: [String] = []
 
     private struct InFlightExact {
-        let task: Task<WaveformData, Error>
+        let task: Task<ExactWaveformAnalysis, Error>
         var background: Bool
         var consumers: Set<UUID>
     }
@@ -32,19 +27,16 @@ actor AudioAnalysisRepository {
         }
     }
 
-    func analysis(for file: SoundFile) async throws -> WaveformData {
-        var latest: WaveformData?
-        for try await stage in analysisStages(for: file) { latest = stage }
-        guard let latest else { throw CocoaError(.fileReadUnknown) }
-        return latest
-    }
-
     func backfillUniversal(for file: SoundFile) async throws {
         guard admissionGate.admit() else { throw CancellationError() }
         defer { admissionGate.release() }
 
-        let signature = try await prepareSource(file)
-        if try await loadTier(.universal, file: file, signature: signature) != nil { return }
+        let (signature, cached) = try await runTrackedDetached(priority: .utility) {
+            let signature = try Self.captureSignature(file)
+            return (signature, Self.loadTier(in: [.universal], fileID: file.id, signature: signature))
+        }
+        try Task.checkCancellation()
+        if cached != nil { return }
         let exact = try await sharedExactAnalysis(
             file: file,
             signature: signature,
@@ -52,16 +44,12 @@ actor AudioAnalysisRepository {
             priority: .background
         )
         try Task.checkCancellation()
-        try await persist(exact, fileID: file.id, includeDetailed: false)
+        try await persist(exact, fileID: file.id)
     }
 
-    func prioritizeForeground(fileID _: Int) async {
-        // A 512-bucket background pass cannot be promoted into selected 4096
-        // detail after samples have already been consumed. Cancel it and wait
-        // for its decoder to unwind before foreground work starts.
-        await cancelBackgroundAnalysis()
-    }
-
+    /// Cancels background universal passes and waits for their decoders to
+    /// unwind. A 512-bucket pass cannot be promoted into selected 4096 detail
+    /// after samples have been consumed, so foreground selection calls this.
     func cancelBackgroundAnalysis() async {
         guard admissionGate.admit() else { return }
         defer { admissionGate.release() }
@@ -107,7 +95,8 @@ actor AudioAnalysisRepository {
         }
         defer { admissionGate.release() }
         do {
-            let signature = try await prepareSource(file)
+            let signature = try await runTrackedDetached(priority: .utility) { try Self.captureSignature(file) }
+            try Task.checkCancellation()
             let key = cacheKey(file: file, signature: signature)
             if let cached = memory[key], cached.signature == signature {
                 touchMemory(key)
@@ -116,22 +105,26 @@ actor AudioAnalysisRepository {
                 return
             }
 
-            if let detailed = try await loadTier(.detailed, file: file, signature: signature) {
+            let cached = try await runTrackedDetached(priority: .utility) {
+                Self.loadTier(in: [.detailed, .universal], fileID: file.id, signature: signature)
+            }
+            try Task.checkCancellation()
+            switch cached {
+            case let (.detailed, detailed)?:
                 WaveformSignposts.event("DetailedCacheHit", fileID: file.id)
                 insertMemory(detailed, key: key)
                 continuation.yield(detailed)
                 continuation.finish()
                 launchTrackedDetached(priority: .utility) {
-                    _ = ws_waveform_tier_touch(Int32(file.id), UInt32(WS_WAVEFORM_TIER_DETAILED))
+                    _ = ws_waveform_tier_touch(Int32(file.id), PersistentWaveformTier.detailed.rawValue)
                 }
                 return
-            }
-
-            if let universal = try await loadTier(.universal, file: file, signature: signature) {
+            case let (.universal, universal)?:
                 WaveformSignposts.event("UniversalCacheHit", fileID: file.id)
                 continuation.yield(universal)
                 try Task.checkCancellation()
-            } else {
+            case nil:
+                // Short sources publish an exact envelope here; loudness follows.
                 let previewInterval = WaveformSignposts.begin("SparsePreview", fileID: file.id)
                 let preview = try await runTrackedDetached(priority: .userInitiated) {
                     try AudioAnalyzer.preview(file: file, signature: signature)
@@ -139,13 +132,6 @@ actor AudioAnalysisRepository {
                 try Task.checkCancellation()
                 WaveformSignposts.end("SparsePreview", id: previewInterval, fileID: file.id)
                 continuation.yield(preview)
-
-                if preview.fidelity == .exact, preview.loudness.analysisComplete {
-                    try await persist(preview, fileID: file.id, includeDetailed: true)
-                    insertMemory(preview, key: key)
-                    continuation.finish()
-                    return
-                }
             }
 
             let exact = try await sharedExactAnalysis(
@@ -155,9 +141,9 @@ actor AudioAnalysisRepository {
                 priority: .userInitiated
             )
             try Task.checkCancellation()
-            try await persist(exact, fileID: file.id, includeDetailed: true)
-            insertMemory(exact, key: key)
-            continuation.yield(exact)
+            try await persist(exact, fileID: file.id)
+            insertMemory(exact.waveform, key: key)
+            continuation.yield(exact.waveform)
             continuation.finish()
         } catch is CancellationError {
             continuation.finish(throwing: CancellationError())
@@ -166,21 +152,18 @@ actor AudioAnalysisRepository {
         }
     }
 
-    private func prepareSource(_ file: SoundFile) async throws -> WaveformSourceSignature {
-        let signature = try await runTrackedDetached(priority: .utility) {
-            let captured = try WaveformSourceSignature.capture(file, analyzerVersion: AudioAnalyzer.version)
-            guard ws_waveform_identity_refresh(
-                Int32(file.id),
-                captured.contentHash,
-                captured.fileSize,
-                captured.modificationNanoseconds
-            ) == 0 else {
-                throw CocoaError(.fileReadUnknown)
-            }
-            return captured
+    /// Captures source identity and refreshes unknown legacy catalog identity.
+    private nonisolated static func captureSignature(_ file: SoundFile) throws -> WaveformSourceSignature {
+        let captured = try WaveformSourceSignature.capture(file, analyzerVersion: AudioAnalyzer.version)
+        guard ws_waveform_identity_refresh(
+            Int32(file.id),
+            captured.contentHash,
+            captured.fileSize,
+            captured.modificationNanoseconds
+        ) == 0 else {
+            throw CocoaError(.fileReadUnknown)
         }
-        try Task.checkCancellation()
-        return signature
+        return captured
     }
 
     private func sharedExactAnalysis(
@@ -188,13 +171,13 @@ actor AudioAnalysisRepository {
         signature: WaveformSourceSignature,
         purpose: ExactAnalysisPurpose,
         priority: TaskPriority
-    ) async throws -> WaveformData {
+    ) async throws -> ExactWaveformAnalysis {
         guard admissionGate.admit() else { throw CancellationError() }
         defer { admissionGate.release() }
 
         let key = "\(cacheKey(file: file, signature: signature))#\(purpose)"
         let consumer = UUID()
-        let task: Task<WaveformData, Error>
+        let task: Task<ExactWaveformAnalysis, Error>
         let interval: OSSignpostID?
         if var existing = inFlight[key] {
             WaveformSignposts.event("JoinInFlight", fileID: file.id)
@@ -212,18 +195,13 @@ actor AudioAnalysisRepository {
         }
 
         return try await withTaskCancellationHandler {
-            do {
-                let value = try await task.value
+            defer {
                 if let interval { WaveformSignposts.end("ExactAndLUFS", id: interval, fileID: file.id) }
                 releaseExactConsumer(key: key, consumer: consumer, cancelIfEmpty: false)
-                return value
-            } catch {
-                if let interval { WaveformSignposts.end("ExactAndLUFS", id: interval, fileID: file.id) }
-                releaseExactConsumer(key: key, consumer: consumer, cancelIfEmpty: false)
-                throw error
             }
+            return try await task.value
         } onCancel: {
-            Task { await self.cancelExactConsumer(key: key, consumer: consumer) }
+            Task { await self.releaseExactConsumer(key: key, consumer: consumer, cancelIfEmpty: true) }
         }
     }
 
@@ -255,10 +233,6 @@ actor AudioAnalysisRepository {
         }
     }
 
-    private func cancelExactConsumer(key: String, consumer: UUID) {
-        releaseExactConsumer(key: key, consumer: consumer, cancelIfEmpty: true)
-    }
-
     private func releaseExactConsumer(key: String, consumer: UUID, cancelIfEmpty: Bool) {
         guard var flight = inFlight[key] else { return }
         flight.consumers.remove(consumer)
@@ -270,68 +244,52 @@ actor AudioAnalysisRepository {
         }
     }
 
-    private func loadTier(
-        _ tier: PersistentWaveformTier,
-        file: SoundFile,
+    /// Returns the first stored tier in `tiers` that decodes for `signature`.
+    private nonisolated static func loadTier(
+        in tiers: [PersistentWaveformTier],
+        fileID: Int,
         signature: WaveformSourceSignature
-    ) async throws -> WaveformData? {
-        let decoded = try await runTrackedDetached(priority: .utility) { () -> WaveformData? in
-            let size = ws_waveform_tier_size(Int32(file.id), tier.rawValue)
-            guard size > 0, size <= 4 * 1024 * 1024 else { return nil }
+    ) -> (PersistentWaveformTier, WaveformData)? {
+        for tier in tiers {
+            let size = ws_waveform_tier_size(Int32(fileID), tier.rawValue)
+            guard size > 0, size <= 4 * 1024 * 1024 else { continue }
             var data = Data(count: Int(size))
             let loaded = data.withUnsafeMutableBytes { raw in
                 ws_waveform_tier_load(
-                    Int32(file.id),
+                    Int32(fileID),
                     tier.rawValue,
                     raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
                     UInt64(raw.count)
                 )
             }
-            guard loaded == size,
-                  let (decodedTier, waveform) = try? ZigWaveformCore.decode(data, standardizedPath: signature.standardizedPath),
-                  decodedTier == tier, waveform.signature == signature else { return nil }
-            return waveform
+            if loaded == size,
+               let (decodedTier, waveform) = try? AudioAnalyzer.decodeTier(data, standardizedPath: signature.standardizedPath),
+               decodedTier == tier, waveform.signature == signature {
+                return (tier, waveform)
+            }
         }
-        try Task.checkCancellation()
-        return decoded
+        return nil
     }
 
-    private func persist(_ value: WaveformData, fileID: Int, includeDetailed: Bool) async throws {
-        guard value.fidelity == .exact, value.loudness.analysisComplete else {
-            throw CocoaError(.fileWriteInvalidFileName)
-        }
+    private func persist(_ exact: ExactWaveformAnalysis, fileID: Int) async throws {
+        guard let tiers = exact.tiers else { throw CocoaError(.fileWriteInvalidFileName) }
+        let identity = exact.waveform.signature
         let interval = WaveformSignposts.begin("TierStore", fileID: fileID)
         let result = try await runTrackedDetached(priority: .utility) {
-            let universal = try ZigWaveformCore.encode(value, tier: .universal)
-            let detailed = includeDetailed ? try ZigWaveformCore.encode(value, tier: .detailed) : nil
-            return universal.withUnsafeBytes { universalRaw in
-                let universalPtr = universalRaw.baseAddress?.assumingMemoryBound(to: UInt8.self)
-                if let detailed {
-                    return detailed.withUnsafeBytes { detailedRaw in
-                        ws_waveform_tiers_store(
-                            Int32(fileID),
-                            value.signature.contentHash,
-                            value.signature.fileSize,
-                            value.signature.modificationNanoseconds,
-                            ZigWaveformCore.codecVersion,
-                            universalPtr,
-                            UInt64(universalRaw.count),
-                            detailedRaw.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                            UInt64(detailedRaw.count)
-                        )
-                    }
+            tiers.universal.withUnsafeBytes { universal in
+                (tiers.detailed ?? Data()).withUnsafeBytes { detailed in
+                    ws_waveform_tiers_store(
+                        Int32(fileID),
+                        identity.contentHash,
+                        identity.fileSize,
+                        identity.modificationNanoseconds,
+                        AudioAnalyzer.codecVersion,
+                        universal.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                        UInt64(universal.count),
+                        tiers.detailed == nil ? nil : detailed.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                        UInt64(detailed.count)
+                    )
                 }
-                return ws_waveform_tiers_store(
-                    Int32(fileID),
-                    value.signature.contentHash,
-                    value.signature.fileSize,
-                    value.signature.modificationNanoseconds,
-                    ZigWaveformCore.codecVersion,
-                    universalPtr,
-                    UInt64(universalRaw.count),
-                    nil,
-                    0
-                )
             }
         }
         guard result == 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -408,22 +366,5 @@ private nonisolated final class WorkAdmissionGate: @unchecked Sendable {
         precondition(active == 0, "Drain repository work before resuming")
         accepting = true
         lock.unlock()
-    }
-}
-
-nonisolated enum WaveformTierCodec {
-    static let codecVersion = ZigWaveformCore.codecVersion
-    struct Decoded: Sendable {
-        let tier: PersistentWaveformTier
-        let data: WaveformData
-    }
-
-    static func encode(_ waveform: WaveformData, tier: PersistentWaveformTier) throws -> Data {
-        try ZigWaveformCore.encode(waveform, tier: tier)
-    }
-
-    static func decode(_ blob: Data, standardizedPath: String) throws -> Decoded {
-        let (tier, data) = try ZigWaveformCore.decode(blob, standardizedPath: standardizedPath)
-        return .init(tier: tier, data: data)
     }
 }
