@@ -164,10 +164,14 @@ explicitly assigned. Entries describe changes, not planned features.
   `ws_refinement_status_v1` call (one core lock/round-trip instead of four) and
   unified policy-input assembly (#70).
 - Factored repetitive C-ABI error reporting, struct-size validation,
-  example-result buffer checks, and query-cancellation scoping in
-  `core/src/main_c.zig` (`fail`, `failErr`, `failQueryErr`,
-  `validateOutStruct`, `validateExampleResults`, `QueryScope`), trimming over
-  550 lines while preserving ABI-1 signatures and error messages (#69).
+  example-result buffer checks, handle allocation and query-cancellation
+  scoping in `core/src/main_c.zig` and `main_c_superseded.zig` (`fail`,
+  `failErr`, `cStatus`, `createHandle`, `validateOutStruct`,
+  `validateExampleResults`, `folderFilter`, `withQuery`), trimming over 600
+  lines while preserving ABI-1 symbols, signatures and error messages. Every
+  request-aware export now runs through `withQuery`, so a request canceled
+  before or during a call returns `WS_QUERY_CANCELLED` (-2) uniformly; the
+  C ABI test checks this for all of them (#69).
 - Consolidated `clap_audio.zig` decoding (#68): one `AudioFile` owns file
   open, size cap, header parse, and post-read stat identity checks; core file
   fingerprints (`CoreSharedDecoder.initFingerprint`/`nextFingerprint`, which

@@ -81,22 +81,34 @@ pub fn setLastErrorMessage(message: []const u8) void {
     last_error_buf[len] = 0;
 }
 
-fn fail(message: []const u8) c_int {
+// ABI-1 status helpers: -1 records the diagnostic in the thread's last error.
+pub fn fail(message: []const u8) c_int {
     setLastErrorMessage(message);
     return -1;
 }
 
-fn failErr(err: anyerror) c_int {
+pub fn failErr(err: anyerror) c_int {
     setLastError(err);
     return -1;
 }
 
-fn failQueryErr(err: anyerror) c_int {
-    setLastError(err);
-    return queryResult(-1);
+/// 0 on success, otherwise -1 with the error name as the last error.
+pub fn cStatus(result: anyerror!void) c_int {
+    result catch |err| return failErr(err);
+    return 0;
 }
 
-fn validateOutStruct(comptime T: type, ptr: ?*T, null_msg: []const u8, small_msg: []const u8) ?*T {
+/// Allocates a default-initialized host-owned handle; NULL on allocation failure.
+fn createHandle(comptime T: type) ?*T {
+    const handle = allocator.create(T) catch {
+        setLastErrorMessage("OutOfMemory");
+        return null;
+    };
+    handle.* = .{};
+    return handle;
+}
+
+pub fn validateOutStruct(comptime T: type, ptr: ?*T, null_msg: []const u8, small_msg: []const u8) ?*T {
     const out = ptr orelse {
         setLastErrorMessage(null_msg);
         return null;
@@ -108,23 +120,37 @@ fn validateOutStruct(comptime T: type, ptr: ?*T, null_msg: []const u8, small_msg
     return out;
 }
 
+/// Catalog folder filter: -1 selects every folder.
+fn folderFilter(folder_id: c_int) ?c_int {
+    return if (folder_id == -1) null else folder_id;
+}
+
+/// Installs a request as this thread's query cancellation scope until `end`,
+/// so later legacy calls on the thread stay independent of it.
 const QueryScope = struct {
     previous: ?*query_cancel.Request,
 
-    fn enter(request: ?*query_cancel.Request) ?QueryScope {
-        const req = request orelse {
-            setLastErrorMessage("NullQueryRequest");
-            return null;
-        };
-        const prev = query_cancel.current;
-        query_cancel.current = req;
-        return .{ .previous = prev };
+    fn begin(request: ?*query_cancel.Request) QueryScope {
+        const scope: QueryScope = .{ .previous = query_cancel.current };
+        query_cancel.current = request;
+        return scope;
     }
 
-    fn deinit(self: QueryScope) void {
+    fn end(self: QueryScope) void {
         query_cancel.current = self.previous;
     }
 };
+
+/// Runs a request-aware call: -1 for a NULL request, otherwise `body(args)`
+/// inside the request's scope. A request canceled before or during the call
+/// returns -2 whatever `body` produced, so every query export reports
+/// cancellation the same way.
+fn withQuery(request: ?*query_cancel.Request, comptime body: anytype, args: anytype) c_int {
+    const scope = QueryScope.begin(request orelse return fail("NullQueryRequest"));
+    defer scope.end();
+    if (query_cancel.isCancelled()) return queryResult(0);
+    return queryResult(@call(.auto, body, args));
+}
 
 pub const Engine = struct {
     open: bool = false,
@@ -133,12 +159,7 @@ pub const Engine = struct {
 var active_engine: ?*Engine = null;
 
 pub export fn ws_engine_create_v1() ?*Engine {
-    const engine = allocator.create(Engine) catch {
-        setLastErrorMessage("OutOfMemory");
-        return null;
-    };
-    engine.* = .{};
-    return engine;
+    return createHandle(Engine);
 }
 
 pub export fn ws_engine_open_v1(engine: ?*Engine, db_path: ?[*:0]const u8) c_int {
@@ -190,8 +211,7 @@ pub export fn ws_init(db_path: ?[*:0]const u8) c_int {
     }
     clap_provider.unload();
     semantic.reset();
-    db.open(allocator, std.mem.span(path)) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.open(allocator, std.mem.span(path)));
 }
 
 pub export fn ws_deinit() void {
@@ -233,17 +253,11 @@ pub export fn ws_refinement_policy_evaluate_v1(input: ?*const @import("c").WSRef
 }
 
 pub export fn ws_refinement_estimator_create() ?*refinement_schedule.Estimator {
-    const est = allocator.create(refinement_schedule.Estimator) catch {
-        setLastErrorMessage("OutOfMemory");
-        return null;
-    };
-    est.* = .{};
-    return est;
+    return createHandle(refinement_schedule.Estimator);
 }
 
 pub export fn ws_refinement_estimator_destroy(estimator: ?*refinement_schedule.Estimator) void {
-    const est = estimator orelse return;
-    allocator.destroy(est);
+    if (estimator) |est| allocator.destroy(est);
 }
 
 pub export fn ws_refinement_estimator_record(estimator: ?*refinement_schedule.Estimator, queue: u32, items: i64, seconds: f64) void {
@@ -262,17 +276,11 @@ pub export fn ws_refinement_estimator_seconds_per_item(estimator: ?*const refine
 }
 
 pub export fn ws_refinement_schedule_create_v1() ?*refinement_schedule.Scheduler {
-    const sched = allocator.create(refinement_schedule.Scheduler) catch {
-        setLastErrorMessage("OutOfMemory");
-        return null;
-    };
-    sched.* = .{};
-    return sched;
+    return createHandle(refinement_schedule.Scheduler);
 }
 
 pub export fn ws_refinement_schedule_destroy_v1(schedule: ?*refinement_schedule.Scheduler) void {
-    const sched = schedule orelse return;
-    allocator.destroy(sched);
+    if (schedule) |sched| allocator.destroy(sched);
 }
 
 pub export fn ws_refinement_schedule_next_v1(schedule: ?*refinement_schedule.Scheduler, ready_mask: u32, now_ms: i64) u32 {
@@ -424,15 +432,13 @@ pub export fn ws_backup_create(destination: ?[*:0]const u8) c_int {
     const path = destination orelse return fail("NullBackupPath");
     lockMutations();
     defer mutation_mutex.unlock();
-    db.backup.backupTo(std.mem.span(path)) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.backup.backupTo(std.mem.span(path)));
 }
 
 pub export fn ws_backup_compact(destination: ?[*:0]const u8) c_int {
     query_cancel.current = null;
     const path = destination orelse return fail("NullBackupPath");
-    db.backup.compactTo(std.mem.span(path)) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.backup.compactTo(std.mem.span(path)));
 }
 
 pub export fn ws_backup_restore(source: ?[*:0]const u8) c_int {
@@ -441,8 +447,7 @@ pub export fn ws_backup_restore(source: ?[*:0]const u8) c_int {
     defer mutation_mutex.unlock();
     clap_provider.unload();
     semantic.reset();
-    db.backup.restoreFrom(std.mem.span(path)) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.backup.restoreFrom(std.mem.span(path)));
 }
 
 pub export fn ws_folder_count(folder_id: c_int) c_int {
@@ -519,42 +524,38 @@ pub export fn ws_selects_import_v1(json: ?[*]const u8, length: u64, out: ?*WSSel
 }
 pub export fn ws_selects_seed_favourites_v1(json: ?[*]const u8, length: u64) c_int {
     const bytes = selectsInput(json, length) catch |err| return failErr(err);
-    db.selectsSeed(allocator, bytes) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.selectsSeed(allocator, bytes));
 }
 pub export fn ws_selects_edit_v1(file_id: c_int, kind: u32, name: ?[*:0]const u8, start_ms: i64, end_ms: i64, enabled: c_int) c_int {
     const k = std.enums.fromInt(selects.Kind, kind) orelse return fail("InvalidSelectsKind");
     if (file_id <= 0 or (enabled != 0 and enabled != 1) or (k != .favourite and name == null)) return fail("InvalidSelectsEdit");
-    db.selectsEdit(file_id, k, if (name) |ptr| std.mem.span(ptr) else "", start_ms, end_ms, enabled == 1) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.selectsEdit(file_id, k, if (name) |ptr| std.mem.span(ptr) else "", start_ms, end_ms, enabled == 1));
 }
 pub export fn ws_selects_rename_v1(kind: u32, old_name: ?[*:0]const u8, new_name: ?[*:0]const u8) c_int {
     const k = std.enums.fromInt(selects.Kind, kind) orelse return fail("InvalidSelectsKind");
     if (old_name == null or new_name == null) return fail("InvalidSelectsName");
-    db.selectsRename(k, std.mem.span(old_name.?), std.mem.span(new_name.?)) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.selectsRename(k, std.mem.span(old_name.?), std.mem.span(new_name.?)));
 }
 pub export fn ws_selects_relink_v1(id: ?[*:0]const u8, file_id: c_int) c_int {
     if (id == null or file_id <= 0) return fail("InvalidSelectsLink");
-    db.selectsRelink(allocator, std.mem.span(id.?), file_id) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.selectsRelink(allocator, std.mem.span(id.?), file_id));
 }
 pub export fn ws_selects_remove_reference_v1(id: ?[*:0]const u8) c_int {
     if (id == null) return fail("InvalidSelectsID");
-    db.selectsRemoveReference(std.mem.span(id.?)) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.selectsRemoveReference(std.mem.span(id.?)));
 }
 pub export fn ws_selects_list_v1(request: ?*query_cancel.Request, kind: u32, name: ?[*:0]const u8, folder: c_int, after_id: c_int, out: ?[*]WSResult, max: c_int) c_int {
-    const scope = QueryScope.enter(request) orelse return -1;
-    defer scope.deinit();
-    if (query_cancel.isCancelled()) return queryResult(0);
+    return withQuery(request, selectsList, .{ kind, name, folder, after_id, out, max });
+}
+
+fn selectsList(kind: u32, name: ?[*:0]const u8, folder: c_int, after_id: c_int, out: ?[*]WSResult, max: c_int) c_int {
     const k = std.enums.fromInt(selects.Kind, kind) orelse return fail("InvalidSelectsKind");
     if (folder < -1 or after_id < 0 or max < 0 or max > 1000 or (max > 0 and out == null) or (k != .favourite and name == null)) return fail("InvalidSelectsQuery");
     if (max == 0) return 0;
-    const rows = db.selectsList(allocator, k, if (name) |ptr| std.mem.span(ptr) else "", if (folder == -1) null else folder, after_id, @intCast(max)) catch |err| return failQueryErr(err);
+    const rows = db.selectsList(allocator, k, if (name) |ptr| std.mem.span(ptr) else "", folderFilter(folder), after_id, @intCast(max)) catch |err| return failErr(err);
     defer allocator.free(rows);
     for (rows, 0..) |*row, i| search.copyResult(row, &out.?[i]);
-    return queryResult(@intCast(rows.len));
+    return @intCast(rows.len);
 }
 
 pub export fn ws_category_list_v1(folder_id: c_int, out: ?[*]WSCategory, max_categories: c_int) c_int {
@@ -562,7 +563,7 @@ pub export fn ws_category_list_v1(folder_id: c_int, out: ?[*]WSCategory, max_cat
     if (max_categories == 0) return 0;
     const values = out.?[0..@intCast(max_categories)];
     for (values) |value| if (value.struct_size != @sizeOf(WSCategory)) return fail("InvalidCategorySize");
-    return @intCast(db.categoryList(if (folder_id == -1) null else folder_id, values) catch |err| return failErr(err));
+    return @intCast(db.categoryList(folderFilter(folder_id), values) catch |err| return failErr(err));
 }
 
 pub export fn ws_file_category_v1(file_id: c_int, out: ?*WSCategory) c_int {
@@ -590,34 +591,31 @@ pub export fn ws_file_identity_v1(file_id: c_int, out: ?*WSFileIdentity) c_int {
 }
 
 pub export fn ws_duplicate_verify_v1(request: ?*query_cancel.Request, file_id: c_int, out: ?*WSDuplicateVerification) c_int {
-    const scope = QueryScope.enter(request) orelse return -1;
-    defer scope.deinit();
-    if (query_cancel.isCancelled()) return queryResult(0);
+    return withQuery(request, duplicateVerify, .{ file_id, out });
+}
+
+fn duplicateVerify(file_id: c_int, out: ?*WSDuplicateVerification) c_int {
     const result = validateOutStruct(WSDuplicateVerification, out, "NullVerificationOutput", "InvalidVerificationArguments") orelse return -1;
     if (file_id <= 0) return fail("InvalidVerificationArguments");
-    const verified = db.verifyDuplicates(file_id) catch |err| return failQueryErr(err);
+    const verified = db.verifyDuplicates(file_id) catch |err| return failErr(err);
     result.* = .{ .struct_size = @sizeOf(WSDuplicateVerification), .version = 1, .file_id = file_id, .candidate_count = verified.candidate_count, .verified_count = verified.verified_count, .reserved = 0, .source_bytes_read = verified.bytes_read };
-    return queryResult(0);
+    return 0;
 }
 
 pub export fn ws_fingerprint_storage_repack_v1(request: ?*query_cancel.Request, max_files: c_int, out: ?*WSFingerprintStorageResult) c_int {
-    const scope = QueryScope.enter(request) orelse return -1;
-    defer scope.deinit();
-    if (query_cancel.isCancelled()) return queryResult(0);
+    return withQuery(request, fingerprintStorageRepack, .{ max_files, out });
+}
+
+fn fingerprintStorageRepack(max_files: c_int, out: ?*WSFingerprintStorageResult) c_int {
     const result = validateOutStruct(WSFingerprintStorageResult, out, "NullStorageOutput", "InvalidStorageArguments") orelse return -1;
     if (max_files <= 0 or max_files > 1024) return fail("InvalidStorageArguments");
-    const stored = db.repackFingerprints(allocator, @intCast(max_files)) catch |err| return failQueryErr(err);
+    const stored = db.repackFingerprints(allocator, @intCast(max_files)) catch |err| return failErr(err);
     result.* = .{ .struct_size = @sizeOf(WSFingerprintStorageResult), .version = 1, .processed_count = stored.processed_count, .reserved = 0, .bytes_before = stored.bytes_before, .bytes_after = stored.bytes_after };
-    return queryResult(0);
+    return 0;
 }
 
 pub export fn ws_query_create() ?*query_cancel.Request {
-    const request = allocator.create(query_cancel.Request) catch {
-        setLastError(error.OutOfMemory);
-        return null;
-    };
-    request.* = .{};
-    return request;
+    return createHandle(query_cancel.Request);
 }
 
 pub export fn ws_query_cancel(request: ?*query_cancel.Request) void {
@@ -639,52 +637,44 @@ fn queryResult(result: c_int) c_int {
     return result;
 }
 
-// The handle remains sticky across the lexical and hybrid stages. Each call
-// restores TLS so subsequent legacy calls on this thread remain independent.
+// The handle remains sticky across the lexical and hybrid stages.
 pub export fn ws_search_v2(request: ?*query_cancel.Request, query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int, flags: u32) c_int {
-    const scope = QueryScope.enter(request) orelse return -1;
-    defer scope.deinit();
-    if (query_cancel.isCancelled()) return queryResult(0);
+    return withQuery(request, searchV2, .{ query, folder_id, out, max_results, flags });
+}
+
+fn searchV2(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int, flags: u32) c_int {
     if (flags > 1) return fail("InvalidSearchFlags");
-    if (flags == 0) return queryResult(searchV1(query, folder_id, out, max_results));
+    if (flags == 0) return searchV1(query, folder_id, out, max_results);
     const text = query orelse return fail("NullQuery");
     if (max_results < 0 or folder_id < -1 or (max_results > 0 and out == null)) return fail("InvalidSearchArguments");
-    if (max_results == 0) return queryResult(0);
-    const count = search.search(allocator, std.mem.span(text), if (folder_id == -1) null else folder_id, out.?, @intCast(max_results)) catch |err| return failQueryErr(err);
-    return queryResult(@intCast(count));
+    if (max_results == 0) return 0;
+    const count = search.search(allocator, std.mem.span(text), folderFilter(folder_id), out.?, @intCast(max_results)) catch |err| return failErr(err);
+    return @intCast(count);
 }
 
 pub export fn ws_list_folder_v2(request: ?*query_cancel.Request, folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
-    const scope = QueryScope.enter(request) orelse return -1;
-    defer scope.deinit();
-    if (query_cancel.isCancelled()) return queryResult(0);
-    return queryResult(listFolderV1(folder_id, out, max_results));
+    return withQuery(request, listFolderV1, .{ folder_id, out, max_results });
 }
 
 pub export fn ws_list_folder_page_v2(request: ?*query_cancel.Request, folder_id: c_int, after_name: ?[*:0]const u8, after_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
-    const scope = QueryScope.enter(request) orelse return -1;
-    defer scope.deinit();
-    if (query_cancel.isCancelled()) return queryResult(0);
+    return withQuery(request, listFolderPage, .{ folder_id, after_name, after_id, out, max_results });
+}
+
+fn listFolderPage(folder_id: c_int, after_name: ?[*:0]const u8, after_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
     if (folder_id < 0 or after_id < 0 or max_results < 0 or max_results > 1000 or (after_name == null and after_id != 0) or (max_results > 0 and out == null)) return fail("InvalidPageArguments");
     if (max_results == 0) return 0;
     const name = if (after_name) |ptr| std.mem.span(ptr) else null;
     if (name) |text| if (text.len > 255) return fail("InvalidPageCursor");
-    const count = search.listFolderPage(allocator, folder_id, name, after_id, out.?, @intCast(max_results)) catch |err| return failQueryErr(err);
-    return queryResult(@intCast(count));
+    const count = search.listFolderPage(allocator, folder_id, name, after_id, out.?, @intCast(max_results)) catch |err| return failErr(err);
+    return @intCast(count);
 }
 
 pub export fn ws_search_by_example_v2(request: ?*query_cancel.Request, path: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
-    const scope = QueryScope.enter(request) orelse return -1;
-    defer scope.deinit();
-    if (query_cancel.isCancelled()) return queryResult(0);
-    return queryResult(searchByExampleV1(path, folder_id, out, max_results));
+    return withQuery(request, searchByExampleV1, .{ path, folder_id, out, max_results });
 }
 
 pub export fn ws_search_by_example_pcm_v2(request: ?*query_cancel.Request, samples: ?[*]const f32, frames: u64, channels: u32, sample_rate: u32, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
-    const scope = QueryScope.enter(request) orelse return -1;
-    defer scope.deinit();
-    if (query_cancel.isCancelled()) return queryResult(0);
-    return queryResult(searchByExamplePcmV1(samples, frames, channels, sample_rate, folder_id, out, max_results));
+    return withQuery(request, searchByExamplePcmV1, .{ samples, frames, channels, sample_rate, folder_id, out, max_results });
 }
 
 pub fn searchV1(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
@@ -695,7 +685,7 @@ pub fn searchV1(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_
     const query_slice = std.mem.span(query_ptr);
     if (query_slice.len > 4096) return failErr(error.QueryTooLong);
     const parsed = search.parseSearchQuery(query_slice);
-    const target_folder = if (folder_id == -1) null else folder_id;
+    const target_folder = folderFilter(folder_id);
     const max: usize = @intCast(max_results);
     if (!parsed.impossible and !parsed.text.isEmpty() and clap_provider.canSearch()) {
         var embedding: [512]f32 = undefined;
@@ -755,9 +745,9 @@ pub fn clapIndexPending(folder_id: c_int, max_files: c_int, expected_generation:
     lockMutations();
     defer mutation_mutex.unlock();
     const result = if (expected_generation) |generation|
-        clap_provider.indexPendingExpected(allocator, if (folder_id == -1) null else folder_id, @intCast(max_files), generation)
+        clap_provider.indexPendingExpected(allocator, folderFilter(folder_id), @intCast(max_files), generation)
     else
-        clap_provider.indexPending(allocator, if (folder_id == -1) null else folder_id, @intCast(max_files));
+        clap_provider.indexPending(allocator, folderFilter(folder_id), @intCast(max_files));
     const value = result catch |err| return failErr(err);
     semantic.reset();
     packSemanticBlocks();
@@ -778,8 +768,7 @@ pub export fn ws_semantic_model_set(model_key: ?[*:0]const u8, dimension: c_int)
 pub export fn ws_semantic_embedding_upsert(file_id: c_int, content_hash: i64, values: ?[*]const f32, dimension: c_int) c_int {
     const vector_ptr = values orelse return fail("NullVector");
     if (file_id <= 0 or dimension <= 0 or dimension > vector.MAX_DIMENSION) return fail("InvalidDimensionOrFileId");
-    db.embeddings.upsertSemanticEmbedding(allocator, file_id, content_hash, vector_ptr[0..@intCast(dimension)]) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.embeddings.upsertSemanticEmbedding(allocator, file_id, content_hash, vector_ptr[0..@intCast(dimension)]));
 }
 
 pub export fn ws_search_with_embedding(
@@ -799,7 +788,7 @@ pub export fn ws_search_with_embedding(
         allocator,
         std.mem.span(query_ptr),
         vector_ptr[0..@intCast(dimension)],
-        if (folder_id == -1) null else folder_id,
+        folderFilter(folder_id),
         out_ptr,
         @intCast(max_results),
     ) catch |err| return failErr(err);
@@ -841,9 +830,9 @@ pub fn acousticIndexPending(folder_id: c_int, max_files: c_int, expected_generat
     lockMutations();
     defer mutation_mutex.unlock();
     const result = if (expected_generation) |generation|
-        acoustic.indexPendingExpected(allocator, if (folder_id == -1) null else folder_id, @intCast(max_files), generation)
+        acoustic.indexPendingExpected(allocator, folderFilter(folder_id), @intCast(max_files), generation)
     else
-        acoustic.indexPending(allocator, if (folder_id == -1) null else folder_id, @intCast(max_files));
+        acoustic.indexPending(allocator, folderFilter(folder_id), @intCast(max_files));
     const value = result catch |err| return failErr(err);
     if (value.successful > std.math.maxInt(c_int)) return fail("IndexCountOverflow");
     return @intCast(value.successful);
@@ -884,7 +873,7 @@ pub fn searchByExampleV1(path: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSExam
     if (folder_id < -1 or max_results < 0) return fail("InvalidSearchArguments");
     if (max_results == 0) return 0;
     const output = validateExampleResults(out, max_results) orelse return -1;
-    const matches = acoustic.searchPath(allocator, std.mem.span(path_ptr), if (folder_id == -1) null else folder_id, @intCast(max_results)) catch |err| return failErr(err);
+    const matches = acoustic.searchPath(allocator, std.mem.span(path_ptr), folderFilter(folder_id), @intCast(max_results)) catch |err| return failErr(err);
     defer allocator.free(matches);
     fillExampleResults(matches, output);
     return @intCast(matches.len);
@@ -897,7 +886,7 @@ pub fn searchByExamplePcmV1(samples: ?[*]const f32, frames: u64, channels: u32, 
     const output = validateExampleResults(out, max_results) orelse return -1;
     const sample_count = std.math.mul(usize, @intCast(frames), @intCast(channels)) catch return fail("PcmSizeOverflow");
     if (sample_count > std.math.maxInt(usize) / @sizeOf(f32)) return fail("PcmSizeOverflow");
-    const matches = acoustic.searchPcm(allocator, pcm[0..sample_count], @intCast(frames), @intCast(channels), sample_rate, if (folder_id == -1) null else folder_id, @intCast(max_results)) catch |err| return failErr(err);
+    const matches = acoustic.searchPcm(allocator, pcm[0..sample_count], @intCast(frames), @intCast(channels), sample_rate, folderFilter(folder_id), @intCast(max_results)) catch |err| return failErr(err);
     defer allocator.free(matches);
     fillExampleResults(matches, output);
     return @intCast(matches.len);
@@ -922,9 +911,10 @@ pub export fn ws_search_by_example_id_v1(request: ?*query_cancel.Request, file_i
     if (file_id <= 0 or max_results < 0) return fail("InvalidExampleArguments");
     const max: usize = @intCast(max_results);
     for (results[0..max]) |item| if (item.struct_size != @sizeOf(WSExampleResult)) return fail("InvalidExampleResultSize");
-    const previous = query_cancel.current;
-    query_cancel.current = request;
-    defer query_cancel.current = previous;
+    // Unlike `withQuery`, the request is optional and cancellation (-2) leaves
+    // the last error unchanged.
+    const scope = QueryScope.begin(request);
+    defer scope.end();
     if (query_cancel.isCancelled()) return -2;
     const matches = (acoustic.searchByFileId(allocator, file_id, if (folder_id >= 0) folder_id else null, max) catch |err| {
         if (err == error.Cancelled) return -2;
@@ -1153,21 +1143,18 @@ pub export fn ws_waveform_tiers_store(
     db.captureMoveIdentity(file_id, content_hash, proof_cancel) catch |err| {
         if (err == error.Cancelled) return failErr(err);
     };
-    db.waveforms.storeWaveformTiers(file_id, content_hash, file_size, mtime_ns, @intCast(codec_version), universal_ptr[0..@intCast(universal_size)], detailed) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.waveforms.storeWaveformTiers(file_id, content_hash, file_size, mtime_ns, @intCast(codec_version), universal_ptr[0..@intCast(universal_size)], detailed));
 }
 
 pub export fn ws_waveform_tier_touch(file_id: c_int, tier: u32) c_int {
     if (file_id <= 0 or tier != WS_WAVEFORM_TIER_DETAILED) return fail("InvalidWaveformTierTouch");
-    db.waveforms.touchDetailedWaveform(file_id) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.waveforms.touchDetailedWaveform(file_id));
 }
 
 pub export fn ws_host_audio_set_enabled(enabled: c_int) c_int {
     lockMutations();
     defer mutation_mutex.unlock();
-    host_audio.setEnabled(enabled != 0) catch |err| return failErr(err);
-    return 0;
+    return cStatus(host_audio.setEnabled(enabled != 0));
 }
 
 pub export fn ws_host_audio_next(folder_id: c_int, after_file_id: c_int, out: ?*WSHostAudioItem) c_int {
@@ -1175,7 +1162,7 @@ pub export fn ws_host_audio_next(folder_id: c_int, after_file_id: c_int, out: ?*
     if (folder_id < -1 or after_file_id < 0) return fail("InvalidHostAudioArguments");
     var after = after_file_id;
     while (true) {
-        var item = (host_audio.next(allocator, if (folder_id == -1) null else folder_id, after) catch |err| return failErr(err)) orelse return 0;
+        var item = (host_audio.next(allocator, folderFilter(folder_id), after) catch |err| return failErr(err)) orelse return 0;
         defer item.deinit(allocator);
         after = item.file_id;
         if (item.path.len >= result.path.len) {
@@ -1212,11 +1199,13 @@ pub export fn ws_host_audio_push(session: ?*anyopaque, interleaved: ?[*]const f3
     const self: *host_audio.Session = @ptrCast(@alignCast(session orelse return fail("NullHostAudioSession")));
     if (frames < 0 or (frames > 0 and interleaved == null) or @as(u64, @intCast(@max(frames, 0))) > std.math.maxInt(usize) / @as(usize, self.stream.channels)) return fail("InvalidPcmContract");
     const samples: []const f32 = if (frames == 0) &.{} else interleaved.?[0 .. @as(usize, @intCast(frames)) * self.stream.channels];
-    self.push(samples) catch |err| {
-        setLastError(err);
-        return if (err == error.HostAudioLengthMismatch) -2 else -1;
-    };
+    self.push(samples) catch |err| return hostAudioFailure(err);
     return 0;
+}
+
+fn hostAudioFailure(err: anyerror) c_int {
+    setLastError(err);
+    return if (err == error.HostAudioLengthMismatch) -2 else -1;
 }
 
 /// Publishes and frees the session. Returns the published WS_HOST_AUDIO_*
@@ -1226,10 +1215,7 @@ pub export fn ws_host_audio_finish(session: ?*anyopaque, expected_generation: u6
     defer self.destroy();
     lockMutations();
     defer mutation_mutex.unlock();
-    const published = self.finish(expected_generation) catch |err| {
-        setLastError(err);
-        return if (err == error.HostAudioLengthMismatch) -2 else -1;
-    };
+    const published = self.finish(expected_generation) catch |err| return hostAudioFailure(err);
     if (published.semantic) {
         semantic.reset();
         packSemanticBlocks();
@@ -1246,8 +1232,7 @@ pub export fn ws_host_audio_fail(file_id: c_int, content_hash: i64, needs: u32, 
     if (file_id <= 0 or needs & ~(types.WS_HOST_AUDIO_FINGERPRINT | types.WS_HOST_AUDIO_SEMANTIC) != 0) return fail("InvalidHostAudioArguments");
     lockMutations();
     defer mutation_mutex.unlock();
-    host_audio.fail(allocator, file_id, content_hash, @bitCast(needs), if (detail) |text| std.mem.span(text) else "HostDecodeFailed") catch |err| return failErr(err);
-    return 0;
+    return cStatus(host_audio.fail(allocator, file_id, content_hash, @bitCast(needs), if (detail) |text| std.mem.span(text) else "HostDecodeFailed"));
 }
 
 pub export fn ws_waveform_work_claim_v2(out: ?*WSWaveformWorkClaim) c_int {
@@ -1270,14 +1255,12 @@ pub export fn ws_waveform_work_claim_v2(out: ?*WSWaveformWorkClaim) c_int {
 
 pub export fn ws_waveform_work_renew(file_id: c_int, claim_token: u64) c_int {
     if (file_id <= 0 or claim_token == 0) return fail("InvalidWaveformWorkClaim");
-    db.waveforms.renewWaveformWork(file_id, claim_token) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.waveforms.renewWaveformWork(file_id, claim_token));
 }
 
 pub export fn ws_waveform_work_release(file_id: c_int, claim_token: u64) c_int {
     if (file_id <= 0 or claim_token == 0) return fail("InvalidWaveformWorkClaim");
-    db.waveforms.releaseWaveformWork(file_id, claim_token) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.waveforms.releaseWaveformWork(file_id, claim_token));
 }
 
 pub export fn ws_waveform_work_pending() c_int {
@@ -1287,8 +1270,7 @@ pub export fn ws_waveform_work_pending() c_int {
 pub export fn ws_waveform_work_fail_v2(file_id: c_int, content_hash: i64, file_size: i64, mtime_ns: i64, claim_token: u64, permanent: c_int, detail: ?[*:0]const u8) c_int {
     const detail_ptr = detail orelse return fail("NullWaveformFailureDetail");
     if (file_id <= 0 or claim_token == 0) return fail("InvalidWaveformWorkClaim");
-    db.waveforms.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, claim_token, permanent != 0, std.mem.span(detail_ptr)) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.waveforms.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, claim_token, permanent != 0, std.mem.span(detail_ptr)));
 }
 
 pub export fn ws_waveform_cache_status(out: ?*WSWaveformCacheStatus) c_int {
@@ -1309,15 +1291,13 @@ pub export fn ws_waveform_cache_status(out: ?*WSWaveformCacheStatus) c_int {
 }
 
 pub export fn ws_waveform_cache_set_detailed_budget(bytes: i64) c_int {
-    db.waveforms.setWaveformDetailedBudget(bytes) catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.waveforms.setWaveformDetailedBudget(bytes));
 }
 
 pub export fn ws_waveform_cache_clear() c_int {
     lockMutations();
     defer mutation_mutex.unlock();
-    db.waveforms.clearWaveformCache() catch |err| return failErr(err);
-    return 0;
+    return cStatus(db.waveforms.clearWaveformCache());
 }
 
 pub export fn ws_last_error_message() [*:0]const u8 {
@@ -1327,6 +1307,5 @@ pub export fn ws_last_error_message() [*:0]const u8 {
 // Independent, bounded PCM analysis: no catalog, model, or retained input.
 pub export fn ws_spectrum_column_v1(planes: ?[*]const ?[*]const f32, channels: u32, frames: u32, output: ?[*]f32, capacity: u32) c_int {
     if (channels == 0 or channels > 32 or frames == 0 or frames > 1024 or capacity < 513 or planes == null or output == null) return failErr(error.InvalidSpectrumBuffer);
-    spectrum.column(allocator, planes.?[0..channels], frames, output.?[0..513]) catch |err| return failErr(err);
-    return 0;
+    return cStatus(spectrum.column(allocator, planes.?[0..channels], frames, output.?[0..513]));
 }

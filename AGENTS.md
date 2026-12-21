@@ -71,7 +71,9 @@ historical notes against the implementation before relying on them.
   platform decoding, and OS signals. Preserve existing C API compatibility when
   extending the core. Mark an entry point replaced by a newer form with
   `WS_SUPERSEDED` and move it to `core/src/main_c_superseded.zig`; removing one
-  requires a new `WS_ABI_VERSION`.
+  requires a new `WS_ABI_VERSION`. New exports report errors through
+  `fail`/`failErr`/`cStatus` and check out-structs with `validateOutStruct`;
+  request-aware ones run through `withQuery` for uniform -2 cancellation.
 - Keep blocking filesystem, database, decoding, and inference work off the
   main actor. Follow `BlockingWorkRegistry` admission/drain rules for host work
   and `LatestRequestWorker` for replaceable foreground requests. Capture work

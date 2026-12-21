@@ -69,7 +69,15 @@ int main(void) {
     if (ws_list_folder_v2(request, 1, NULL, 0) != WS_QUERY_CANCELLED) return 23;
     if (ws_search_by_example_v2(request, "/missing.wav", -1, NULL, 0) != WS_QUERY_CANCELLED) return 24;
     if (ws_search_by_example_pcm_v2(request, NULL, 0, 0, 0, -1, NULL, 0) != WS_QUERY_CANCELLED) return 25;
+    // Cancellation is checked before argument validation on every request-aware call.
+    if (ws_list_folder_page_v2(request, 1, NULL, 0, NULL, 0) != WS_QUERY_CANCELLED ||
+        ws_selects_list_v1(request, WS_SELECTS_FAVOURITE, NULL, -1, 0, NULL, 0) != WS_QUERY_CANCELLED ||
+        ws_duplicate_verify_v1(request, 1, NULL) != WS_QUERY_CANCELLED ||
+        ws_fingerprint_storage_repack_v1(request, 1, NULL) != WS_QUERY_CANCELLED) return 26;
+    if (strcmp(ws_last_error_message(), "Cancelled") != 0) return 27;
     ws_query_destroy(request);
+    if (ws_search_v2(NULL, "hit", -1, NULL, 0, WS_SEARCH_LEXICAL_ONLY) != -1 ||
+        strcmp(ws_last_error_message(), "NullQueryRequest") != 0) return 28;
     ws_query_cancel(NULL);
     ws_query_destroy(NULL);
     uint64_t stale_generation = ws_refinement_generation();

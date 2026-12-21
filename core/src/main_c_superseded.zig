@@ -11,8 +11,9 @@ const types = @import("types.zig");
 const sync = @import("sync.zig");
 
 const allocator = std.heap.c_allocator;
-const setLastError = main_c.setLastError;
-const setLastErrorMessage = main_c.setLastErrorMessage;
+const fail = main_c.fail;
+const failErr = main_c.failErr;
+const cStatus = main_c.cStatus;
 const WSResult = types.WSResult;
 const WSExampleResult = types.WSExampleResult;
 const WSWaveformWorkItem = types.WSWaveformWorkItem;
@@ -49,18 +50,8 @@ pub export fn ws_acoustic_index_pending(folder_id: c_int, max_files: c_int) c_in
 }
 
 pub export fn ws_waveform_work_claim(out: ?*WSWaveformWorkItem) c_int {
-    const result = out orelse {
-        setLastErrorMessage("NullWaveformWorkItem");
-        return -1;
-    };
-    if (result.struct_size < @sizeOf(WSWaveformWorkItem)) {
-        setLastErrorMessage("WaveformWorkBufferTooSmall");
-        return -1;
-    }
-    var item = db.waveforms.nextWaveformWork(allocator) catch |err| {
-        setLastError(err);
-        return -1;
-    } orelse return 0;
+    const result = main_c.validateOutStruct(WSWaveformWorkItem, out, "NullWaveformWorkItem", "WaveformWorkBufferTooSmall") orelse return -1;
+    var item = (db.waveforms.nextWaveformWork(allocator) catch |err| return failErr(err)) orelse return 0;
     defer item.deinit(allocator);
     result.* = std.mem.zeroes(WSWaveformWorkItem);
     result.struct_size = @sizeOf(WSWaveformWorkItem);
@@ -75,15 +66,8 @@ pub export fn ws_waveform_work_claim(out: ?*WSWaveformWorkItem) c_int {
 }
 
 pub export fn ws_waveform_work_fail(file_id: c_int, content_hash: i64, file_size: i64, mtime_ns: i64, permanent: c_int, detail: ?[*:0]const u8) c_int {
-    const detail_ptr = detail orelse {
-        setLastErrorMessage("NullWaveformFailureDetail");
-        return -1;
-    };
-    db.waveforms.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, null, permanent != 0, std.mem.span(detail_ptr)) catch |err| {
-        setLastError(err);
-        return -1;
-    };
-    return 0;
+    const detail_ptr = detail orelse return fail("NullWaveformFailureDetail");
+    return cStatus(db.waveforms.recordWaveformFailure(file_id, content_hash, file_size, mtime_ns, null, permanent != 0, std.mem.span(detail_ptr)));
 }
 
 // Not marked superseded: no exact replacement exists. `ws_waveform` returns RMS
@@ -106,19 +90,10 @@ fn legacySourceIdentity(path: []const u8) !LegacySourceIdentity {
 }
 
 pub export fn ws_waveform(path: ?[*:0]const u8, out_samples: ?[*]f32, num_points: c_int) c_int {
-    const path_ptr = path orelse {
-        setLastErrorMessage("NullAudioPath");
-        return -1;
-    };
-    if (num_points < 0) {
-        setLastErrorMessage("NegativeSampleCount");
-        return -1;
-    }
+    const path_ptr = path orelse return fail("NullAudioPath");
+    if (num_points < 0) return fail("NegativeSampleCount");
     if (num_points == 0) return 0;
-    const samples_ptr = out_samples orelse {
-        setLastErrorMessage("NullSamples");
-        return -1;
-    };
+    const samples_ptr = out_samples orelse return fail("NullSamples");
     const path_slice = std.mem.span(path_ptr);
     const n: usize = @intCast(num_points);
     if (db.waveforms.getWaveform(allocator, path_slice) catch null) |cached| {
@@ -132,10 +107,7 @@ pub export fn ws_waveform(path: ?[*:0]const u8, out_samples: ?[*]f32, num_points
     }
     const catalog_identity = db.waveforms.legacyWaveformIdentity(path_slice) catch null;
     const source_before = legacySourceIdentity(path_slice) catch null;
-    audio.waveform(path_slice, samples_ptr, n) catch |err| {
-        setLastError(err);
-        return -1;
-    };
+    audio.waveform(path_slice, samples_ptr, n) catch |err| return failErr(err);
     if (catalog_identity) |catalog| if (source_before) |before| {
         const after = legacySourceIdentity(path_slice) catch return 0;
         if (catalog.file_size == before.file_size and catalog.mtime_ns == before.mtime_ns and
@@ -146,53 +118,22 @@ pub export fn ws_waveform(path: ?[*:0]const u8, out_samples: ?[*]f32, num_points
 }
 
 pub export fn ws_waveform_cache_size(path: ?[*:0]const u8) i64 {
-    const path_ptr = path orelse {
-        setLastErrorMessage("NullAudioPath");
-        return -1;
-    };
-    const size = db.waveforms.waveformCacheBlobSize(std.mem.span(path_ptr), MAX_WAVEFORM_CACHE_BYTES) catch |err| {
-        setLastError(err);
-        return -1;
-    } orelse return 0;
+    const path_ptr = path orelse return fail("NullAudioPath");
+    const size = (db.waveforms.waveformCacheBlobSize(std.mem.span(path_ptr), MAX_WAVEFORM_CACHE_BYTES) catch |err| return failErr(err)) orelse return 0;
     return @intCast(size);
 }
 
 pub export fn ws_waveform_cache_load(path: ?[*:0]const u8, out_bytes: ?[*]u8, capacity: u64) c_int {
-    const path_ptr = path orelse {
-        setLastErrorMessage("NullAudioPath");
-        return -1;
-    };
-    if (capacity > MAX_WAVEFORM_CACHE_BYTES or capacity > std.math.maxInt(usize)) {
-        setLastErrorMessage("WaveformCacheBufferTooLarge");
-        return -1;
-    }
-    const output = out_bytes orelse {
-        setLastErrorMessage("NullWaveformCacheBuffer");
-        return -1;
-    };
-    const loaded = db.waveforms.loadWaveformCacheBlob(std.mem.span(path_ptr), output[0..@intCast(capacity)]) catch |err| {
-        setLastError(err);
-        return -1;
-    } orelse return 0;
+    const path_ptr = path orelse return fail("NullAudioPath");
+    if (capacity > MAX_WAVEFORM_CACHE_BYTES or capacity > std.math.maxInt(usize)) return fail("WaveformCacheBufferTooLarge");
+    const output = out_bytes orelse return fail("NullWaveformCacheBuffer");
+    const loaded = (db.waveforms.loadWaveformCacheBlob(std.mem.span(path_ptr), output[0..@intCast(capacity)]) catch |err| return failErr(err)) orelse return 0;
     return @intCast(loaded);
 }
 
 pub export fn ws_waveform_cache_store(path: ?[*:0]const u8, bytes: ?[*]const u8, size: u64) c_int {
-    const path_ptr = path orelse {
-        setLastErrorMessage("NullAudioPath");
-        return -1;
-    };
-    if (size == 0 or size > MAX_WAVEFORM_CACHE_BYTES or size > std.math.maxInt(usize)) {
-        setLastErrorMessage("InvalidWaveformCacheSize");
-        return -1;
-    }
-    const input = bytes orelse {
-        setLastErrorMessage("NullWaveformCacheBytes");
-        return -1;
-    };
-    db.waveforms.saveWaveformCacheBlob(std.mem.span(path_ptr), input[0..@intCast(size)]) catch |err| {
-        setLastError(err);
-        return -1;
-    };
-    return 0;
+    const path_ptr = path orelse return fail("NullAudioPath");
+    if (size == 0 or size > MAX_WAVEFORM_CACHE_BYTES or size > std.math.maxInt(usize)) return fail("InvalidWaveformCacheSize");
+    const input = bytes orelse return fail("NullWaveformCacheBytes");
+    return cStatus(db.waveforms.saveWaveformCacheBlob(std.mem.span(path_ptr), input[0..@intCast(size)]));
 }
