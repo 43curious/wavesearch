@@ -27,9 +27,14 @@ pub const FingerprintStatus = struct {
 };
 
 pub fn ensureFingerprintAlgorithm(algorithm_key: []const u8) !i64 {
-    if (algorithm_key.len == 0 or algorithm_key.len > 256) return error.InvalidAlgorithmKey;
     db.lock();
     defer db.mutex.unlock();
+    return ensureFingerprintAlgorithmLocked(algorithm_key);
+}
+
+/// Caller holds `db.mutex`.
+pub fn ensureFingerprintAlgorithmLocked(algorithm_key: []const u8) !i64 {
+    if (algorithm_key.len == 0 or algorithm_key.len > 256) return error.InvalidAlgorithmKey;
     const insert = try db.prepareLocked("INSERT OR IGNORE INTO fingerprint_algorithms(algorithm_key) VALUES(?)");
     defer _ = c.sqlite3_finalize(insert);
     try db.bindText(insert, 1, algorithm_key);
@@ -699,6 +704,11 @@ pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candi
 pub fn fingerprintStatus(algorithm_id: i64) !FingerprintStatus {
     db.lock();
     defer db.mutex.unlock();
+    return fingerprintStatusLocked(algorithm_id);
+}
+
+/// Caller holds `db.mutex`.
+pub fn fingerprintStatusLocked(algorithm_id: i64) !FingerprintStatus {
     const stmt = try db.cachedStmtLocked(.fingerprint_status, "SELECT a.document_count,a.failed_count,c.file_count FROM fingerprint_algorithms a CROSS JOIN catalog_stats c WHERE a.id=? AND c.singleton=1");
     defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, algorithm_id);

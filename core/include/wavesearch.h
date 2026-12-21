@@ -374,7 +374,8 @@ typedef struct {
 } WSRefinementStatus;
 
 // Single-call unified refinement queue status across waveforms, acoustic
-// fingerprints, and semantic embeddings. Returns 0 or -1 on error.
+// fingerprints, and semantic embeddings, read under one catalog lock.
+// Returns 0 or -1 on error.
 int ws_refinement_status_v1(WSRefinementStatus *out);
 
 // Run SQLite, foreign-key, FTS, vector, and fingerprint consistency checks.

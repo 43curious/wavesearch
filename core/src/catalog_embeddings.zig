@@ -354,6 +354,11 @@ pub fn hasActiveEmbeddingsForModel(model_key: []const u8) bool {
 pub fn semanticStatus() !SemanticStatus {
     db.lock();
     defer db.mutex.unlock();
+    return semanticStatusLocked();
+}
+
+/// Caller holds `db.mutex`.
+pub fn semanticStatusLocked() !SemanticStatus {
     const stmt = try db.prepareLocked("SELECT s.generation,m.id,m.model_key,m.dimension,m.embedded_count,c.file_count,m.failed_count FROM semantic_state s JOIN catalog_stats c ON c.singleton=s.singleton LEFT JOIN embedding_models m ON m.id=s.active_model_id WHERE s.singleton=1");
     defer _ = c.sqlite3_finalize(stmt);
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;

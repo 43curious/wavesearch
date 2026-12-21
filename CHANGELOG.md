@@ -161,8 +161,9 @@ explicitly assigned. Entries describe changes, not planned features.
   plane-pointer array allocation out of the decode loop, and removed the
   duplicate `ws_waveform_result_info_v1` call during tier decode (#71).
 - Collapsed macOS `BackgroundRefinementCoordinator` status polling onto a single
-  `ws_refinement_status_v1` call (one core lock/round-trip instead of four) and
-  unified policy-input assembly (#70).
+  `ws_refinement_status_v1` call and unified policy-input assembly. The core now
+  reads every queue count under one catalog lock instead of five separate
+  acquisitions, and `ws_acoustic_status` takes it once instead of twice (#70).
 - Factored repetitive C-ABI error reporting, struct-size validation,
   example-result buffer checks, handle allocation and query-cancellation
   scoping in `core/src/main_c.zig` and `main_c_superseded.zig` (`fail`,

@@ -104,7 +104,7 @@ once the perf tool stops timing it.
 
 Other exports the macOS app does not call are kept deliberately for other
 hosts and tools: `ws_abi_version`/`ws_capabilities` (negotiation for dynamic
-loaders), `ws_refinement_status_v1`, the external-embedding family
+loaders), the external-embedding family
 (`ws_semantic_model_set`, `ws_semantic_embedding_upsert`,
 `ws_search_with_embedding`), duplicate and identity lookups
 (`ws_duplicate_count`, `ws_duplicate_verify_v1`, `ws_file_identity_v1`,

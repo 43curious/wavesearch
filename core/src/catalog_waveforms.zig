@@ -503,6 +503,11 @@ pub fn recordWaveformFailure(file_id: i32, expected_hash: i64, expected_size: i6
 pub fn waveformWorkPending() !bool {
     db.lock();
     defer db.mutex.unlock();
+    return waveformWorkPendingLocked();
+}
+
+/// Caller holds `db.mutex`.
+pub fn waveformWorkPendingLocked() !bool {
     const stmt = try db.cachedStmtLocked(.waveform_work_pending, "SELECT universal_scan_complete=0 OR EXISTS(SELECT 1 FROM waveform_failures x JOIN files f ON f.id=x.file_id AND f.content_hash=x.source_content_hash AND f.file_size=x.source_file_size AND f.mtime_ns=x.source_mtime_ns WHERE x.permanent=0 AND x.retry_after_ns<=?) FROM waveform_cache_state WHERE singleton=1");
     defer db.releaseCachedStmt(stmt);
     try db.bindInt64(stmt, 1, db.wallClockNs());
@@ -528,6 +533,11 @@ pub fn clearWaveformCache() !void {
 pub fn waveformCacheStatus() !WaveformCacheStatus {
     db.lock();
     defer db.mutex.unlock();
+    return waveformCacheStatusLocked();
+}
+
+/// Caller holds `db.mutex`.
+pub fn waveformCacheStatusLocked() !WaveformCacheStatus {
     const stmt = try db.cachedStmtLocked(.waveform_cache_status, "SELECT s.universal_count,s.detailed_count,s.file_count-s.universal_count-s.waveform_failure_count,s.waveform_terminal_count,s.universal_bytes,s.detailed_bytes,w.detailed_budget_bytes FROM catalog_stats s JOIN waveform_cache_state w ON w.singleton=s.singleton WHERE s.singleton=1");
     defer db.releaseCachedStmt(stmt);
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;

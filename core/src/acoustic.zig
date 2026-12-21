@@ -494,8 +494,15 @@ pub fn rebuildGroups(allocator: std.mem.Allocator) !void {
 }
 
 pub fn status() !db.fingerprints.FingerprintStatus {
-    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
-    return db.fingerprints.fingerprintStatus(algorithm_id);
+    db.lock();
+    defer db.mutex.unlock();
+    return statusLocked();
+}
+
+/// Caller holds `db.mutex`.
+pub fn statusLocked() !db.fingerprints.FingerprintStatus {
+    const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithmLocked(fingerprint.ALGORITHM_KEY);
+    return db.fingerprints.fingerprintStatusLocked(algorithm_id);
 }
 
 fn reciprocalRank(rank: usize) u64 {

@@ -414,6 +414,31 @@ test "additive semantic C ABI layout pointer validation and behavior" {
     try std.testing.expectEqual(@as(u32, 2), status.version);
     try std.testing.expectEqual(@as(c_int, 1), status.active);
     try std.testing.expectEqual(@as(i64, 1), status.embedded_count);
+
+    // The unified snapshot, read under one catalog lock, matches the per-queue exports.
+    var unified = std.mem.zeroes(abi_c.WSRefinementStatus);
+    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_refinement_status_v1(&unified));
+    unified.struct_size = @sizeOf(abi_c.WSRefinementStatus);
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_refinement_status_v1(&unified));
+    var acoustic_status = std.mem.zeroes(main_c.WSAcousticStatus);
+    acoustic_status.struct_size = @sizeOf(main_c.WSAcousticStatus);
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_acoustic_status(&acoustic_status));
+    var waveform_status = std.mem.zeroes(main_c.WSWaveformCacheStatus);
+    waveform_status.struct_size = @sizeOf(main_c.WSWaveformCacheStatus);
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_cache_status(&waveform_status));
+    try std.testing.expectEqual(@as(u32, abi_c.WS_REFINEMENT_STATUS_VERSION), unified.version);
+    try std.testing.expectEqual(@as(i64, 1), unified.semantic_ready);
+    try std.testing.expectEqual(status.pending_count, unified.semantic_pending);
+    try std.testing.expectEqual(status.failed_count, unified.semantic_failed);
+    try std.testing.expectEqual(@as(i64, 1), unified.acoustic_pending);
+    try std.testing.expectEqual(acoustic_status.indexed_count, unified.acoustic_ready);
+    try std.testing.expectEqual(acoustic_status.failed_count, unified.acoustic_failed);
+    try std.testing.expectEqual(@as(i64, 1), unified.waveform_pending);
+    try std.testing.expectEqual(waveform_status.universal_count, unified.waveform_ready);
+    try std.testing.expectEqual(waveform_status.failed_count, unified.waveform_failed);
+    try std.testing.expectEqual(@as(u32, @intCast(main_c.ws_waveform_work_pending())), unified.waveform_work_pending);
+    try std.testing.expectEqual(@as(u32, 0), unified.semantic_available);
+
     var out: [2]main_c.WSResult = undefined;
     try std.testing.expectEqual(@as(c_int, 1), main_c.ws_search_with_embedding("concept", &values, values.len, -1, &out, out.len));
     try std.testing.expectEqualStrings("Semantic.wav", resultName(&out[0]));

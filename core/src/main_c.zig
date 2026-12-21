@@ -306,10 +306,18 @@ pub export fn ws_refinement_schedule_reset_v1(schedule: ?*refinement_schedule.Sc
 pub export fn ws_refinement_status_v1(out: ?*@import("c").WSRefinementStatus) c_int {
     const c = @import("c");
     const dst = validateOutStruct(c.WSRefinementStatus, out, "NullRefinementStatus", "InvalidRefinementStatusSize") orelse return -1;
-    const wf = db.waveforms.waveformCacheStatus() catch |err| return failErr(err);
-    const wf_pending = db.waveforms.waveformWorkPending() catch |err| return failErr(err);
-    const ac = acoustic.status() catch |err| return failErr(err);
-    const sem = db.embeddings.semanticStatus() catch |err| return failErr(err);
+    // Hold db.mutex once for every queue read. The provider check uses its
+    // own lifecycle lock and stays outside it.
+    const wf, const wf_pending, const ac, const sem = blk: {
+        db.lock();
+        defer db.mutex.unlock();
+        break :blk .{
+            db.waveforms.waveformCacheStatusLocked() catch |err| return failErr(err),
+            db.waveforms.waveformWorkPendingLocked() catch |err| return failErr(err),
+            acoustic.statusLocked() catch |err| return failErr(err),
+            db.embeddings.semanticStatusLocked() catch |err| return failErr(err),
+        };
+    };
     const out_size = dst.struct_size;
     dst.* = std.mem.zeroes(c.WSRefinementStatus);
     dst.struct_size = out_size;
