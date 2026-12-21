@@ -127,7 +127,7 @@ struct WindowChromeCheck: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
-        .commands { WaveSearchCommands(store: store) }
+        .commands { WaveSearchCommands(store: store, search: store.search) }
         Settings { AppSettingsView().environmentObject(store) }
         Window("Keyboard Shortcuts", id: "shortcuts") {
             KeyboardShortcutsView()

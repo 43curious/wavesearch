@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WaveSearchCommands: Commands {
     @ObservedObject var store: AppStore
+    @ObservedObject var search: SearchState
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
@@ -22,7 +23,7 @@ struct WaveSearchCommands: Commands {
             Button("Add Library…") { store.addFolder() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(!store.canModifyLibraries)
-            if let folder = store.folders.first(where: { $0.id == store.selectedFolderId }) {
+            if let folder = store.folders.first(where: { $0.id == search.selectedFolderId }) {
                 Menu(folder.name) {
                     LibraryFolderActions(folder: folder).environmentObject(store)
                 }

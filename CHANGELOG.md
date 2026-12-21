@@ -145,13 +145,15 @@ explicitly assigned. Entries describe changes, not planned features.
 - Backed macOS `RefinementSchedule` and `BackgroundRefinementCoordinator`
   queue backoff/deferrals with the core `ws_refinement_schedule_*` monotonic
   scheduler instead of per-queue `Date` timers (#39).
-- Split `AppStore.swift` (from 1,455 to 478 lines) into focused domain
-  extensions and observable state slices (`SelectsState` in
-  `AppStore+Selects.swift`, `RecoveryState` in `AppStore+Recovery.swift`,
-  `SettingsState` in `AppStore+LibraryMonitoring.swift`, and
-  `AppStore+Search.swift`), keeping selects, recovery/storage, and settings
-  views subscribed only to their own slice so unrelated mutations no longer
-  invalidate the results list or player views (#72).
+- Split `AppStore.swift` (from 1,455 to 509 lines) into focused domain
+  extensions and observable state slices (`SearchState` in
+  `AppStore+Search.swift`, `SelectsState` in `AppStore+Selects.swift`,
+  `RecoveryState` in `AppStore+Recovery.swift`, and `SettingsState` in
+  `AppStore+LibraryMonitoring.swift`). The search workspace, results list,
+  result rows, player panel and playback bar no longer observe `AppStore`, so
+  sidebar, library, error, selects and settings mutations do not redraw them;
+  library file-count updates no longer redraw result rows, and the row context
+  menu follows favourite changes (#72).
 - Consolidated the macOS waveform analysis pipeline across
   `AudioAnalysis.swift`, `AudioAnalysisRepository.swift`, and
   `ZigWaveformAnalysis.swift`: removed the unused 189-line legacy WWF2

@@ -18,7 +18,7 @@ struct WaveSearchApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .commands {
-            WaveSearchCommands(store: store)
+            WaveSearchCommands(store: store, search: store.search)
         }
 
         Settings {

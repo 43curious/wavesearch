@@ -102,6 +102,7 @@ struct AppStoreLifecycleCheck {
                              backend: fakeBackend(Events()), preferences: preferences,
                              startsRefinement: false, watchesLibraries: false)
         var storeChanges = 0
+        var searchChanges = 0
         var selectsChanges = 0
         var recoveryChanges = 0
         var settingsChanges = 0
@@ -109,7 +110,8 @@ struct AppStoreLifecycleCheck {
         let c2 = store.selects.objectWillChange.sink { _ in selectsChanges += 1 }
         let c3 = store.recovery.objectWillChange.sink { _ in recoveryChanges += 1 }
         let c4 = store.settings.objectWillChange.sink { _ in settingsChanges += 1 }
-        defer { _ = (c1, c2, c3, c4) }
+        let c5 = store.search.objectWillChange.sink { _ in searchChanges += 1 }
+        defer { _ = (c1, c2, c3, c4, c5) }
 
         store.showsSelects = true
         store.selects.status = "Saved"
@@ -121,8 +123,25 @@ struct AppStoreLifecycleCheck {
         precondition(selectsChanges >= 2, "SelectsState must publish its own mutations")
         precondition(recoveryChanges >= 1, "RecoveryState must publish its own mutations")
         precondition(settingsChanges >= 2, "SettingsState must publish its own mutations")
+
+        // The results list and player observe SearchState, not AppStore.
+        store.folders = [folder]
+        searchChanges = 0
+        store.isSidebarVisible.toggle()
+        store.lastBackendError = "Sidebar error"
+        store.folders = [LibraryFolder(id: 1, name: "Fixture", path: "/fixture", fileCount: 9, isMissing: false)]
+        precondition(storeChanges >= 3 && searchChanges == 0,
+                     "Sidebar, error and file-count changes must not invalidate search results or the player")
+        store.folders = [LibraryFolder(id: 1, name: "Renamed", path: "/fixture", fileCount: 9, isMissing: false)]
+        precondition(searchChanges == 1, "A renamed library must refresh result locations")
+
+        storeChanges = 0
+        store.query = "rain"
+        store.selectedFolderId = 1
+        store.selectedFile = SoundFile(id: 1, folderId: 1, path: "/fixture/rain.wav", name: "rain.wav", durationMs: 0, contentHash: 1)
+        precondition(storeChanges == 0 && searchChanges == 4, "SearchState must publish search mutations without invalidating AppStore")
         await store.shutdown()
-        print("PASS: AppStore state slices isolate selects, recovery and settings mutations")
+        print("PASS: AppStore state slices isolate search, sidebar, selects, recovery and settings mutations")
     }
 
     private static func fakeBackend(_ events: Events) -> LibraryBackend {

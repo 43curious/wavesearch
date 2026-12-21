@@ -35,7 +35,7 @@ struct ContentView: View {
         let expandedSidebarWidth = min(320, max(200, sidebarWidth + sidebarDrag))
         let panelCornerRadius: CGFloat = store.isSidebarVisible ? 14 : 0
         return HStack(spacing: 0) {
-            SidebarView()
+            SidebarView(search: store.search)
                 .frame(width: expandedSidebarWidth)
                 .frame(width: store.isSidebarVisible ? expandedSidebarWidth : 0, alignment: .leading)
                 .clipped()
@@ -63,8 +63,8 @@ struct ContentView: View {
                 }
 
             VStack(spacing: 0) {
-                MainView()
-                GlobalPlaybackBar()
+                MainView(store: store, search: store.search)
+                GlobalPlaybackBar(store: store, search: store.search)
             }
             .clipShape(RoundedRectangle(cornerRadius: panelCornerRadius))
             .overlay {
@@ -107,7 +107,7 @@ struct ContentView: View {
 
     private func libraryTabs(width: CGFloat) -> some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            LibraryTabsView()
+            LibraryTabsView(search: store.search)
                 // Leave room for the traffic lights, sidebar toggle, and toolbar margins.
                 .frame(width: max(0, width), height: 34)
                 .disabled(!store.canUseLibrary)

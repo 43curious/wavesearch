@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SidebarView: View {
     @EnvironmentObject var store: AppStore
+    @ObservedObject var search: SearchState
     // Local @State owns the selection — never write directly into @Published from List
     @State private var selection: Int? = nil
 
@@ -59,13 +60,13 @@ struct SidebarView: View {
         .frame(minWidth: 200)
         // Sync local state → store AFTER render, not during
         .onChange(of: selection) { _, newValue in
-            guard store.selectedFolderId != newValue else { return }
-            store.selectedFolderId = newValue
+            guard search.selectedFolderId != newValue else { return }
+            search.selectedFolderId = newValue
             store.refreshSearch()
         }
         // Keep local state in sync if store changes it externally
-        .onAppear { selection = store.selectedFolderId }
-        .onChange(of: store.selectedFolderId) { _, newValue in
+        .onAppear { selection = search.selectedFolderId }
+        .onChange(of: search.selectedFolderId) { _, newValue in
             selection = newValue
         }
     }
@@ -73,6 +74,7 @@ struct SidebarView: View {
 
 struct LibraryTabsView: View {
     @EnvironmentObject private var store: AppStore
+    @ObservedObject var search: SearchState
 
     var body: some View {
         HStack(spacing: 8) {
@@ -96,7 +98,7 @@ struct LibraryTabsView: View {
                 .onAppear {
                     proxy.scrollTo(selectedTabID)
                 }
-                .onChange(of: store.selectedFolderId) { _, _ in
+                .onChange(of: search.selectedFolderId) { _, _ in
                     proxy.scrollTo(selectedTabID)
                 }
             }
@@ -115,13 +117,13 @@ struct LibraryTabsView: View {
     }
 
     private var selectedTabID: String {
-        store.selectedFolderId.map(String.init) ?? "all"
+        search.selectedFolderId.map(String.init) ?? "all"
     }
 
     private func tab(_ title: String, systemImage: String, folderID: Int?, isMissing: Bool = false) -> some View {
-        let isSelected = store.selectedFolderId == folderID
+        let isSelected = search.selectedFolderId == folderID
         return Button {
-            store.selectedFolderId = folderID
+            search.selectedFolderId = folderID
             store.refreshSearch()
         } label: {
             Label(title, systemImage: systemImage)

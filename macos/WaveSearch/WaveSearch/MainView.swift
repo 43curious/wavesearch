@@ -1,8 +1,11 @@
 import SwiftUI
 import AppKit
 
+/// Observes only `SearchState`; library, sidebar and lifecycle changes on
+/// `AppStore` do not re-evaluate the search workspace, results or player.
 struct MainView: View {
-    @EnvironmentObject private var store: AppStore
+    let store: AppStore
+    @ObservedObject var search: SearchState
     @State private var query: String = ""
     @FocusState private var searchFocused: Bool
     @State private var keyMonitor: Any?
@@ -12,29 +15,30 @@ struct MainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SearchHeader(query: $query, searchFocused: $searchFocused)
+            SearchHeader(search: search, query: $query, searchFocused: $searchFocused)
 
             Divider()
 
             // Show overview only when "All Libraries" is selected and no search query.
             // When a specific library is selected (even with empty query), show its sounds.
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && store.selectedFolderId == nil && !store.isExampleSearch && store.selectsFilter == nil {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && search.selectedFolderId == nil && !search.isExampleSearch && search.selectsFilter == nil {
                 LibraryOverviewView()
             } else {
-                SearchWorkspaceView(resultsFocused: $resultsFocused)
+                SearchWorkspaceView(store: store, search: search, resultsFocused: $resultsFocused)
             }
         }
-        .background(SelectsSheetPresenter(selects: store.selects))
+        .background(SelectsSheetPresenter(store: store, selects: store.selects))
         .background(RefinementPauseAnnouncer(settings: store.settings))
+        .background(ScanAnnouncer(store: store))
         .background(AppTheme.panel)
-        .animation(.spring(response: 0.26, dampingFraction: 0.92), value: store.selectedFile?.id)
-        .animation(.easeOut(duration: 0.16), value: store.results.count)
+        .animation(.spring(response: 0.26, dampingFraction: 0.92), value: search.selectedFile?.id)
+        .animation(.easeOut(duration: 0.16), value: search.results.count)
         .onAppear {
-            query = store.query
+            query = search.query
             searchFocused = true
             installKeyboardMonitor()
-            if store.selectedFolderId != nil, store.query.isEmpty,
-               !store.isExampleSearch, store.selectsFilter == nil {
+            if search.selectedFolderId != nil, search.query.isEmpty,
+               !search.isExampleSearch, search.selectsFilter == nil {
                 store.search("")
             }
         }
@@ -45,20 +49,17 @@ struct MainView: View {
             focusSearch()
         }
         .onChange(of: query) { _, newValue in
-            if newValue != store.query { store.search(newValue) }
+            if newValue != search.query { store.search(newValue) }
         }
-        .onChange(of: store.query) { _, newValue in
+        .onChange(of: search.query) { _, newValue in
             if newValue != query {
                 query = newValue
             }
         }
-        .onChange(of: store.isSearching) { wasSearching, isSearching in
+        .onChange(of: search.isSearching) { wasSearching, isSearching in
             if wasSearching, !isSearching, store.canUseLibrary {
-                announceAccessibility(store.lastBackendError ?? LocalizedText.count(store.results.count, .soundsLoaded))
+                announceAccessibility(store.lastBackendError ?? LocalizedText.count(search.results.count, .soundsLoaded))
             }
-        }
-        .onChange(of: store.isMetadataScanning) { _, _ in
-            if !store.progress.indexingPhase.isEmpty { announceAccessibility(store.progress.indexingPhase) }
         }
     }
 
@@ -172,14 +173,15 @@ struct MainView: View {
 
 private struct SearchHeader: View {
     @EnvironmentObject private var store: AppStore
+    @ObservedObject var search: SearchState
     @Binding var query: String
     let searchFocused: FocusState<Bool>.Binding
     @State private var isAudioDropTargeted = false
 
     private var placeholder: String {
-        if let filter = store.selectsFilter { return filter.title + String(localized: " · type to search normally") }
-        if store.isExampleSearch { return String(localized: "Similar to \(store.exampleSourceName)") }
-        if let id = store.selectedFolderId,
+        if let filter = search.selectsFilter { return filter.title + String(localized: " · type to search normally") }
+        if search.isExampleSearch { return String(localized: "Similar to \(search.exampleSourceName)") }
+        if let id = search.selectedFolderId,
            let folder = store.folders.first(where: { $0.id == id }) {
             return String(localized: "Filter \(folder.name)…")
         }
@@ -200,11 +202,11 @@ private struct SearchHeader: View {
                     .accessibilityLabel("Search sounds")
                     .accessibilityHint("Search filenames and metadata, or enter a duration filter")
 
-                if store.isSearching {
+                if search.isSearching {
                     InlineSpinner(size: 12, lineWidth: 1.5)
                 }
 
-                if !query.isEmpty || store.isExampleSearch || store.selectsFilter != nil {
+                if !query.isEmpty || search.isExampleSearch || search.selectsFilter != nil {
                     Button {
                         query = ""
                         store.search("")
@@ -228,10 +230,10 @@ private struct SearchHeader: View {
                     .strokeBorder(AppTheme.hairline, lineWidth: 1)
             )
 
-            UCSCategoryMenu(settings: store.settings)
+            UCSCategoryMenu(store: store, settings: store.settings)
                 .disabled(!store.canUseLibrary)
                 .help("Filter by a recognized UCS category; combine with text or duration")
-                .task(id: store.selectedFolderId) { await store.refreshCategories() }
+                .task(id: search.selectedFolderId) { await store.refreshCategories() }
 
             Button {
                 store.chooseSearchExample()
@@ -246,7 +248,7 @@ private struct SearchHeader: View {
 
             Spacer()
 
-            IndexingStatusButton(progress: store.progress, settings: store.settings)
+            IndexingStatusButton(store: store, progress: store.progress, settings: store.settings)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -271,10 +273,10 @@ private struct SearchHeader: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                     .background(AppTheme.chrome)
-            } else if store.isExampleSearch {
-                Text(store.isSearching
-                    ? String(localized: "Analyzing \(store.exampleSourceName) and finding matches…")
-                    : String(localized: "Similar to \(store.exampleSourceName) · \(LocalizedText.count(store.results.count, .matches))"))
+            } else if search.isExampleSearch {
+                Text(search.isSearching
+                    ? String(localized: "Analyzing \(search.exampleSourceName) and finding matches…")
+                    : String(localized: "Similar to \(search.exampleSourceName) · \(LocalizedText.count(search.results.count, .matches))"))
                     .foregroundStyle(.secondary)
                     .font(.system(size: 11))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -287,13 +289,25 @@ private struct SearchHeader: View {
 }
 
 private struct SelectsSheetPresenter: View {
-    @EnvironmentObject private var store: AppStore
+    let store: AppStore
     @ObservedObject var selects: SelectsState
 
     var body: some View {
         Color.clear
             .sheet(isPresented: $selects.showsSelects) {
-                SelectsView(selects: selects).environmentObject(store)
+                SelectsView(selects: selects, search: store.search).environmentObject(store)
+            }
+    }
+}
+
+/// Announces scan start and finish from a leaf, so `MainView` need not observe `AppStore`.
+private struct ScanAnnouncer: View {
+    @ObservedObject var store: AppStore
+
+    var body: some View {
+        Color.clear
+            .onChange(of: store.isMetadataScanning) { _, _ in
+                if !store.progress.indexingPhase.isEmpty { announceAccessibility(store.progress.indexingPhase) }
             }
     }
 }
@@ -310,7 +324,7 @@ private struct RefinementPauseAnnouncer: View {
 }
 
 private struct UCSCategoryMenu: View {
-    @EnvironmentObject private var store: AppStore
+    let store: AppStore
     @ObservedObject var settings: SettingsState
 
     var body: some View {
@@ -336,7 +350,7 @@ private struct UCSCategoryMenu: View {
 /// Observes only scan/refinement progress, so frequent background updates
 /// redraw this button and its popover rather than the whole header.
 private struct IndexingStatusButton: View {
-    @EnvironmentObject private var store: AppStore
+    let store: AppStore
     @ObservedObject var progress: IndexingProgress
     @ObservedObject var settings: SettingsState
     @State private var showsPopover = false
@@ -562,7 +576,8 @@ struct InlineSpinner: View {
 }
 
 private struct SearchWorkspaceView: View {
-    @EnvironmentObject private var store: AppStore
+    let store: AppStore
+    @ObservedObject var search: SearchState
     let resultsFocused: FocusState<Bool>.Binding
 
     var body: some View {
@@ -570,14 +585,14 @@ private struct SearchWorkspaceView: View {
             VStack(spacing: 0) {
                 ResultsTableHeader()
                 Divider()
-                ResultsList(resultsFocused: resultsFocused)
+                ResultsList(store: store, search: search, resultsFocused: resultsFocused)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Group {
-                if let file = store.selectedFile {
+                if let file = search.selectedFile {
                     Divider()
-                    PlayerPanel(file: file)
+                    PlayerPanel(file: file, store: store)
                 } else {
                     Divider()
                     PreviewPlaceholder()
@@ -612,16 +627,18 @@ private struct ResultsTableHeader: View {
     }
 }
 
-struct ResultsList: View {
-    @EnvironmentObject private var store: AppStore
+private struct ResultsList: View {
+    let store: AppStore
+    @ObservedObject var search: SearchState
     let resultsFocused: FocusState<Bool>.Binding
     @State private var selection: Int?
 
     var body: some View {
         ScrollViewReader { proxy in
             List(selection: $selection) {
-                ForEach(store.results) { file in
-                    ResultRow(file: file, isSelected: store.selectedFile?.id == file.id, selects: store.selects)
+                ForEach(search.results) { file in
+                    ResultRow(file: file, isSelected: search.selectedFile?.id == file.id,
+                              location: search.libraryLocation(for: file), store: store)
                         .tag(file.id)
                         .id(file.id)
                         .listRowInsets(EdgeInsets())
@@ -629,19 +646,10 @@ struct ResultsList: View {
                             store.selectFile(file, autoplay: true)
                         })
                         .onDrag { itemProviderForAudioImport(file) }
-                        .contextMenu {
-                            Button("Play Preview") { store.selectFile(file, autoplay: true) }
-                            Button("Find Similar Sounds") { store.searchByExample(file) }
-                            Button(store.isFavourite(file) ? "Remove from Favourites" : "Add to Favourites") {
-                                store.toggleFavourite(file)
-                            }
-                            Button("Tags and Collections…") { store.selectFile(file); store.showsSelects = true }
-                            Button("Reveal in Finder") { NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "") }
-                        }
                 }
-                if store.canBrowseMore {
+                if search.canBrowseMore {
                     Button("Load More") { store.loadMore() }
-                        .disabled(store.isSearching)
+                        .disabled(search.isSearching)
                 }
             }
             .listStyle(.plain)
@@ -650,19 +658,19 @@ struct ResultsList: View {
             .accessibilityLabel("Search results")
             .accessibilityIdentifier("sound-results")
             .overlay {
-                if store.results.isEmpty {
-                    ContentUnavailableView.search(text: store.query)
+                if search.results.isEmpty {
+                    ContentUnavailableView.search(text: search.query)
                         .allowsHitTesting(false)
                 }
             }
             // Native List owns selection during rendering; publish changes after it.
             .onChange(of: selection) { _, id in
-                guard let id, store.selectedFile?.id != id,
-                      let file = store.results.first(where: { $0.id == id }) else { return }
+                guard let id, search.selectedFile?.id != id,
+                      let file = search.results.first(where: { $0.id == id }) else { return }
                 store.selectFile(file)
             }
-            .onAppear { selection = store.selectedFile?.id }
-            .onChange(of: store.selectedFile?.id) { _, id in
+            .onAppear { selection = search.selectedFile?.id }
+            .onChange(of: search.selectedFile?.id) { _, id in
                 selection = id
                 if let id { proxy.scrollTo(id, anchor: .center) }
             }
@@ -670,18 +678,23 @@ struct ResultsList: View {
     }
 }
 
+/// Observes favourites and its own metadata; the location is an input so
+/// library renames redraw rows while file-count updates do not.
 private struct ResultRow: View {
     let file: SoundFile
     let isSelected: Bool
-    @EnvironmentObject private var store: AppStore
-    @ObservedObject var selects: SelectsState
+    let location: String
+    let store: AppStore
+    @ObservedObject private var selects: SelectsState
     @ObservedObject private var metadataSignal: AudioMetadataSignal
     private let metadataStore = AudioMetadataStore.shared
 
-    init(file: SoundFile, isSelected: Bool, selects: SelectsState) {
+    init(file: SoundFile, isSelected: Bool, location: String, store: AppStore) {
         self.file = file
         self.isSelected = isSelected
-        _selects = ObservedObject(wrappedValue: selects)
+        self.location = location
+        self.store = store
+        _selects = ObservedObject(wrappedValue: store.selects)
         _metadataSignal = ObservedObject(wrappedValue: AudioMetadataStore.shared.signal(for: file.path))
     }
 
@@ -689,7 +702,7 @@ private struct ResultRow: View {
         metadataStore.metadata(for: file)
     }
 
-    private func accessibilitySummary(location: String) -> String {
+    private var accessibilitySummary: String {
         var parts = [file.durationMs > 0 ? LocalizedText.audioDuration(Double(file.durationMs) / 1000) : String(localized: "Duration unknown"),
                      location]
         if let channels = metadata?.channels { parts.append(LocalizedText.count(channels, .channels)) }
@@ -698,7 +711,7 @@ private struct ResultRow: View {
         return parts.joined(separator: ", ")
     }
 
-    private func rowContent(location: String) -> some View {
+    private var rowContent: some View {
         HStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "waveform.path.ecg.rectangle")
@@ -759,11 +772,10 @@ private struct ResultRow: View {
     }
 
     var body: some View {
-        let location = store.libraryLocation(for: file)
-        rowContent(location: location)
+        rowContent
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(file.displayName)
-            .accessibilityValue(accessibilitySummary(location: location))
+            .accessibilityValue(accessibilitySummary)
             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             .accessibilityAction { store.selectFile(file) }
             .accessibilityActions {
@@ -772,6 +784,16 @@ private struct ResultRow: View {
                 Button(store.isFavourite(file) ? "Remove from Favourites" : "Add to Favourites") {
                     store.toggleFavourite(file)
                 }
+                Button("Reveal in Finder") { NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "") }
+            }
+            // Here rather than on the list, so the favourite label follows `SelectsState`.
+            .contextMenu {
+                Button("Play Preview") { store.selectFile(file, autoplay: true) }
+                Button("Find Similar Sounds") { store.searchByExample(file) }
+                Button(store.isFavourite(file) ? "Remove from Favourites" : "Add to Favourites") {
+                    store.toggleFavourite(file)
+                }
+                Button("Tags and Collections…") { store.selectFile(file); store.showsSelects = true }
                 Button("Reveal in Finder") { NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "") }
             }
     }

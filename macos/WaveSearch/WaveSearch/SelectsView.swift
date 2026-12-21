@@ -15,6 +15,7 @@ private struct SelectsName: Identifiable {
 struct SelectsView: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject var selects: SelectsState
+    @ObservedObject var search: SearchState
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = PlayerController.shared
     @State private var tag = ""
@@ -68,7 +69,7 @@ struct SelectsView: View {
             }
             .disabled(!canEdit)
 
-            if let file = store.selectedFile {
+            if let file = search.selectedFile {
                 GroupBox("Selected: \(file.name)") {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -98,7 +99,7 @@ struct SelectsView: View {
                         Spacer()
                         if source.file_id == nil {
                             Text("Unresolved").foregroundStyle(.secondary)
-                            if let selected = store.selectedFile {
+                            if let selected = search.selectedFile {
                                 Button("Link to Selected Sound") { store.relinkSelects(source, to: selected) }
                                     .help("Use the selected sound for this reference and merge its annotations")
                             }
@@ -194,12 +195,12 @@ struct SelectsView: View {
     }
 
     private func selected(_ source: SelectsSource) -> SoundFile? {
-        guard let file = store.selectedFile, Int32(file.id) == source.file_id else { return nil }
+        guard let file = search.selectedFile, Int32(file.id) == source.file_id else { return nil }
         return file
     }
 
     private var savedRange: SelectsMembership? {
-        guard let file = store.selectedFile, player.currentFile?.id == file.id,
+        guard let file = search.selectedFile, player.currentFile?.id == file.id,
               let range = player.selection, player.duration > 0 else { return nil }
         let start = (range.lowerBound * player.duration * 1000).rounded(.down)
         let end = (range.upperBound * player.duration * 1000).rounded(.up)

@@ -37,11 +37,8 @@ final class AppStore: ObservableObject {
     }
 
     @Published var folders: [LibraryFolder] = [] {
-        didSet { libraryRoots = Dictionary(folders.map { ($0.id, LibraryRoot($0)) }, uniquingKeysWith: { $1 }) }
+        didSet { search.updateLibraryRoots(folders) }
     }
-    /// Per-folder name and root prefixes, so each result row's location is a
-    /// dictionary lookup rather than a folder scan and URL normalization.
-    private var libraryRoots: [Int: LibraryRoot] = [:]
     @Published var isReady = false
     @Published var isLibraryChanging = false
     @Published private(set) var isShuttingDown = false
@@ -52,13 +49,10 @@ final class AppStore: ObservableObject {
         canModifyLibraries || (!isReady && !ownsBackend && startupTask == nil && lastBackendError != nil
                                && !isLibraryChanging && !isShuttingDown)
     }
-    @Published var selectedFolderId: Int? = nil
-    @Published var results: [SoundFile] = []
-    @Published var canBrowseMore = false
-    @Published var query: String = ""
-    @Published var selectedFile: SoundFile? = nil
     /// Focused state slices observed only by the views that render them so
     /// unrelated mutations never invalidate the results list or player views.
+    /// Sidebar visibility, libraries and lifecycle flags stay on `AppStore`.
+    let search = SearchState()
     let progress = IndexingProgress()
     let selects = SelectsState()
     let recovery = RecoveryState()
@@ -66,18 +60,7 @@ final class AppStore: ObservableObject {
     @Published var isMetadataScanning: Bool = false {
         didSet { refinementCoordinator.policyDidChange(); libraryWatcher.wake() }
     }
-    @Published var isSearching: Bool = false {
-        didSet {
-            refinementCoordinator.policyDidChange()
-            if isSearching { deferAutomaticScan() }
-            libraryWatcher.wake()
-        }
-    }
     @Published var lastBackendError: String? = nil
-    @Published var exampleSource: SearchRequest.ExampleSource?
-    var isExampleSearch: Bool { exampleSource != nil }
-    @Published var exampleSourceName: String = ""
-    @Published var selectsFilter: SelectsFilter?
 
     var storageTask: Task<Void, Never>?
     var selectsTask: Task<Void, Never>?
@@ -428,10 +411,6 @@ final class AppStore: ObservableObject {
         folders.first(where: { $0.id == id })?.name ?? String(localized: "Library")
     }
 
-    func libraryLocation(for file: SoundFile) -> String {
-        libraryRoots[file.folderId]?.location(of: file) ?? String(localized: "Library")
-    }
-
     func addFolder() {
         guard canModifyLibraries else { return }
         let panel = NSOpenPanel()
@@ -527,35 +506,4 @@ nonisolated func ifBackendError() -> String? {
     guard let ptr = ws_last_error_message() else { return nil }
     let message = String(cString: ptr).trimmingCharacters(in: .whitespacesAndNewlines)
     return message.isEmpty ? nil : message
-}
-
-/// A library's display name and root prefixes for result locations.
-private struct LibraryRoot {
-    let name: String
-    let root: String
-    let normalizedPath: String
-    let normalizedRoot: String
-
-    init(_ folder: LibraryFolder) {
-        name = folder.name
-        root = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
-        normalizedPath = URL(fileURLWithPath: folder.path, isDirectory: true).standardizedFileURL.path
-        normalizedRoot = normalizedPath.hasSuffix("/") ? normalizedPath : normalizedPath + "/"
-    }
-
-    /// The library name plus the file's parent directory relative to the root.
-    func location(of file: SoundFile) -> String {
-        if file.path.hasPrefix(root) {
-            let relative = file.path.dropFirst(root.count)
-            guard let slash = relative.lastIndex(of: "/") else { return name }
-            let dir = relative[..<slash]
-            return dir.isEmpty ? name : "\(name)/\(dir)"
-        }
-        // Paths that differ only by normalization (for example `..` or a
-        // missing trailing slash) still resolve against the library root.
-        let parent = file.url.deletingLastPathComponent().standardizedFileURL.path
-        guard parent != normalizedPath, parent.hasPrefix(normalizedRoot) else { return name }
-        let relative = String(parent.dropFirst(normalizedRoot.count))
-        return relative.isEmpty ? name : "\(name)/\(relative)"
-    }
 }

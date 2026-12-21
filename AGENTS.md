@@ -114,7 +114,9 @@ historical notes against the implementation before relying on them.
 - Publish frequently changing scan/refinement status through
   `IndexingProgress`, not `AppStore`, and the playhead through
   `PlaybackPosition`, not `PlayerController`, so ticks do not redraw results or
-  the player controls. Do not put `.shadow` on large containers; shadow a
+  the player controls. Query, results and selection live in `SearchState`; the
+  results list and player views take `AppStore` as a plain reference and
+  observe only their slices. Do not put `.shadow` on large containers; shadow a
   backing shape.
 - Keep temporary preview ranges in `PlayerController` so waveform selection,
   keyboard marks, auditioning, and selected-range exports share the same bounds.

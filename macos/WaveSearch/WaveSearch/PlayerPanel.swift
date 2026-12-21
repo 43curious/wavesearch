@@ -678,11 +678,13 @@ final class AudioMetadataStore {
     }
 }
 
+/// Observes the player and `SearchState` for the selected sound, not `AppStore`.
 struct GlobalPlaybackBar: View {
-    @EnvironmentObject private var store: AppStore
+    let store: AppStore
+    @ObservedObject var search: SearchState
     @ObservedObject private var player = PlayerController.shared
 
-    private var file: SoundFile? { player.currentFile ?? store.selectedFile }
+    private var file: SoundFile? { player.currentFile ?? search.selectedFile }
 
     var body: some View {
         ZStack {
@@ -696,7 +698,7 @@ struct GlobalPlaybackBar: View {
                     }
                     .disabled(file == nil)
 
-                    FavouriteToolbarButton(selects: store.selects, file: file)
+                    FavouriteToolbarButton(store: store, selects: store.selects, file: file)
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 12, weight: .medium))
@@ -755,7 +757,7 @@ struct GlobalPlaybackBar: View {
 }
 
 private struct FavouriteToolbarButton: View {
-    @EnvironmentObject private var store: AppStore
+    let store: AppStore
     @ObservedObject var selects: SelectsState
     let file: SoundFile?
 
@@ -783,7 +785,8 @@ private struct ElapsedTimeText: View {
 /// share a narrow column on its right.
 struct PlayerPanel: View {
     let file: SoundFile
-    @EnvironmentObject private var store: AppStore
+    /// Not observed: the workspace is already disabled while the library is unusable.
+    let store: AppStore
     @ObservedObject private var player = PlayerController.shared
     @StateObject private var clipboard = AudioImportClipboard()
     @State private var showsSpectrum = false
@@ -909,7 +912,7 @@ struct PlayerPanel: View {
                     .frame(maxWidth: .infinity)
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(!isCurrent || !store.canUseLibrary || clipboard.isCopying)
+            .disabled(!isCurrent || clipboard.isCopying)
             .help("Copy a file URL using your editor import preference; selected ranges are trimmed only in Copy files to Exports mode")
 
             if !clipboard.status.isEmpty {
