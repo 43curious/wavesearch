@@ -648,7 +648,9 @@ pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candi
     try rows.ensureTotalCapacity(allocator, ids.len);
 
     const CHUNK = 64;
-    var chunk_rows: [CHUNK]Candidate = undefined;
+    // A chunk of rows exceeds 200 KiB, too large for small host worker stacks.
+    const chunk_rows = try allocator.alloc(Candidate, @min(CHUNK, ids.len));
+    defer allocator.free(chunk_rows);
     var chunk_present: [CHUNK]bool = undefined;
     var offset: usize = 0;
     while (offset < ids.len) : (offset += CHUNK) {

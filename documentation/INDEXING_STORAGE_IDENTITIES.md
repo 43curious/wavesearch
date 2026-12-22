@@ -47,6 +47,11 @@ scratch space; the measured function frame falls to 54,328 bytes. These sizes
 describe this compiler/build, not an ABI guarantee. The separate final example
 result sort also uses heap sort because its records contain full paths.
 
+Candidate hydration later kept 64 rows of 3.4 KB on the stack, which put
+`fuseSearch` at 233,608 bytes and lexical hydration at 219,128 and overflowed the
+same workers on Linux. Those rows now live on the heap (`fuseSearch` is 18,568
+bytes), and the regression also runs a text search on a 512 KiB worker.
+
 The original fault and the corrected file/PCM regression were executed on an
 Ubuntu 24.04 x86_64 guest using QEMU CPU emulation on macOS. Cross-compilation
 alone, or executing an Intel macOS build, does not exercise Linux pthread TLS.

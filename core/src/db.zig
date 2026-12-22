@@ -628,7 +628,9 @@ fn hydrateLexicalHits(allocator: std.mem.Allocator, handle: *c.sqlite3, hits: []
     errdefer rows.deinit(allocator);
     try rows.ensureTotalCapacity(allocator, hits.len);
 
-    var chunk_rows: [CHUNK]Candidate = undefined;
+    // A chunk of rows exceeds 200 KiB, too large for small host worker stacks.
+    const chunk_rows = try allocator.alloc(Candidate, @min(CHUNK, hits.len));
+    defer allocator.free(chunk_rows);
     var chunk_present: [CHUNK]bool = undefined;
     var offset: usize = 0;
     while (offset < hits.len) : (offset += CHUNK) {

@@ -314,6 +314,15 @@ test "fingerprint indexing identifies resampled level-shifted and trimmed WAV va
     }.run, .{ source_z.ptr, &abi_results, &abi_count });
     example_worker.join();
     try std.testing.expect(abi_count >= 3);
+    var text_results = std.mem.zeroes([4]main_c.WSResult);
+    var text_count: c_int = -1;
+    const text_worker = try std.Thread.spawn(.{ .stack_size = 512 * 1024 }, struct {
+        fn run(results: *[4]main_c.WSResult, count: *c_int) void {
+            count.* = main_c.superseded.ws_search("trimmed", 1, results, results.len);
+        }
+    }.run, .{ &text_results, &text_count });
+    text_worker.join();
+    try std.testing.expectEqual(@as(c_int, 1), text_count);
     var found_trimmed_offset = false;
     for (abi_results[0..@intCast(abi_count)]) |*item| {
         if (std.mem.eql(u8, resultName(&item.result), "trimmed.wav")) {
