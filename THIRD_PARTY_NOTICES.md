@@ -18,7 +18,8 @@ own builds. License texts are in the packages' `licenses/` folder and in
 - **FFmpeg 7.1.3**, as built by Qt without GPL components, LGPL 2.1 or later. Source:
   <https://ffmpeg.org/releases/>
 
-Linux packages also contain libxcb utility libraries and libxkbcommon (MIT/X11).
+Linux packages also contain libxcb utility libraries and libxkbcommon (MIT/X11), and
+bzip2 (BSD-style).
 Windows packages contain the Microsoft Visual C++ runtime. The AppImage starts with
 the MIT-licensed AppImage type 2 runtime.
 

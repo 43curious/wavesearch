@@ -9,6 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+set(OpenGL_GL_PREFERENCE LEGACY) # Many desktops install libGL but not libOpenGL.
 find_package(Qt6 6.10 REQUIRED COMPONENTS LinguistTools Multimedia Quick QuickControls2)
 qt_standard_project_setup(REQUIRES 6.10 I18N_TRANSLATED_LANGUAGES es)
 

@@ -57,14 +57,16 @@ if [ "$system" = windows ]; then
     MSYS2_ARG_CONV_EXCL='*' "$installed/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
 else
     # Qt's xcb plugin needs these, and many desktops do not install all of them.
+    # FFmpeg needs bzip2 under a name that only Debian-based systems use.
     for library in libxcb-cursor.so.0 libxcb-icccm.so.4 libxcb-image.so.0 libxcb-keysyms.so.1 libxcb-render-util.so.0 \
-        libxcb-util.so.1 libxcb-xkb.so.1 libxkbcommon.so.0 libxkbcommon-x11.so.0; do
+        libxcb-util.so.1 libxcb-xkb.so.1 libxkbcommon.so.0 libxkbcommon-x11.so.0 libbz2.so.1.0; do
         source="$(ldconfig -p | awk -v name="$library" '$1 == name { print $NF; exit }')"
         test -n "$source" || { echo "Install the package that provides $library" >&2; exit 1; }
         cp -L "$source" "$stage/lib/$library"
         patchelf --set-rpath '$ORIGIN' "$stage/lib/$library"
     done
     test -f "$stage/plugins/platforms/libqxcb.so"
+    if readelf -d "$stage/bin/WaveSearch" | grep -q 'libOpenGL'; then echo "The app must not need libOpenGL" >&2; exit 1; fi
     (cd "$build" && rm -rf "$name" && cp -a stage "$name" && cp "$root/desktop/packaging/io.github.43curious.WaveSearch.desktop" \
         "$root/desktop/packaging/wavesearch.png" "$name/" && tar -cJf "$output/$name.tar.xz" "$name")
 
