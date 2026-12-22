@@ -394,6 +394,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 - CI on every platform: Windows checked out CRLF files that `zig fmt` rejected, and
   the corrupt-cache toolchain check downloaded the real compiler and failed (#38).
+- The Swift build and localization checks compile for macOS 14, the app's minimum,
+  instead of the host's version, which failed on macOS 27.
 - Fixed an unlocked `pool.jobs.ensureUnusedCapacity` race in parallel directory
   scans (`core/src/scan_inspect.zig`) by pre-allocating the bounded job queue
   before spawning workers (#33).

@@ -1013,7 +1013,7 @@ private struct TimelineAccessibilityValue: ViewModifier {
     let rangeDescription: String
 
     func body(content: Content) -> some View {
-        content.accessibilityValue("\(status.analysis). \(status.positionDescription(position.fraction)). \(rangeDescription)")
+        content.accessibilityValue(Text(verbatim: "\(status.analysis). \(status.positionDescription(position.fraction)). \(rangeDescription)"))
     }
 }
 
