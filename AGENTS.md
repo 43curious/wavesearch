@@ -34,8 +34,9 @@ user workflows. Check [CHANGELOG.md](CHANGELOG.md) for recent behavior changes.
   Zig toolchain. Use this repository's Zig flags rather than assuming another
   compiler version's syntax.
 - The macOS app requires macOS 14+ and Xcode 26+. The core has macOS/Linux build
-  paths. A Linux desktop frontend and Windows support remain future work;
-  cross-compilation does not prove native runtime behavior.
+  paths. Cross-compilation does not prove native runtime behavior.
+- `desktop/`: Qt 6 app shared by Linux and Windows, linked to `zig build shared`.
+  Its `--self-check` runs end to end and CI executes it from the finished packages.
 
 Read these references when touching the corresponding behavior:
 
@@ -57,6 +58,7 @@ Read these references when touching the corresponding behavior:
 | Platform boundaries, concurrency, or resource scheduling | [Performance and portability plan](documentation/PERFORMANCE_AND_PORTABILITY_PLAN.md); [fair scheduling](documentation/REFINEMENT_QUEUES.md#fair-background-scheduling) |
 | Global search activation or macOS discovery integration | [macOS integration](documentation/MACOS_INTEGRATION.md) |
 | Interface copy, counts, number/time formatting, or localization | [English/Spanish interface](documentation/LOCALIZATION.md) |
+| Linux/Windows app, its packaging or self-check | [Desktop app](documentation/DESKTOP.md) |
 | Release signing, notarization, DMG packaging, or hardened runtime | [Release workflow](documentation/RELEASING.md) |
 
 Use [documentation/README.md](documentation/README.md) to find further references.
@@ -163,6 +165,8 @@ fetches the checksum-verified pin when `RUNNER_TEMP`, `GITHUB_PATH` and
   add new headless checks there as subcommands. Lifecycle checks always cover controlled
   playback; lifecycle flags `--native-audio --native-codecs --native-pasteboard`
   require output, ALAC and pasteboard services (see the CI reference).
+- Desktop changes: build `desktop/` and run `WaveSearch --self-check desktop/fixtures`.
+  Watching, packaging and Windows behavior are only exercised by the hosted jobs.
 - Before committing code, run `make check` for the repository's full check
   entry point. If the host cannot run part of it, report exactly what remains
   unverified. For documentation-only changes, check facts, local links, and

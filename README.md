@@ -7,7 +7,7 @@
 <p align="center">
   Find, preview, and bring sound effects into your edit.
   <br>
-  A native macOS app powered by a portable Zig and SQLite core.
+  Apps for macOS, Linux and Windows powered by a portable Zig and SQLite core.
   <br>
   <a href="#about">About</a>
   ·
@@ -50,7 +50,7 @@ The current version is **0.2.0**, build **1** (alpha). The original
 
 ### Requirements
 
-- macOS 14 or later for the desktop app.
+- macOS 14 or later for the macOS app.
 - Xcode 26 or later for the app and Swift checks.
 - Zig 0.17.0, pinned in [.zig-version](.zig-version).
 
@@ -85,8 +85,9 @@ zig build test -Doptimize=safe
 zig build lib -Doptimize=safe
 ```
 
-The `xcframework` build step requires a macOS host. Linux currently has a core
-library and checks; Linux and Windows desktop apps are future work.
+The `xcframework` build step requires a macOS host. Linux and Windows share a
+Qt 6 app in `desktop/`; see [its build steps and current differences](documentation/DESKTOP.md)
+from the macOS app described below.
 
 ## Using WaveSearch
 
@@ -296,6 +297,7 @@ macos/WaveSearch/
   wavesearch.xcodeproj       Xcode project
   WaveSearch/                SwiftUI interface and native platform adapters
   Tools/                    Swift checks and waveform benchmarks
+desktop/                    Qt app for Linux and Windows
 scripts/                    Build support, checks, and opt-in installers
 ```
 

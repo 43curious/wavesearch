@@ -7,6 +7,11 @@ current WaveSearch application.
   printable A4 architecture and import-workflow explainer, with an
   [editable source and verification notes](handbook/README.md).
 
+## Linux and Windows
+
+- [Desktop app](DESKTOP.md) — the shared Qt application, its build, gaps and limits.
+- [Releases](RELEASING.md) — packages for macOS, Linux and Windows.
+
 ## Performance and portability
 
 - [Indexed audio metadata](AUDIO_METADATA.md) — sparse WAV text extraction,

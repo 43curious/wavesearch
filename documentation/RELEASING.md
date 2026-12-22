@@ -1,3 +1,34 @@
+# Releases
+
+[Release packages](../.github/workflows/packages.yml) builds every platform from one
+reviewed commit. Run it manually with the version, build number, date and full commit
+SHA that Jon chose. It produces:
+
+| Platform | Packages |
+| --- | --- |
+| macOS 14+ (arm64, x86_64) | Ad-hoc signed app in an unsigned DMG |
+| Linux (x86_64, arm64), glibc 2.35+ | AppImage and `.tar.xz` |
+| Windows 10 1809+ (x86_64) | Per-user installer and portable `.zip` |
+
+The `release-packages` artifact holds all seven files and `SHA256SUMS`. With
+**draft_release** the workflow also collects them in a draft GitHub release. A draft
+is not public and creates no tag; publishing it remains Jon's separate action.
+
+No package carries a trusted signature. macOS requires **Open Anyway**, and Windows
+SmartScreen warns until the installer is signed and gains reputation. Homebrew,
+Flathub and similar channels also need the project license decision in
+[#25](https://github.com/43curious/wavesearch/issues/25).
+
+## Linux and Windows packages
+
+`scripts/package-desktop.sh` runs on the target system with `ZIG` and `QT_ROOT_DIR`
+set. It builds the core for a baseline CPU, deploys Qt, runs the app's self-check from
+the packaged files and writes `dist/desktop/`. The Windows run also installs, checks
+and uninstalls the installer. Pull requests build and check the same packages.
+
+Qt is used under the LGPL as replaceable shared libraries. Before the first public
+release, include the Qt and FFmpeg license texts and source offer with the packages.
+
 # macOS DMG distribution
 
 The release script builds a chosen clean commit into a universal Developer ID

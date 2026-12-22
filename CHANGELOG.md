@@ -8,6 +8,15 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Qt 6 desktop app for Linux and Windows (`desktop/`) with library folders and live
+  watching, text/similar-sound search, waveform preview with ranges and looping,
+  favourites, tags and editor imports in English and Spanish; see
+  [the remaining differences](documentation/DESKTOP.md) (#40, #41).
+- Linux AppImage/`.tar.xz` (x86_64, arm64) and Windows installer/`.zip` packages, and
+  a manual **Release packages** workflow that builds them with the unsigned macOS DMG
+  from one commit and can collect them in a draft GitHub release.
+- `zig build shared` builds `libwavesearch` as a shared library that exports only
+  the C API.
 - Shared refinement queue deferral/backoff scheduler C API
   (`ws_refinement_schedule_create_v1`, `ws_refinement_schedule_destroy_v1`,
   `ws_refinement_schedule_next_v1`, `ws_refinement_schedule_defer_v1`,
@@ -104,6 +113,7 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- CI also runs the core checks on Linux arm64.
 - Expanded C ABI test coverage in `core/src/waveform_abi_test.c` to exercise
   `ws_refinement_policy_evaluate_v1`, `ws_refinement_estimator_*`, and
   `ws_file_path_v1` argument validation directly from C (#39).
@@ -382,6 +392,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- CI on every platform: Windows checked out CRLF files that `zig fmt` rejected, and
+  the corrupt-cache toolchain check downloaded the real compiler and failed (#38).
 - Fixed an unlocked `pool.jobs.ensureUnusedCapacity` race in parallel directory
   scans (`core/src/scan_inspect.zig`) by pre-allocating the bounded job queue
   before spawning workers (#33).
