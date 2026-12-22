@@ -51,7 +51,7 @@ fn macLibrary(b: *std.Build, optimize: std.builtin.OptimizeMode, arch: std.Targe
         .root_module = mod,
         .linkage = .static,
     });
-    lib.bundle_compiler_rt = false;
+    lib.bundle_compiler_rt = true; // x86_64 needs its stack probe.
     return lib;
 }
 

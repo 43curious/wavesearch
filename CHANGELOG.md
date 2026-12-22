@@ -397,6 +397,8 @@ explicitly assigned. Entries describe changes, not planned features.
 - On Windows, rescans keep stored paths in native form, and catalog backups can replace
   an earlier file and use non-ASCII names (#38).
 - Text and example searches no longer overflow 512 KiB host worker stacks on Linux.
+- Universal macOS release builds link again: the Intel core lacked Zig's stack probe.
+  The Swift build check now links the core for every architecture.
 - The Swift build and localization checks compile for macOS 14, the app's minimum,
   instead of the host's version, which failed on macOS 27.
 - Fixed an unlocked `pool.jobs.ensureUnusedCapacity` race in parallel directory
