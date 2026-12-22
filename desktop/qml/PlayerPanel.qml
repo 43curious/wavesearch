@@ -105,27 +105,42 @@ Pane {
             }
         }
 
-        RowLayout {
+        // Wraps in narrow windows and longer languages.
+        Flow {
+            objectName: "playerControls"
             Layout.fillWidth: true
+            spacing: 8
             enabled: panel.player.fileId !== 0
+
+            component Caption: Label { height: rate.height; verticalAlignment: Text.AlignVCenter }
+
             Button { text: panel.player.playing ? qsTr("Pause") : qsTr("Play"); onClicked: panel.player.togglePlay() }
-            CheckBox { text: qsTr("Loop"); checked: panel.player.loop; onToggled: panel.player.loop = checked }
-            Label { text: qsTr("Rate") }
-            ComboBox {
-                id: rate
-                readonly property var rates: [0.5, 0.75, 1, 1.25, 1.5, 2]
-                Layout.preferredWidth: 80
-                model: rates.map(r => r + "×")
-                currentIndex: 2
-                Accessible.name: qsTr("Playback rate")
-                onActivated: panel.player.rate = rates[currentIndex]
+            CheckBox { height: rate.height; text: qsTr("Loop"); checked: panel.player.loop; onToggled: panel.player.loop = checked }
+            Row {
+                spacing: 6
+                Caption { text: qsTr("Rate") }
+                ComboBox {
+                    id: rate
+                    readonly property var rates: [0.5, 0.75, 1, 1.25, 1.5, 2]
+                    width: 80
+                    model: rates.map(r => r + "×")
+                    currentIndex: 2
+                    Accessible.name: qsTr("Playback rate")
+                    onActivated: panel.player.rate = rates[currentIndex]
+                }
             }
-            CheckBox { text: qsTr("Keep pitch"); checked: panel.player.keepPitch; onToggled: panel.player.keepPitch = checked }
-            Item { Layout.fillWidth: true }
-            Label { visible: panel.player.hasRange; text: panel.clock(panel.player.rangeStart) + " – " + panel.clock(panel.player.rangeEnd) }
-            Button { visible: panel.player.hasRange; text: qsTr("Clear range"); onClicked: panel.player.clearRange() }
-            Label { text: qsTr("Volume") }
-            Slider { Layout.preferredWidth: 90; value: panel.player.volume; onMoved: panel.player.volume = value; Accessible.name: qsTr("Volume") }
+            CheckBox { height: rate.height; text: qsTr("Keep pitch"); checked: panel.player.keepPitch; onToggled: panel.player.keepPitch = checked }
+            Row {
+                spacing: 6
+                Caption { text: qsTr("Volume") }
+                Slider { width: 90; height: rate.height; value: panel.player.volume; onMoved: panel.player.volume = value; Accessible.name: qsTr("Volume") }
+            }
+            Row {
+                visible: panel.player.hasRange
+                spacing: 6
+                Caption { text: panel.clock(panel.player.rangeStart) + " – " + panel.clock(panel.player.rangeEnd) }
+                Button { text: qsTr("Clear range"); onClicked: panel.player.clearRange() }
+            }
             Button { text: App.exporting ? qsTr("Preparing…") : qsTr("Copy for editor"); enabled: !App.exporting; onClicked: App.copyForEditor() }
         }
     }

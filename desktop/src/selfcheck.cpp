@@ -8,9 +8,11 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QQmlApplicationEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QtMath>
+#include <algorithm>
 #include <cstdio>
 
 namespace {
@@ -145,6 +147,20 @@ int runSelfCheck(const QString &fixtures, const QString &screenshot)
         check(waitFor([&] { return !results.searching() && results.count() > 0; }, 5'000), "similar sounds", results.error());
         results.clearExample();
 
+        if (auto *controls = window ? window->findChild<QQuickItem *>(QStringLiteral("playerControls")) : nullptr; controls) {
+            const QSize size = window->size();
+            window->resize(window->minimumSize());
+            const auto fits = [&] {
+                const QRectF bounds(0, 0, window->width(), window->height());
+                return window->size() == window->minimumSize() && std::ranges::all_of(controls->childItems(), [&](QQuickItem *item) {
+                    return !item->isVisible() || bounds.contains(item->mapRectToScene(item->boundingRect()));
+                });
+            };
+            check(waitFor(fits, 2'000), "player controls fit the smallest window");
+            window->resize(size);
+        } else {
+            check(false, "player controls fit the smallest window", QStringLiteral("not found"));
+        }
         if (window && !screenshot.isEmpty()) {
             waitFor([&] { return !results.searching() && results.count() == expected; }, 5'000);
             waitFor([] { return false; }, 300);

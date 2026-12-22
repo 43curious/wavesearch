@@ -50,16 +50,16 @@ int main(int argc, char **argv)
         std::printf("WaveSearch %s\n", WAVESEARCH_VERSION);
         return 0;
     }
+    // English carries only plural forms and is the fallback for other languages.
+    QTranslator english, translator;
+    if (english.load(QStringLiteral(":/i18n/wavesearch_en"))) QGuiApplication::installTranslator(&english);
+    if (translator.load(QLocale(), QStringLiteral("wavesearch"), QStringLiteral("_"), QStringLiteral(":/i18n"))) QGuiApplication::installTranslator(&translator);
+
     if (const qsizetype at = arguments.indexOf(QStringLiteral("--self-check")); at > 0) {
         const QString fixtures = arguments.value(at + 1);
         const qsizetype shot = arguments.indexOf(QStringLiteral("--screenshot"));
         return runSelfCheck(fixtures.startsWith(u"--") ? QString() : fixtures, shot > 0 ? arguments.value(shot + 1) : QString());
     }
-
-    // English carries only plural forms and is the fallback for other languages.
-    QTranslator english, translator;
-    if (english.load(QStringLiteral(":/i18n/wavesearch_en"))) QGuiApplication::installTranslator(&english);
-    if (translator.load(QLocale(), QStringLiteral("wavesearch"), QStringLiteral("_"), QStringLiteral(":/i18n"))) QGuiApplication::installTranslator(&translator);
 
     QString dataDir = qEnvironmentVariable("WAVESEARCH_DATA_DIR");
     if (dataDir.isEmpty()) dataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);

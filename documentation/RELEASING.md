@@ -7,7 +7,7 @@ SHA that Jon chose. It produces:
 | Platform | Packages |
 | --- | --- |
 | macOS 14+ (arm64, x86_64) | Ad-hoc signed app in an unsigned DMG |
-| Linux x86_64 (glibc 2.35+) and arm64 (glibc 2.39+) | AppImage and `.tar.xz` |
+| Linux x86_64 (glibc 2.34+) and arm64 (glibc 2.38+) | AppImage and `.tar.xz` |
 | Windows 10 1809+ (x86_64) | Per-user installer and portable `.zip` |
 
 The `release-packages` artifact holds all seven files and `SHA256SUMS`. With

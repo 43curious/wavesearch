@@ -35,9 +35,11 @@ cmake --install "$build/app" --config Release --prefix "$stage"
 
 # The packaged app must work without this build tree or Qt installation. The
 # software renderer and offscreen platform need no GPU or display.
+fonts=""
+if [ "$system" = windows ]; then fonts=C:/Windows/Fonts; fi # Offscreen Qt finds none by itself.
 self_check() {
     env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML_IMPORT_PATH QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-        QT_FORCE_STDERR_LOGGING=1 "$@" --self-check "$root/desktop/fixtures" --screenshot "$output/self-check-$system-$arch.png"
+        QT_QPA_FONTDIR="$fonts" QT_FORCE_STDERR_LOGGING=1 "$@" --self-check "$root/desktop/fixtures" --screenshot "$output/self-check-$system-$arch.png"
 }
 
 cp THIRD_PARTY_NOTICES.md "$stage/"
