@@ -84,7 +84,9 @@ Refinement::~Refinement() { stop(); }
 
 void Refinement::noteActivity()
 {
-    lastActivityMs_ = monotonicMs();
+    // Wheel and key events arrive in bursts; the policy only counts seconds.
+    const qint64 now = monotonicMs();
+    if (now - lastActivityMs_.exchange(now) < 250) return;
     if (mode_ == WS_REFINEMENT_MODE_BALANCED) applyPolicy();
 }
 
@@ -226,6 +228,9 @@ bool Refinement::waveformStep()
             return true;
     }
     ws_waveform_work_release(claim.file_id, claim.claim_token);
+    // An unrecorded failure stays pending, so do not claim it again at once.
+    if (outcome.status == DecodeStatus::Failed)
+        ws_refinement_schedule_defer_v1(schedule_, WS_REFINEMENT_QUEUE_WAVEFORM, monotonicMs() + 30'000);
     return outcome.status == DecodeStatus::Ok;
 }
 
