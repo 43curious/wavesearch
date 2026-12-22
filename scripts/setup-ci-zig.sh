@@ -10,6 +10,7 @@ ext=tar.xz
 exe=zig
 case "$(uname -s)/$(uname -m)" in
     Linux/x86_64) platform=x86_64-linux ;;
+    Linux/aarch64) platform=aarch64-linux ;;
     Darwin/arm64) platform=aarch64-macos ;;
     Darwin/x86_64) platform=x86_64-macos ;;
     MINGW*/x86_64|MSYS*/x86_64|CYGWIN*/x86_64) platform=x86_64-windows; ext=zip; exe=zig.exe ;;

@@ -66,7 +66,7 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
         self.write_index()
 
     def write_index(self):
-        platforms = {key: self.release for key in ("x86_64-linux", "aarch64-macos", "x86_64-macos")}
+        platforms = {key: self.release for key in ("x86_64-linux", "aarch64-linux", "aarch64-macos", "x86_64-macos")}
         (self.root / "index.json").write_text(json.dumps({VERSION: platforms}))
 
     def setup(self):

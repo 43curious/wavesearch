@@ -1,0 +1,133 @@
+name: Release packages
+
+# Builds every platform from one reviewed commit. It never publishes: the optional
+# GitHub release is a draft, and a draft creates no tag until Jon publishes it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version chosen by Jon (MAJOR.MINOR.PATCH)'
+        required: true
+        type: string
+      build_number:
+        description: 'Build number chosen by Jon (positive integer, max 9999)'
+        required: true
+        type: string
+      release_date:
+        description: 'Release date chosen by Jon (YYYY-MM-DD)'
+        required: true
+        type: string
+      commit:
+        description: 'Reviewed release commit (complete 40-character SHA)'
+        required: true
+        type: string
+      draft_release:
+        description: 'Collect the packages in a draft GitHub release'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wavesearch-release-packages
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Validate chosen release metadata
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build_number }}
+          DATE: ${{ inputs.release_date }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          python3 scripts/release-macos.py --plan --unsigned --version "$VERSION" --build "$BUILD" \
+            --release-date "$DATE" --commit "$COMMIT"
+
+  desktop:
+    needs: validate
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.commit }}
+
+  macos:
+    name: macOS universal (unsigned)
+    needs: validate
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      VERSION: ${{ inputs.version }}
+      BUILD: ${{ inputs.build_number }}
+      DATE: ${{ inputs.release_date }}
+      COMMIT: ${{ inputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Install the pinned Zig release
+        run: bash scripts/setup-ci-zig.sh
+      - name: Check, build and package
+        run: |
+          python3 scripts/release-macos.py --unsigned --headless-checks --version "$VERSION" --build "$BUILD" \
+            --release-date "$DATE" --commit "$COMMIT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: WaveSearch-macos-universal
+          path: |
+            dist/*/*.dmg
+            dist/*/release.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: diagnostics-macos
+          path: dist/*/diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  collect:
+    needs: [desktop, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # Only used to create the draft release.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: WaveSearch-*
+          path: artifacts
+      - name: Collect packages and checksums
+        run: |
+          mkdir release
+          find artifacts -type f \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.tar.xz' -o -name '*.zip' -o -name '*-setup.exe' \) -exec cp -n {} release/ \;
+          test "$(find release -type f | wc -l)" -eq 7
+          (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-packages
+          path: release/
+          retention-days: 30
+      - name: Create the draft release
+        if: inputs.draft_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          gh release create "v$VERSION" --draft --prerelease --target "$COMMIT" --title "WaveSearch $VERSION" \
+            --notes "Draft. Add release notes from CHANGELOG.md before publishing." release/*

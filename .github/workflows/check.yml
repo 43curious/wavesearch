@@ -32,6 +32,8 @@ jobs:
         include:
           - name: Linux native core and C ABI
             os: ubuntu-24.04
+          - name: Linux arm64 native core and C ABI
+            os: ubuntu-24.04-arm
           - name: Windows native core and C ABI
             os: windows-latest
           - name: macOS core, C ABI, app and headless checks
@@ -96,3 +98,7 @@ jobs:
           echo '### Desktop validation' >> "$GITHUB_STEP_SUMMARY"
           echo 'Window chrome and Settings appearance checks are **not run** in hosted CI.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Run `make check` in a logged-in macOS desktop session to include them.' >> "$GITHUB_STEP_SUMMARY"
+
+  desktop:
+    name: Desktop app
+    uses: ./.github/workflows/desktop.yml
