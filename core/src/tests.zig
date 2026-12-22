@@ -883,7 +883,7 @@ test "compact staging preserves retained analysis, moves roots and removes only 
     try std.testing.expectEqual(@as(i64, 1), (try db.waveforms.waveformCacheStatus()).universal_count);
     var results: [1]main_c.WSResult = undefined;
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "bronze bell", 1, &results, results.len));
-    try std.testing.expectEqualStrings("/new/nested/keep.wav", std.mem.sliceTo(&results[0].path, 0));
+    try std.testing.expectEqualStrings("/new/nested" ++ std.fs.path.sep_str ++ "keep.wav", std.mem.sliceTo(&results[0].path, 0));
     try std.testing.expectEqual(@as(i32, 1000), results[0].duration_ms);
     var ambiguous = try db.IndexStage.init(1, null);
     defer ambiguous.deinit();

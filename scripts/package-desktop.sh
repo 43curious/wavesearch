@@ -45,7 +45,7 @@ cp -R desktop/packaging/licenses "$stage/"
 name="WaveSearch-$version-$system-$arch"
 
 if [ "$system" = windows ]; then
-    PATH="/c/Windows/System32:/c/Windows" self_check "$stage/bin/WaveSearch.exe"
+    self_check "PATH=/c/Windows/System32:/c/Windows" "$stage/bin/WaveSearch.exe"
     (cd "$build" && rm -rf "$name" && mv stage "$name" && cmake -E tar cf "$output/$name.zip" --format=zip "$name" && mv "$name" stage)
     iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
     MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DVersion=$version" "/DSource=$(cygpath -w "$stage")" "/DOutput=$(cygpath -w "$output")" \
@@ -53,7 +53,7 @@ if [ "$system" = windows ]; then
     installed="$build/installed"
     rm -rf "$installed"
     MSYS2_ARG_CONV_EXCL='*' "$output/$name-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$installed")"
-    PATH="/c/Windows/System32:/c/Windows" self_check "$installed/bin/WaveSearch.exe"
+    self_check "PATH=/c/Windows/System32:/c/Windows" "$installed/bin/WaveSearch.exe"
     MSYS2_ARG_CONV_EXCL='*' "$installed/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
 else
     # Qt's xcb plugin needs these, and many desktops do not install all of them.
