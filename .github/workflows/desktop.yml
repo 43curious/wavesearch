@@ -27,9 +27,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest hosted image keeps the glibc requirement low.
+          # The oldest image that runs each Qt kit keeps the glibc requirement low.
           - { name: Linux x86_64, os: ubuntu-22.04, artifact: linux-x86_64, host: linux, arch: linux_gcc_64, kit: gcc_64 }
-          - { name: Linux arm64, os: ubuntu-22.04-arm, artifact: linux-aarch64, host: linux_arm64, arch: linux_gcc_arm64, kit: gcc_arm64 }
+          - { name: Linux arm64, os: ubuntu-24.04-arm, artifact: linux-aarch64, host: linux_arm64, arch: linux_gcc_arm64, kit: gcc_arm64 }
           - { name: Windows x86_64, os: windows-2022, artifact: windows-x86_64, host: windows, arch: win64_msvc2022_64, kit: msvc2022_64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45

@@ -29,6 +29,8 @@ Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 [InstallDelete]
 ; Old Qt plugins must not survive an update.
 Type: filesandordirs; Name: "{app}\bin"
+Type: filesandordirs; Name: "{app}\plugins"
+Type: filesandordirs; Name: "{app}\qml"
 
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion

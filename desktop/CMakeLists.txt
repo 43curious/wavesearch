@@ -42,7 +42,8 @@ target_include_directories(WaveSearch PRIVATE src)
 target_compile_definitions(WaveSearch PRIVATE WAVESEARCH_VERSION="${PROJECT_VERSION}" QT_NO_CAST_FROM_ASCII)
 target_link_libraries(WaveSearch PRIVATE wavesearch_core Qt6::Multimedia Qt6::Quick Qt6::QuickControls2)
 if(MSVC)
-  target_compile_options(WaveSearch PRIVATE /W4 /WX /utf-8)
+  # C4702 (unreachable code) fires inside Qt headers during code generation.
+  target_compile_options(WaveSearch PRIVATE /W4 /WX /wd4702 /utf-8)
 else()
   target_compile_options(WaveSearch PRIVATE -Wall -Wextra -Werror)
 endif()
@@ -64,6 +65,10 @@ if(WIN32) # Ship the C++ runtime beside the app instead of requiring its install
 endif()
 if(NOT APPLE) # The released macOS app is macos/WaveSearch.
   install(FILES ${core_runtime} DESTINATION $<IF:$<BOOL:${WIN32}>,${CMAKE_INSTALL_BINDIR},lib>)
+  # Qt deploys only the default platform plugin. The self-check runs offscreen, and
+  # Linux sessions without XWayland need the Wayland one.
+  install(DIRECTORY ${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}/platforms/ DESTINATION plugins/platforms
+    FILES_MATCHING PATTERN "libqoffscreen.so" PATTERN "libqwayland*.so" PATTERN "qoffscreen.dll")
   qt_generate_deploy_qml_app_script(TARGET WaveSearch OUTPUT_SCRIPT deploy_script)
   install(SCRIPT ${deploy_script})
 endif()
