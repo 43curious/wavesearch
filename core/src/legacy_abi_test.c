@@ -9,6 +9,12 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifdef _WIN32
+#define SEPARATOR "\\"
+#else
+#define SEPARATOR "/"
+#endif
+
 typedef struct {
     int file_id;
     int folder_id;
@@ -30,11 +36,17 @@ _Static_assert(offsetof(LegacyResult, content_hash) == 1296, "original hash offs
 int ws_legacy_abi_test(void) {
     // A real WAL catalog and a tiny PCM file let the old caller validate bytes
     // written through its frozen result layout, not just link old symbol names.
-    char directory[] = "/tmp/wavesearch-legacy-XXXXXX";
-    if (!mkdtemp(directory)) return 60;
-    char database[256], audio[256], sidecar[272];
-    snprintf(database, sizeof(database), "%s/catalog.sqlite", directory);
-    snprintf(audio, sizeof(audio), "%s/rain.wav", directory);
+#ifdef _WIN32
+    const char *temporary = getenv("TEMP");
+    if (!temporary) return 60;
+#else
+    const char *temporary = "/tmp";
+#endif
+    char directory[256], database[288], audio[288], sidecar[304];
+    int length = snprintf(directory, sizeof(directory), "%s" SEPARATOR "wavesearch-legacy-XXXXXX", temporary);
+    if (length < 0 || (size_t)length >= sizeof(directory) || !mkdtemp(directory)) return 60;
+    snprintf(database, sizeof(database), "%s" SEPARATOR "catalog.sqlite", directory);
+    snprintf(audio, sizeof(audio), "%s" SEPARATOR "rain.wav", directory);
     const unsigned char wav[] = {
         'R','I','F','F', 44,0,0,0, 'W','A','V','E',
         'f','m','t',' ', 16,0,0,0, 1,0, 1,0,

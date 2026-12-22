@@ -1,0 +1,2 @@
+# Windows runners check out with autocrlf; zig fmt, bash and byte-exact fixtures need LF.
+* text=auto eol=lf

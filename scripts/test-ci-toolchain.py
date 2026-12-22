@@ -115,15 +115,15 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
         self.environment["WS_ZIG_CACHE_DIR"] = str(cache_dir)
         first = self.setup()
         self.assertEqual(first.returncode, 0, first.stderr)
-        # Remove fake curl so a cache hit must not invoke the network.
-        (self.bin / "curl").unlink()
+        # Any download now fails. Deleting the stub would expose the real curl.
+        (self.bin / "curl").write_text("#!/bin/sh\nexit 7\n")
         shutil.rmtree(self.runner / "wavesearch-zig")
         self.env_file.write_text("")
         self.path_file.write_text("")
         second = self.setup()
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertTrue((self.runner / "wavesearch-zig/zig").is_file())
-        # Corrupt the cached archive: must fail without curl fallback and not publish.
+        # A corrupt cached archive is never used; with no download it must not publish.
         for tarball in cache_dir.glob("*.tar.xz"):
             tarball.write_bytes(b"corrupt")
         shutil.rmtree(self.runner / "wavesearch-zig")
