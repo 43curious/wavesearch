@@ -40,8 +40,11 @@ pub const Fixture = struct {
         self.tmp.cleanup();
     }
 
+    /// Native, like the paths that scans store. `sub` uses '/'.
     pub fn path(self: *Fixture, sub: []const u8) ![]u8 {
-        return std.fmt.allocPrint(allocator, "{s}/{s}", .{ self.root, sub });
+        const result = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ self.root, sub });
+        std.mem.replaceScalar(u8, result[self.root.len..], '/', std.fs.path.sep);
+        return result;
     }
 };
 

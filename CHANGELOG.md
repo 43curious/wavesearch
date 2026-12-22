@@ -394,6 +394,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 - CI on every platform: Windows checked out CRLF files that `zig fmt` rejected, and
   the corrupt-cache toolchain check downloaded the real compiler and failed (#38).
+- On Windows, rescans keep stored paths in native form, and catalog backups can replace
+  an earlier file and use non-ASCII names (#38).
 - Text and example searches no longer overflow 512 KiB host worker stacks on Linux.
 - The Swift build and localization checks compile for macOS 14, the app's minimum,
   instead of the host's version, which failed on macOS 27.

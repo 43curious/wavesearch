@@ -191,6 +191,11 @@ fn pathEqualsBaseSuffix(path: []const u8, base: []const u8, suffix: []const u8) 
     return path.len == base.len + suffix.len and std.mem.eql(u8, path[0..base.len], base) and std.mem.eql(u8, path[base.len..], suffix);
 }
 
+// C remove/rename use the ANSI code page on Windows and refuse to replace files.
+fn deleteFile(path: []const u8) void {
+    std.Io.Dir.cwd().deleteFile(sync.blockingIo(), path) catch {};
+}
+
 pub fn backupTo(path: []const u8) !void {
     db.lock();
     defer db.mutex.unlock();
@@ -202,11 +207,9 @@ pub fn backupTo(path: []const u8) !void {
     const resolved_live = try std.fs.path.resolve(std.heap.c_allocator, &.{live_name});
     defer std.heap.c_allocator.free(resolved_live);
     if (std.mem.eql(u8, resolved_path, resolved_live) or pathEqualsBaseSuffix(resolved_path, resolved_live, "-wal") or pathEqualsBaseSuffix(resolved_path, resolved_live, "-shm") or pathEqualsBaseSuffix(resolved_path, resolved_live, ".tmp") or pathEqualsBaseSuffix(resolved_path, resolved_live, ".restore.tmp")) return error.UnsafeBackupDestination;
-    const path_z = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
-    defer std.heap.c_allocator.free(path_z);
     const temporary = try std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}.tmp", .{path}, 0);
     defer std.heap.c_allocator.free(temporary);
-    _ = c.remove(temporary.ptr);
+    deleteFile(temporary);
     var destination: ?*c.sqlite3 = null;
     if (c.sqlite3_open_v2(temporary.ptr, &destination, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
         if (destination) |handle| _ = c.sqlite3_close_v2(handle);
@@ -220,13 +223,14 @@ pub fn backupTo(path: []const u8) !void {
     const finish = c.sqlite3_backup_finish(backup);
     const close_result = c.sqlite3_close_v2(destination);
     if (step != c.SQLITE_DONE or finish != c.SQLITE_OK or close_result != c.SQLITE_OK) {
-        _ = c.remove(temporary.ptr);
+        deleteFile(temporary);
         return error.BackupFailed;
     }
-    if (c.rename(temporary.ptr, path_z.ptr) != 0) {
-        _ = c.remove(temporary.ptr);
+    const cwd = std.Io.Dir.cwd();
+    cwd.rename(temporary, cwd, path, sync.blockingIo()) catch {
+        deleteFile(temporary);
         return error.BackupRenameFailed;
-    }
+    };
 }
 
 fn validateIdentityRowsOn(handle: *c.sqlite3) !void {
@@ -365,7 +369,7 @@ pub fn restoreFrom(path: []const u8) !void {
     const live_name = std.mem.span(live_name_ptr);
     const staged_path = try std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}.restore.tmp", .{live_name}, 0);
     defer std.heap.c_allocator.free(staged_path);
-    _ = c.remove(staged_path.ptr);
+    deleteFile(staged_path);
     var staged: ?*c.sqlite3 = null;
     if (c.sqlite3_open_v2(staged_path.ptr, &staged, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
         if (staged) |handle| _ = c.sqlite3_close_v2(handle);
@@ -373,7 +377,7 @@ pub fn restoreFrom(path: []const u8) !void {
     }
     errdefer {
         if (staged) |handle| _ = c.sqlite3_close_v2(handle);
-        _ = c.remove(staged_path.ptr);
+        deleteFile(staged_path);
     }
     try db.registerVectorFunctions(staged.?);
     const stage_backup = c.sqlite3_backup_init(staged, "main", source, "main") orelse return error.BackupInitFailed;
@@ -422,7 +426,7 @@ pub fn restoreFrom(path: []const u8) !void {
     staged_check = null;
     if (c.sqlite3_close_v2(staged) != c.SQLITE_OK) return error.BackupFailed;
     staged = null;
-    _ = c.remove(staged_path.ptr);
+    deleteFile(staged_path);
     try db.applyPragmasLocked();
     db.connection_serial +%= 1;
     if (db.connection_serial == 0) db.connection_serial = 1;

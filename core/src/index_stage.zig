@@ -157,7 +157,7 @@ pub const IndexStage = struct {
             const rel = columnSlice(old, 0);
             const full_path = columnSlice(old, 9);
             if (uniform_prefix.*) {
-                if (full_path.len >= rel.len and std.mem.endsWith(u8, full_path, rel)) {
+                if (endsWithRelative(full_path, rel)) {
                     const row_prefix = full_path[0 .. full_path.len - rel.len];
                     if (observed_prefix.*) |existing| {
                         if (!std.mem.eql(u8, existing, row_prefix)) uniform_prefix.* = false;
@@ -377,7 +377,7 @@ pub const IndexStage = struct {
         }
         const retained = try prepareOn(self.handle, "SELECT file_id,relative_path FROM old_files WHERE seen=1 ORDER BY relative_path");
         defer _ = c.sqlite3_finalize(retained);
-        const update = try prepareOn(live, "UPDATE files SET path=?1||?2 WHERE id=?3 AND path!=?1||?2");
+        const update = try prepareOn(live, "UPDATE files SET path=?1||" ++ native_relative ++ " WHERE id=?3 AND path!=?1||" ++ native_relative);
         defer _ = c.sqlite3_finalize(update);
         try bindText(update, 1, prefix.?);
         while (true) {
@@ -416,6 +416,17 @@ pub const IndexStage = struct {
         return .{ .path = columnSlice(stmt, 0), .relative_path = columnSlice(stmt, 1), .name = columnSlice(stmt, 2), .search_text = columnSlice(stmt, 3), .duration_ms = c.sqlite3_column_int(stmt, 4), .content_hash = c.sqlite3_column_int64(stmt, 5), .file_size = c.sqlite3_column_int64(stmt, 6), .mtime_ns = c.sqlite3_column_int64(stmt, 7), .identity_kind = std.enums.fromInt(file_identity.Kind, c.sqlite3_column_int(stmt, 8)) orelse return error.InvalidStoredIdentity, .hash_algorithm = std.enums.fromInt(file_identity.Algorithm, c.sqlite3_column_int(stmt, 9)) orelse return error.InvalidStoredIdentity, .sha256 = columnDigest(stmt, 10), .description = columnSlice(stmt, 11), .metadata = columnTechnical(stmt, 12), .ucs_id = if (c.sqlite3_column_type(stmt, 17) == c.SQLITE_NULL) null else @intCast(c.sqlite3_column_int64(stmt, 17)) };
     }
 };
+
+/// Catalog relative paths always use '/', while full paths are native.
+const native_relative = if (std.fs.path.sep == '\\') "replace(?2,'/','\\')" else "?2";
+
+fn endsWithRelative(full_path: []const u8, relative: []const u8) bool {
+    if (full_path.len < relative.len) return false;
+    for (full_path[full_path.len - relative.len ..], relative) |actual, expected| {
+        if (actual != if (expected == '/') std.fs.path.sep else expected) return false;
+    }
+    return true;
+}
 
 fn rebindAnalysisOn(handle: *c.sqlite3, id: i64, old_hash: i64, hash: i64) !void {
     if (old_hash == hash) return;
