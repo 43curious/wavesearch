@@ -244,8 +244,8 @@ Ghostty shares Zig behavior across application runtimes; its macOS embedded runt
 - <https://github.com/ghostty-org/ghostty/blob/main/include/ghostty.h>
 
 ```text
-SwiftUI/AppKit (macOS)    GTK (Linux)    WinUI or Qt (Windows)
-          \                  |                  /
+SwiftUI/AppKit (macOS)             Qt 6 (Linux and Windows)
+          \                                    /
                     Thin native adapters
                             |
                   Versioned C interface

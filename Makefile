@@ -1,4 +1,4 @@
-.PHONY: core macos build check check-core check-macos check-macos-headless check-macos-runtime _check-macos-runtime check-linux check-windows check-format check-scripts check-toolchain clean distclean
+.PHONY: core macos desktop build check check-core check-macos check-macos-headless check-macos-runtime _check-macos-runtime check-linux check-windows check-format check-scripts check-toolchain clean distclean
 
 PROJECT := macos/WaveSearch/wavesearch.xcodeproj
 SCHEME := WaveSearch
@@ -23,6 +23,11 @@ macos: core
 		-derivedDataPath $(DERIVED_DATA) \
 		CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
 		build
+
+# Build and self-check the Linux/Windows packages on their own system. Needs
+# QT_ROOT_DIR; on Windows run it from Git Bash.
+desktop: check-toolchain
+	ZIG="$(ZIG)" bash scripts/package-desktop.sh
 
 ifeq ($(HOST_OS),Darwin)
 build: macos

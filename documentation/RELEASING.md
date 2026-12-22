@@ -26,8 +26,9 @@ set. It builds the core for a baseline CPU, deploys Qt, runs the app's self-chec
 the packaged files and writes `dist/desktop/`. The Windows run also installs, checks
 and uninstalls the installer. Pull requests build and check the same packages.
 
-Qt is used under the LGPL as replaceable shared libraries. Before the first public
-release, include the Qt and FFmpeg license texts and source offer with the packages.
+Qt and its FFmpeg build are used under the LGPL as replaceable shared libraries.
+Packages carry `THIRD_PARTY_NOTICES.md` and the license texts; confirm that the
+notices name the shipped Qt and FFmpeg versions when `QT_VERSION` changes.
 
 # macOS DMG distribution
 

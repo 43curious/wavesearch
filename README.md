@@ -330,8 +330,9 @@ run when available and otherwise print explicit skips. To require all three, run
 `bash scripts/test-app-lifecycle.sh --native-audio --native-codecs --native-pasteboard`.
 `check-macos-runtime` can diagnose a host whose Xcode project initialization
 fails, but does not replace app-bundle or desktop validation.
-GitHub Actions runs native Linux core checks and macOS core/app/headless checks
-on pushes and pull requests. See the [CI workflow and limits](documentation/CI.md).
+GitHub Actions runs native Linux and Windows core checks, macOS core/app/headless
+checks, and self-checks of the packaged Linux and Windows apps on pushes and pull
+requests. See the [CI workflow and limits](documentation/CI.md).
 Optional model downloads and benchmarks are separate from normal checks.
 Use `make check ZIG=/path/to/zig` to select the pinned compiler explicitly.
 Cross-compilation checks compatibility; run `make check-core` on Linux to

@@ -6,6 +6,22 @@ Drury, Kai Paquin and the sound community. See the
 [official site](https://universalcategorysystem.com/) and the bundled
 [data provenance](core/src/data/README.md) for source/version details.
 
+## Linux and Windows packages
+
+These packages contain unmodified shared libraries that you may replace with your
+own builds. License texts are in the packages' `licenses/` folder and in
+`desktop/packaging/licenses/`.
+
+- **Qt 6.10.3**, LGPL 3.0. Source:
+  <https://download.qt.io/archive/qt/6.10/6.10.3/>. Qt's own third-party components
+  are listed at <https://doc.qt.io/qt-6/licenses-used-in-qt.html>
+- **FFmpeg 7.1.3**, as built by Qt without GPL components, LGPL 2.1 or later. Source:
+  <https://ffmpeg.org/releases/>
+
+Linux packages also contain libxcb utility libraries and libxkbcommon (MIT/X11).
+Windows packages contain the Microsoft Visual C++ runtime. The AppImage starts with
+the MIT-licensed AppImage type 2 runtime.
+
 ## Optional CLAP support
 
 Optional semantic support is not included in WaveSearch distributions. Users

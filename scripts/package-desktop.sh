@@ -41,6 +41,7 @@ self_check() {
 }
 
 cp THIRD_PARTY_NOTICES.md "$stage/"
+cp -R desktop/packaging/licenses "$stage/"
 name="WaveSearch-$version-$system-$arch"
 
 if [ "$system" = windows ]; then

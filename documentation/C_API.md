@@ -66,8 +66,10 @@ global contract requires a new ABI version. A newer optional API needs a capabil
 check even when the ABI version matches. Static callers must link against a
 library providing every symbol they reference. A host loading a library dynamically
 must first look up the negotiation symbols; if either is absent, reject it as a
-legacy library without this negotiation contract. This repository currently
-builds a static library/XCFramework, not a shared-library loader.
+legacy library without this negotiation contract. `zig build lib` produces the static
+library/XCFramework and `zig build shared` a `libwavesearch` that exports only the
+C API on Linux and Windows. The desktop app links it at build time and checks the
+ABI version at startup; the repository ships no run-time loader.
 
 ## Superseded entry points
 
