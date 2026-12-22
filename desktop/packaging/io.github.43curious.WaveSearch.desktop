@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=WaveSearch
+Comment=Find, preview and bring sound effects into your edit
+Comment[es]=Busca, escucha y lleva efectos de sonido a tu montaje
+Exec=WaveSearch
+Icon=io.github.43curious.WaveSearch
+Categories=AudioVideo;Audio;
+Keywords=sound;sfx;effects;audio;
+Terminal=false

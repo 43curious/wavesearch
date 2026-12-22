@@ -6,6 +6,8 @@ const sqlite_flags = &.{
     "-DSQLITE_ENABLE_FTS5",
     "-DSQLITE_DEFAULT_CACHE_SIZE=-16384",
     "-O2",
+    // Keep the shared library from interposing a process's other SQLite.
+    "-fvisibility=hidden",
 };
 
 fn configureModule(b: *std.Build, mod: *std.Build.Module) void {
@@ -74,6 +76,16 @@ pub fn build(b: *std.Build) void {
         ranlib.step.dependOn(&install_native.step);
         lib_step.dependOn(&ranlib.step);
     }
+
+    const shared_mod = b.createModule(.{
+        .root_source_file = b.path("src/main_c.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    configureModule(b, shared_mod);
+    const shared_lib = b.addLibrary(.{ .name = "wavesearch", .root_module = shared_mod, .linkage = .dynamic });
+    b.step("shared", "Build and install the C ABI shared library for the desktop app").dependOn(&b.addInstallArtifact(shared_lib, .{}).step);
 
     const test_mod = b.createModule(.{
         .root_source_file = b.path("src/tests.zig"),
