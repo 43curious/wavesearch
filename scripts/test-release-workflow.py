@@ -19,12 +19,14 @@ spec.loader.exec_module(release)
 
 
 class NativeTools:
-    def __init__(self, *, rejected=None, team="ABCDEFGHIJ", architectures="arm64 x86_64", unsigned=False):
+    def __init__(self, *, rejected=None, team="ABCDEFGHIJ", architectures="arm64 x86_64", unsigned=False,
+                 fail_hdiutil_create=False):
         self.calls = []
         self.unsigned = unsigned
         self.rejected = rejected
         self.team = team
         self.architectures = architectures
+        self.fail_hdiutil_create = fail_hdiutil_create
 
     def run(self, args, name, **options):
         args = [str(arg) for arg in args]
@@ -48,7 +50,11 @@ class NativeTools:
         elif name == "stage-app":
             shutil.copytree(args[1], args[2], symlinks=True)
         elif name == "create-dmg":
+            if self.fail_hdiutil_create:
+                return subprocess.CompletedProcess(args, 1, "", "hdiutil: create failed - Resource busy\n")
             Path(args[-1]).write_bytes(b"fixture disk image")
+        elif name == "create-dmg-diskutil":
+            Path(args[-1]).write_bytes(b"fixture diskutil disk image")
         elif name == "staple-dmg":
             with Path(args[-1]).open("ab") as output:
                 output.write(b" stapled ticket")
@@ -131,6 +137,16 @@ class DistributionCheck(unittest.TestCase):
         self.assertEqual(result["sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
         with self.assertRaisesRegex(release.ReleaseError, "cannot be combined"):
             replace(self.config, unsigned=True).validate()
+
+    def test_diskutil_fallback_when_hdiutil_create_fails(self):
+        config = replace(self.config, unsigned=True, identity="", team="", profile="")
+        tools = NativeTools(unsigned=True, fail_hdiutil_create=True)
+        result = release.distribute(self.app, self.work, self.output, config, tools)
+        self.assertIn("create-dmg", tools.calls)
+        self.assertIn("create-dmg-diskutil", tools.calls)
+        self.assertIn("verify-dmg-image", tools.calls)
+        artifact = self.output / result["file"]
+        self.assertEqual(artifact.read_bytes(), b"fixture diskutil disk image")
 
     def test_explicit_version_and_credentials_are_required(self):
         self.config.validate()

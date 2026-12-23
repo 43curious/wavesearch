@@ -220,8 +220,15 @@ def distribute(app, work, output, config, commands):
                 "\nhttps://support.apple.com/102445\n")
     suffix = "-unsigned" if config.unsigned else ""
     dmg = work / f"WaveSearch-{config.version}-{config.build}-universal{suffix}.dmg"
-    commands.run(["hdiutil", "create", "-volname", f"WaveSearch {config.version}", "-srcfolder", staging,
-                  "-fs", "HFS+", "-format", "UDZO", dmg], "create-dmg")
+    create = commands.run(["hdiutil", "create", "-volname", f"WaveSearch {config.version}", "-srcfolder", staging,
+                           "-fs", "HFS+", "-format", "UDZO", dmg], "create-dmg", check=False)
+    if create.returncode:
+        if dmg.exists():
+            dmg.unlink()
+        # macOS 26+ deprecates `hdiutil create` in favor of `diskutil image create from`,
+        # which builds an unmounted UDZO APFS image without Spotlight busy races.
+        commands.run(["diskutil", "image", "create", "from", staging, "--volumeName",
+                      f"WaveSearch {config.version}", "--format", "UDZO", dmg], "create-dmg-diskutil")
     dmg_submission = None
     if not config.unsigned:
         sign_code(dmg, config, commands, "dmg", runtime=False)
