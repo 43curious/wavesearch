@@ -30,12 +30,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Linux native core and C ABI
+          - name: Linux native core, C ABI and Qt 6 desktop
             os: ubuntu-24.04
-          - name: Windows native core and C ABI
+          - name: Windows native core, C ABI and C++ bridge
             os: windows-latest
           - name: macOS core, C ABI, app and headless checks
-            os: macos-26
+            os: macos-15
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -50,7 +50,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/zig-cache
-          key: zig-archive-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.zig-version') }}
+          key: zig-archive-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.zig-version', '.zig-checksums') }}
 
       - name: Install the pinned Zig release
         env:
@@ -80,12 +80,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake qt6-base-dev qt6-multimedia-dev
-          cmake -S desktop -B desktop/build -DCMAKE_BUILD_TYPE=Release \
+          cmake -S desktop -B "$RUNNER_TEMP/desktop-build" -DCMAKE_BUILD_TYPE=Release \
             -DWAVESEARCH_CORE_LIBRARY="$PWD/core/zig-out/lib/libwavesearch.a"
-          cmake --build desktop/build --parallel
-          ctest --test-dir desktop/build --output-on-failure
+          cmake --build "$RUNNER_TEMP/desktop-build" --parallel
+          ctest --test-dir "$RUNNER_TEMP/desktop-build" --output-on-failure
 
-      - name: Run native Windows core tests, C ABI checks and library build
+      - name: Run native Windows core tests, C ABI checks and C++ bridge test
         if: runner.os == 'Windows'
         run: |
           cd core
@@ -93,11 +93,11 @@ jobs:
           "$ZIG" build test -Doptimize=safe --summary all
           "$ZIG" build lib -Doptimize=safe
           cd ..
-          "$ZIG" c++ -std=c++20 -O2 -Wall -Wextra -Icore/include -Idesktop/src \
+          "$ZIG" c++ -std=c++20 -O2 -Wall -Wextra -Werror -Icore/include -Idesktop/src \
             desktop/src/CoreBridge.cpp desktop/tests/core_bridge_test.cpp \
             core/zig-out/lib/wavesearch.lib -lkernel32 -luser32 -ladvapi32 -lws2_32 \
-            -o desktop/core_bridge_test.exe
-          ./desktop/core_bridge_test.exe
+            -o "$RUNNER_TEMP/core_bridge_test.exe"
+          "$RUNNER_TEMP/core_bridge_test.exe"
 
       - name: Build the macOS app and run lifecycle, policy, installer and watcher checks
         if: runner.os == 'macOS'

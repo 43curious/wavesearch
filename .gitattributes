@@ -1,0 +1,15 @@
+# Enforce LF line endings across all platforms so Zig formatting checks and
+# POSIX shell scripts behave identically on Windows, Linux, and macOS.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.webp binary
+*.icns binary
+*.wav binary
+*.flac binary
+*.mp3 binary
+*.m4a binary
+*.ogg binary
+*.aiff binary
+*.caf binary

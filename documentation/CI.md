@@ -10,9 +10,9 @@ pinned to commit SHAs.
 
 | Runner | Checks |
 | --- | --- |
-| `ubuntu-24.04` (x86_64) | `make check-core`: formatting, shell syntax, native Zig tests, compiled legacy/current C ABI contract, optional-harness compilation and native static library build. |
-| `windows-latest` (x86_64) | Native Zig formatting, core tests, C ABI contract, optional-harness compilation and native static library build via `setup-ci-zig.sh`. |
-| `macos-26` | The same native core checks, then `make check-macos-headless`: universal core XCFramework, Debug Swift app build, refinement-policy, model-free installer, deterministic library-watching and app lifecycle checks. Swift checks link the native library rebuilt by `check-core` using `WS_CORE_LIBRARY`/`WS_CORE_HEADERS`. |
+| `ubuntu-24.04` (x86_64) | `make check-core`, plus CMake build and `core_bridge_test` of the shared Qt 6 desktop frontend (`desktop/`). |
+| `windows-latest` (x86_64) | Native Zig formatting, core tests, C ABI contract, library build, and C++20 `CoreBridge` integration test via `setup-ci-zig.sh`. |
+| `macos-15` (arm64, Xcode 26) | The same native core checks, then `make check-macos-headless`: universal core XCFramework, Debug Swift app build, refinement-policy, model-free installer, deterministic library-watching and app lifecycle checks. Swift checks link the native library rebuilt by `check-core` using `WS_CORE_LIBRARY`/`WS_CORE_HEADERS`. |
 
 Linux tests execute on Linux; `make check-linux` separately cross-compiles the
 library, Zig tests, audio-fuzz executable, C ABI executable, semantic benchmark
@@ -34,10 +34,16 @@ cold-storage or foreground-latency acceptance.
 
 ## Toolchain and inputs
 
-Each job reads the exact release from [`.zig-version`](../.zig-version), looks up
-its platform archive in the [official Zig release index](https://ziglang.org/download/index.json),
-verifies SHA-256 before extraction and checks the executable's version. Updating
-the pin requires an available official release with the repository's build API.
+Each job reads the exact release from [`.zig-version`](../.zig-version) and its
+repo-pinned SHA-256 checksums from [`.zig-checksums`](../.zig-checksums). On a
+cache miss, it looks up the platform archive in the
+[official Zig release index](https://ziglang.org/download/index.json) over
+TLS 1.2+, confirms the upstream checksum matches `.zig-checksums`, verifies
+SHA-256 before extraction (including Zip-Slip path containment on Windows), and
+checks the executable's version. Cached archives are verified only against
+`.zig-checksums` from the Git checkout—never against checksums stored inside
+the mutable cache directory. Updating the pin requires updating both
+`.zig-version` and `.zig-checksums`.
 Setup publishes the verified executable's absolute path as `ZIG` through
 `GITHUB_ENV`, as well as adding its directory to `GITHUB_PATH`. Make, the native
 build script and the release script therefore retain that compiler when they

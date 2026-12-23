@@ -35,10 +35,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  distribution:
-    runs-on: macos-26
+  # Separate jobs ensure unsigned alpha builds never mount the `release`
+  # environment or gain access to Apple Developer ID / notarization secrets.
+  unsigned_distribution:
+    if: ${{ inputs.unsigned }}
+    runs-on: macos-15
     timeout-minutes: 90
-    environment: ${{ inputs.unsigned && 'unsigned-release' || 'release' }}
     defaults:
       run:
         shell: bash
@@ -47,7 +49,6 @@ jobs:
       RELEASE_BUILD: ${{ inputs.build_number }}
       RELEASE_DATE: ${{ inputs.release_date }}
       RELEASE_COMMIT: ${{ inputs.commit }}
-      RELEASE_UNSIGNED: ${{ inputs.unsigned }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,21 +71,83 @@ jobs:
         run: |
           test -d "$DEVELOPER_DIR"
           test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
-          if [ "$RELEASE_UNSIGNED" = "true" ]; then
-            python3 scripts/release-macos.py --plan --unsigned \
-              --version "$RELEASE_VERSION" --build "$RELEASE_BUILD" \
-              --release-date "$RELEASE_DATE" --commit "$RELEASE_COMMIT"
+          python3 scripts/release-macos.py --plan --unsigned \
+            --version "$RELEASE_VERSION" --build "$RELEASE_BUILD" \
+            --release-date "$RELEASE_DATE" --commit "$RELEASE_COMMIT"
+
+      - name: Install the pinned Zig release
+        run: bash scripts/setup-ci-zig.sh
+
+      - name: Build and verify unsigned alpha DMG
+        run: |
+          python3 scripts/release-macos.py --unsigned \
+            --version "$RELEASE_VERSION" --build "$RELEASE_BUILD" \
+            --release-date "$RELEASE_DATE" --commit "$RELEASE_COMMIT" \
+            --headless-checks
+
+      - name: Upload verified unsigned distribution
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: WaveSearch-${{ inputs.version }}-${{ inputs.build_number }}-unsigned
+          path: |
+            dist/*/*.dmg
+            dist/*/SHA256SUMS
+            dist/*/release.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Preserve diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: distribution-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/*/diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  signed_distribution:
+    if: ${{ !inputs.unsigned }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: release
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_BUILD: ${{ inputs.build_number }}
+      RELEASE_DATE: ${{ inputs.release_date }}
+      RELEASE_COMMIT: ${{ inputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: |
+          if [ -d /Applications/Xcode_26.6.app/Contents/Developer ]; then
+            DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
           else
-            python3 scripts/release-macos.py --plan \
-              --version "$RELEASE_VERSION" --build "$RELEASE_BUILD" \
-              --release-date "$RELEASE_DATE" --commit "$RELEASE_COMMIT"
+            latest="$(ls -d /Applications/Xcode_26*.app/Contents/Developer 2>/dev/null | sort -V | tail -n 1 || true)"
+            test -n "$latest" && test -d "$latest"
+            DEVELOPER_DIR="$latest"
           fi
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -version
+
+      - name: Validate chosen release metadata
+        run: |
+          test -d "$DEVELOPER_DIR"
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          python3 scripts/release-macos.py --plan \
+            --version "$RELEASE_VERSION" --build "$RELEASE_BUILD" \
+            --release-date "$RELEASE_DATE" --commit "$RELEASE_COMMIT"
 
       - name: Install the pinned Zig release
         run: bash scripts/setup-ci-zig.sh
 
       - name: Prepare ephemeral signing and notarization credentials
-        if: ${{ !inputs.unsigned }}
         env:
           CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
@@ -121,16 +184,7 @@ jobs:
             --key "$RUNNER_TEMP/wavesearch-notary.p8" --key-id "$NOTARY_KEY_ID" \
             --issuer "$NOTARY_ISSUER" --keychain "$keychain"
 
-      - name: Build and verify unsigned alpha DMG
-        if: ${{ inputs.unsigned }}
-        run: |
-          python3 scripts/release-macos.py --unsigned \
-            --version "$RELEASE_VERSION" --build "$RELEASE_BUILD" \
-            --release-date "$RELEASE_DATE" --commit "$RELEASE_COMMIT" \
-            --headless-checks
-
       - name: Build, sign, notarize, staple and verify
-        if: ${{ !inputs.unsigned }}
         env:
           SIGNING_IDENTITY: ${{ secrets.DEVELOPER_ID_SIGNING_IDENTITY }}
           SIGNING_TEAM: ${{ secrets.APPLE_TEAM_ID }}
@@ -142,10 +196,10 @@ jobs:
             --notary-profile WaveSearchRelease \
             --keychain "$RUNNER_TEMP/wavesearch-release.keychain-db" --headless-checks
 
-      - name: Upload verified distribution
+      - name: Upload verified signed distribution
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: WaveSearch-${{ inputs.version }}-${{ inputs.build_number }}${{ inputs.unsigned && '-unsigned' || '' }}
+          name: WaveSearch-${{ inputs.version }}-${{ inputs.build_number }}
           path: |
             dist/*/*.dmg
             dist/*/SHA256SUMS
@@ -163,7 +217,7 @@ jobs:
           retention-days: 7
 
       - name: Remove ephemeral credentials
-        if: always() && !inputs.unsigned
+        if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/wavesearch-release.keychain-db" || true
           rm -f "$RUNNER_TEMP/wavesearch-release.p12" "$RUNNER_TEMP/wavesearch-notary.p8"

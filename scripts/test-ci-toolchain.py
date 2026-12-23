@@ -13,6 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = (ROOT / ".zig-version").read_text().strip()
+TEST_PLATFORMS = ("x86_64-linux", "aarch64-linux", "aarch64-macos", "x86_64-macos")
 
 
 class CIToolchainCheck(unittest.TestCase):
@@ -26,12 +27,18 @@ class CIToolchainCheck(unittest.TestCase):
         self.bin.mkdir()
         self.env_file = self.root / "environment"
         self.path_file = self.root / "path"
+        self.checksums_file = self.root / "zig-checksums"
         self.env_file.touch()
         self.path_file.touch()
         self.environment = dict(os.environ, RUNNER_TEMP=str(self.runner),
                                 GITHUB_ENV=str(self.env_file), GITHUB_PATH=str(self.path_file),
+                                WS_ZIG_CHECKSUMS_FILE=str(self.checksums_file),
                                 WS_TEST_INPUT=str(self.root), WS_TEST_COMPILER_LOG=str(self.root / "compiler.log"),
                                 PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
+        self.install_fake_curl()
+        self.archive(VERSION)
+
+    def install_fake_curl(self):
         curl = self.bin / "curl"
         curl.write_text("""#!/usr/bin/env python3
 import os, shutil, sys
@@ -46,7 +53,12 @@ else:
 shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
 """)
         curl.chmod(0o755)
-        self.archive(VERSION)
+
+    def block_network_curl(self):
+        """Shadow system curl so tests fail offline instead of hitting ziglang.org."""
+        curl = self.bin / "curl"
+        curl.write_text("#!/bin/sh\necho 'Network access blocked in test' >&2\nexit 98\n")
+        curl.chmod(0o755)
 
     def archive(self, version):
         compiler = ("#!/bin/sh\n"
@@ -61,13 +73,18 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
             entry = tarfile.TarInfo("zig-release/zig")
             entry.mode, entry.size = 0o755, len(compiler)
             output.addfile(entry, io.BytesIO(compiler))
-        self.release = {"tarball": "https://example.invalid/zig.tar.xz",
-                        "shasum": hashlib.sha256(archive.read_bytes()).hexdigest()}
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.release = {"tarball": "https://example.invalid/zig.tar.xz", "shasum": digest}
         self.write_index()
+        self.write_checksums(digest)
 
     def write_index(self):
-        platforms = {key: self.release for key in ("x86_64-linux", "aarch64-macos", "x86_64-macos")}
+        platforms = {key: self.release for key in TEST_PLATFORMS}
         (self.root / "index.json").write_text(json.dumps({VERSION: platforms}))
+
+    def write_checksums(self, digest):
+        lines = [f"{VERSION} {platform} {digest}\n" for platform in TEST_PLATFORMS]
+        self.checksums_file.write_text("".join(lines))
 
     def setup(self):
         return subprocess.run(["bash", str(ROOT / "scripts/setup-ci-zig.sh")], env=self.environment,
@@ -100,6 +117,7 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
     def test_corrupt_archive_does_not_publish_compiler(self):
         self.release["shasum"] = "0" * 64
         self.write_index()
+        self.write_checksums("0" * 64)
         self.assertNotEqual(self.setup().returncode, 0)
         self.assertEqual(self.env_file.read_text(), "")
         self.assertEqual(self.path_file.read_text(), "")
@@ -110,22 +128,26 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
         self.assertEqual(self.env_file.read_text(), "")
         self.assertEqual(self.path_file.read_text(), "")
 
-    def test_cached_verified_archive_skips_network_and_rejects_corruption(self):
+    def test_cached_verified_archive_skips_network_and_rejects_poisoned_cache(self):
         cache_dir = self.root / "zig-cache"
         self.environment["WS_ZIG_CACHE_DIR"] = str(cache_dir)
         first = self.setup()
         self.assertEqual(first.returncode, 0, first.stderr)
-        # Remove fake curl so a cache hit must not invoke the network.
-        (self.bin / "curl").unlink()
+        # Block network curl so a cache hit must not invoke the network, and a
+        # poisoned cache cannot silently download from the real internet.
+        self.block_network_curl()
         shutil.rmtree(self.runner / "wavesearch-zig")
         self.env_file.write_text("")
         self.path_file.write_text("")
         second = self.setup()
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertTrue((self.runner / "wavesearch-zig/zig").is_file())
-        # Corrupt the cached archive: must fail without curl fallback and not publish.
+        # Poison the cached archive AND write a matching fake .sha256 sidecar:
+        # setup-ci-zig.sh must validate against the repo-pinned checksum only.
         for tarball in cache_dir.glob("*.tar.xz"):
             tarball.write_bytes(b"corrupt")
+            fake_sha = hashlib.sha256(b"corrupt").hexdigest()
+            tarball.with_suffix("").with_suffix(".sha256").write_text(fake_sha + "\n")
         shutil.rmtree(self.runner / "wavesearch-zig")
         self.env_file.write_text("")
         self.path_file.write_text("")
