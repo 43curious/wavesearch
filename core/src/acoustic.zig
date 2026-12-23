@@ -9,6 +9,7 @@ const clap_audio = @import("clap_audio.zig");
 const host_audio = @import("host_audio.zig");
 const query_cancel = @import("query.zig");
 const sync = @import("sync.zig");
+const types = @import("types.zig");
 
 const CANDIDATE_LIMIT: usize = 128;
 const EDGE_CANDIDATE_LIMIT: usize = 1024;
@@ -23,7 +24,7 @@ var publications_since_rebuild = std.atomic.Value(u32).init(0);
 pub const IndexResult = struct { successful: usize = 0, failed: usize = 0 };
 
 pub const SearchResult = struct {
-    candidate: db.Candidate,
+    candidate: types.WSResult,
     fingerprint_score_ppm: u32 = 0,
     fingerprint_votes: u32 = 0,
     offset_frames: i32 = 0,
@@ -447,7 +448,14 @@ pub fn fuseSearch(
                 } else {
                     try by_id.put(candidate.file_id, fused.items.len);
                     try fused.append(allocator, .{
-                        .candidate = candidate,
+                        .candidate = .{
+                            .file_id = candidate.file_id,
+                            .folder_id = candidate.folder_id,
+                            .path = candidate.path,
+                            .name = candidate.name,
+                            .duration_ms = candidate.duration_ms,
+                            .content_hash = candidate.content_hash,
+                        },
                         .embedding_rank = semantic_rank.rank,
                         .fused_score = ranking.semanticConfidence(semantic_rank.score),
                     });
@@ -457,7 +465,7 @@ pub fn fuseSearch(
     }
 
     try query_cancel.check();
-    // Sort lightweight 8-byte indices instead of swapping 3.4 KB SearchResult
+    // Sort lightweight 8-byte indices instead of swapping 1.3 KB SearchResult
     // structs, keeping both stack usage and memory bandwidth minimal.
     const order = try allocator.alloc(usize, fused.items.len);
     defer allocator.free(order);

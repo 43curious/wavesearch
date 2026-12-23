@@ -71,9 +71,23 @@ bool Engine::coreDecodesPath(const std::string& path) noexcept {
     return ws_core_decodes_path(path.c_str()) != 0;
 }
 
+uint64_t Engine::refinementGeneration() noexcept {
+    return ws_refinement_generation();
+}
+
 std::string Engine::lastError() {
     const char* msg = ws_last_error_message();
     return msg ? std::string(msg) : std::string();
+}
+
+std::vector<float> Engine::spectrumColumn(const std::vector<const float*>& planes, uint32_t frames) {
+    if (planes.empty() || planes.size() > 32 || frames == 0 || frames > 1024) return {};
+    std::vector<float> bins(513, -100.0f);
+    if (ws_spectrum_column_v1(planes.data(), static_cast<uint32_t>(planes.size()),
+                              frames, bins.data(), static_cast<uint32_t>(bins.size())) != 0) {
+        return {};
+    }
+    return bins;
 }
 
 bool Engine::open(const std::string& dbPath, std::string* errorOut) {
@@ -221,26 +235,86 @@ SearchPage Engine::listFolderPage(QueryHandle& query, int folderId,
 
 SearchPage Engine::listFavourites(QueryHandle& query, int folderId,
                                   int afterId, int pageSize) const {
+    return listBySelects(query, WS_SELECTS_FAVOURITE, "", folderId, afterId, pageSize);
+}
+
+SearchPage Engine::listBySelects(QueryHandle& query, uint32_t kind, const std::string& name,
+                                 int folderId, int afterId, int pageSize) const {
     SearchPage page;
     if (!query || pageSize <= 0) {
-        page.error = "Invalid favourites request";
+        page.error = "Invalid selects request";
         return page;
     }
     std::vector<WSResult> raw(static_cast<size_t>(pageSize) + 1);
-    const int count = ws_selects_list_v1(query.raw(), WS_SELECTS_FAVOURITE, "",
+    const int count = ws_selects_list_v1(query.raw(), kind, name.c_str(),
                                          folderId, afterId, raw.data(), pageSize + 1);
     if (count == WS_QUERY_CANCELLED) {
         page.cancelled = true;
         return page;
     }
     if (count < 0) {
-        assignError(&page.error, "Favourites listing failed");
+        assignError(&page.error, "Selects listing failed");
         return page;
     }
     page.hasMore = count > pageSize;
     const int emit = page.hasMore ? pageSize : count;
     page.files.reserve(static_cast<size_t>(emit));
     for (int i = 0; i < emit; ++i) page.files.push_back(fromRawResult(raw[static_cast<size_t>(i)]));
+    return page;
+}
+
+SearchPage Engine::searchByExampleId(QueryHandle& query, int fileId, int folderId, int maxResults) const {
+    SearchPage page;
+    if (!query || fileId <= 0 || maxResults <= 0) {
+        page.error = "Invalid example search request";
+        return page;
+    }
+    std::vector<WSExampleResult> raw(static_cast<size_t>(maxResults));
+    for (auto& item : raw) item.struct_size = sizeof(WSExampleResult);
+    const int count = ws_search_by_example_id_v1(query.raw(), fileId, folderId, raw.data(), maxResults);
+    if (count == WS_QUERY_CANCELLED) {
+        page.cancelled = true;
+        return page;
+    }
+    if (count == WS_EXAMPLE_NOT_ANALYZED) {
+        page.notAnalyzed = true;
+        return page;
+    }
+    if (count < 0) {
+        assignError(&page.error, "Example search failed");
+        return page;
+    }
+    page.files.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        page.files.push_back(fromRawResult(raw[static_cast<size_t>(i)].result,
+                                           raw[static_cast<size_t>(i)].acoustic_group_id));
+    }
+    return page;
+}
+
+SearchPage Engine::searchByExamplePath(QueryHandle& query, const std::string& path,
+                                       int folderId, int maxResults) const {
+    SearchPage page;
+    if (!query || path.empty() || maxResults <= 0) {
+        page.error = "Invalid example path request";
+        return page;
+    }
+    std::vector<WSExampleResult> raw(static_cast<size_t>(maxResults));
+    for (auto& item : raw) item.struct_size = sizeof(WSExampleResult);
+    const int count = ws_search_by_example_v2(query.raw(), path.c_str(), folderId, raw.data(), maxResults);
+    if (count == WS_QUERY_CANCELLED) {
+        page.cancelled = true;
+        return page;
+    }
+    if (count < 0) {
+        assignError(&page.error, "Example path search failed");
+        return page;
+    }
+    page.files.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        page.files.push_back(fromRawResult(raw[static_cast<size_t>(i)].result,
+                                           raw[static_cast<size_t>(i)].acoustic_group_id));
+    }
     return page;
 }
 
@@ -316,6 +390,32 @@ bool Engine::setFavourite(int fileId, bool enabled, std::string* errorOut) {
     return true;
 }
 
+bool Engine::editTag(int fileId, const std::string& tag, bool enabled, std::string* errorOut) {
+    if (ws_selects_edit_v1(fileId, WS_SELECTS_TAG, tag.c_str(), -1, -1, enabled ? 1 : 0) != 0) {
+        assignError(errorOut, "Failed to update tag");
+        return false;
+    }
+    return true;
+}
+
+bool Engine::editCollection(int fileId, const std::string& name, int64_t startMs, int64_t endMs,
+                            bool enabled, std::string* errorOut) {
+    if (ws_selects_edit_v1(fileId, WS_SELECTS_COLLECTION, name.c_str(), startMs, endMs, enabled ? 1 : 0) != 0) {
+        assignError(errorOut, "Failed to update collection");
+        return false;
+    }
+    return true;
+}
+
+bool Engine::renameSelects(uint32_t kind, const std::string& oldName, const std::string& newName,
+                           std::string* errorOut) {
+    if (ws_selects_rename_v1(kind, oldName.c_str(), newName.c_str()) != 0) {
+        assignError(errorOut, "Failed to rename tag or collection");
+        return false;
+    }
+    return true;
+}
+
 std::optional<std::string> Engine::exportSelectsJson(std::string* errorOut) const {
     char* json = ws_selects_export_v1();
     if (!json) {
@@ -332,6 +432,79 @@ bool Engine::importSelectsJson(const std::string& json, std::string* errorOut) {
     report.struct_size = sizeof(report);
     if (ws_selects_import_v1(json.data(), static_cast<uint64_t>(json.size()), &report) != 0) {
         assignError(errorOut, "Failed to import selects JSON");
+        return false;
+    }
+    return true;
+}
+
+bool Engine::hostAudioSetEnabled(bool enabled, std::string* errorOut) {
+    if (ws_host_audio_set_enabled(enabled ? 1 : 0) != 0) {
+        assignError(errorOut, "Failed to configure host audio refinement");
+        return false;
+    }
+    return true;
+}
+
+std::optional<HostAudioItem> Engine::hostAudioNext(int folderId, int afterFileId,
+                                                   std::string* errorOut) const {
+    WSHostAudioItem raw{};
+    raw.struct_size = sizeof(raw);
+    const int status = ws_host_audio_next(folderId, afterFileId, &raw);
+    if (status == 0) return std::nullopt;
+    if (status != 1) {
+        assignError(errorOut, "Host audio queue lookup failed");
+        return std::nullopt;
+    }
+    std::string resolved = safeFixedString(raw.path, sizeof(raw.path));
+    if (resolved.size() >= sizeof(raw.path) - 1) {
+        if (auto full = fullPath(raw.file_id)) resolved = std::move(*full);
+    }
+    return HostAudioItem{raw.file_id, raw.needs, raw.content_hash, std::move(resolved)};
+}
+
+bool Engine::hostAudioPublishPcm(const HostAudioItem& item, const float* interleaved,
+                                 int64_t frames, uint32_t channels, uint32_t sampleRate,
+                                 uint64_t expectedGeneration, std::string* errorOut) {
+    if (!interleaved || frames <= 0 || channels == 0 || sampleRate == 0) {
+        if (errorOut) *errorOut = "Invalid host PCM contract";
+        return false;
+    }
+    WSHostAudioSession* session = ws_host_audio_begin(
+        item.fileId, item.contentHash, item.needs, frames, channels, sampleRate);
+    if (!session) {
+        assignError(errorOut, "Failed to begin host audio session");
+        return false;
+    }
+    constexpr int64_t kChunkFrames = 32768;
+    int64_t offset = 0;
+    while (offset < frames) {
+        const int64_t chunk = (frames - offset > kChunkFrames) ? kChunkFrames : (frames - offset);
+        if (ws_host_audio_push(session, interleaved + offset * channels, chunk) != 0) {
+            assignError(errorOut, "Failed to push host audio PCM");
+            ws_host_audio_cancel(session);
+            return false;
+        }
+        offset += chunk;
+    }
+    if (ws_host_audio_finish(session, expectedGeneration) < 0) {
+        assignError(errorOut, "Failed to finish host audio session");
+        return false;
+    }
+    return true;
+}
+
+bool Engine::hostAudioFail(const HostAudioItem& item, const std::string& detail,
+                           std::string* errorOut) {
+    if (ws_host_audio_fail(item.fileId, item.contentHash, item.needs, detail.c_str()) != 0) {
+        assignError(errorOut, "Failed to record host audio failure");
+        return false;
+    }
+    return true;
+}
+
+bool Engine::flushAcousticGroups(std::string* errorOut) {
+    if (ws_acoustic_flush_groups_v1() < 0) {
+        assignError(errorOut, "Failed to flush acoustic groups");
         return false;
     }
     return true;

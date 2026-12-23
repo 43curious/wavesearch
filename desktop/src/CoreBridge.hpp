@@ -58,9 +58,17 @@ struct CategoryFacet {
     uint32_t fileCount = 0;
 };
 
+struct HostAudioItem {
+    int fileId = 0;
+    uint32_t needs = 0;
+    int64_t contentHash = 0;
+    std::string path;
+};
+
 struct SearchPage {
     std::vector<SoundFile> files;
     bool cancelled = false;
+    bool notAnalyzed = false;
     bool hasMore = false;
     std::string error;
 };
@@ -100,7 +108,13 @@ public:
     static uint32_t abiVersion() noexcept;
     static uint64_t capabilities() noexcept;
     static bool coreDecodesPath(const std::string& path) noexcept;
+    static uint64_t refinementGeneration() noexcept;
     static std::string lastError();
+
+    /// Computes a 513-bin Hann-windowed spectrum column (dBFS in [-100, 0])
+    /// from 1..32 planar Float32 channels of 1..1024 finite frames.
+    static std::vector<float> spectrumColumn(const std::vector<const float*>& planes,
+                                             uint32_t frames);
 
     bool open(const std::string& dbPath, std::string* errorOut = nullptr);
     void close() noexcept;
@@ -124,6 +138,12 @@ public:
                               int pageSize = 200) const;
     SearchPage listFavourites(QueryHandle& query, int folderId = -1,
                               int afterId = 0, int pageSize = 200) const;
+    SearchPage listBySelects(QueryHandle& query, uint32_t kind, const std::string& name,
+                             int folderId = -1, int afterId = 0, int pageSize = 200) const;
+    SearchPage searchByExampleId(QueryHandle& query, int fileId, int folderId = -1,
+                                 int maxResults = 200) const;
+    SearchPage searchByExamplePath(QueryHandle& query, const std::string& path,
+                                   int folderId = -1, int maxResults = 200) const;
 
     std::optional<std::string> fullPath(int fileId) const;
     std::optional<FileMetadata> fileMetadata(int fileId) const;
@@ -131,8 +151,24 @@ public:
     std::optional<RefinementStatus> refinementStatus() const;
 
     bool setFavourite(int fileId, bool enabled, std::string* errorOut = nullptr);
+    bool editTag(int fileId, const std::string& tag, bool enabled, std::string* errorOut = nullptr);
+    bool editCollection(int fileId, const std::string& name, int64_t startMs, int64_t endMs,
+                        bool enabled, std::string* errorOut = nullptr);
+    bool renameSelects(uint32_t kind, const std::string& oldName, const std::string& newName,
+                       std::string* errorOut = nullptr);
     std::optional<std::string> exportSelectsJson(std::string* errorOut = nullptr) const;
     bool importSelectsJson(const std::string& json, std::string* errorOut = nullptr);
+
+    // Host-decoded compressed audio refinement bridge (`ws_host_audio_*`).
+    bool hostAudioSetEnabled(bool enabled, std::string* errorOut = nullptr);
+    std::optional<HostAudioItem> hostAudioNext(int folderId, int afterFileId,
+                                               std::string* errorOut = nullptr) const;
+    bool hostAudioPublishPcm(const HostAudioItem& item, const float* interleaved,
+                             int64_t frames, uint32_t channels, uint32_t sampleRate,
+                             uint64_t expectedGeneration, std::string* errorOut = nullptr);
+    bool hostAudioFail(const HostAudioItem& item, const std::string& detail,
+                       std::string* errorOut = nullptr);
+    bool flushAcousticGroups(std::string* errorOut = nullptr);
 
     std::vector<float> waveformPreview(const std::string& path, int numPoints = 256) const;
 

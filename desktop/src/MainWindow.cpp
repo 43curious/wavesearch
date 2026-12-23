@@ -1,4 +1,5 @@
 #include "MainWindow.hpp"
+#include "SelectsDialog.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -11,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
@@ -35,9 +37,10 @@ constexpr int kSidebarFolder = 2;
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("WaveSearch"));
-    resize(1160, 740);
+    resize(1180, 750);
 
     qRegisterMetaType<std::vector<ws::SoundFile>>("std::vector<ws::SoundFile>");
+    qRegisterMetaType<std::vector<ws::CategoryFacet>>("std::vector<ws::CategoryFacet>");
     qRegisterMetaType<std::vector<float>>("std::vector<float>");
     qRegisterMetaType<ws::FileMetadata>("ws::FileMetadata");
     qRegisterMetaType<ws::RefinementStatus>("ws::RefinementStatus");
@@ -106,6 +109,20 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 statusLabel_->setText(tr("%1 sounds").arg(resultsModel_->rowCount()));
             });
 
+    connect(worker_, &LibraryWorker::categoriesLoaded, this, [this](std::vector<ws::CategoryFacet> facets) {
+        categoryBox_->blockSignals(true);
+        categoryBox_->clear();
+        categoryBox_->addItem(tr("All UCS Categories"), QString());
+        for (const auto& f : facets) {
+            const QString label = QStringLiteral("%1 · %2 (%3)")
+                                      .arg(QString::fromStdString(f.category))
+                                      .arg(QString::fromStdString(f.subcategory))
+                                      .arg(f.fileCount);
+            categoryBox_->addItem(label, QString::fromStdString(f.catId));
+        }
+        categoryBox_->blockSignals(false);
+    });
+
     connect(worker_, &LibraryWorker::metadataLoaded, this, [this](int fileId, ws::FileMetadata meta) {
         resultsModel_->setMetadata(fileId, meta);
     });
@@ -116,10 +133,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 waveform_->setPeaks(std::move(peaks));
             });
 
-    connect(worker_, &LibraryWorker::backupCompleted, this, [this](const QString& msg, bool isError) {
+    connect(worker_, &LibraryWorker::operationNotice, this, [this](const QString& msg, bool isError) {
         statusLabel_->setText(msg);
         if (isError) QMessageBox::warning(this, tr("WaveSearch"), msg);
-        else triggerSearch();
     });
 
     connect(worker_, &LibraryWorker::statusUpdated, this, [this](ws::RefinementStatus s) {
@@ -179,6 +195,16 @@ void MainWindow::buildUi() {
     connect(removeAct, &QAction::triggered, this, &MainWindow::removeSelectedLibrary);
 
     libraryMenu->addSeparator();
+    auto* selectsAct = libraryMenu->addAction(tr("Tags, Collections & Selects…"));
+    connect(selectsAct, &QAction::triggered, this, &MainWindow::openSelectsDialog);
+
+    auto* refineHostAct = libraryMenu->addAction(tr("Decode Next Compressed File for Refinement"));
+    connect(refineHostAct, &QAction::triggered, this, [this] {
+        QMetaObject::invokeMethod(worker_, "refineNextHostAudio", Qt::QueuedConnection,
+                                  Q_ARG(int, selectedFolderId_));
+    });
+
+    libraryMenu->addSeparator();
     auto* backupAct = libraryMenu->addAction(tr("Create Catalog Backup…"));
     connect(backupAct, &QAction::triggered, this, [this] {
         const QString dest = QFileDialog::getSaveFileName(this, tr("Create Backup"), {}, tr("SQLite (*.sqlite)"));
@@ -210,23 +236,45 @@ void MainWindow::buildUi() {
         const int kind = current->data(kSidebarRoleKind).toInt();
         favouritesFilter_ = (kind == kSidebarFavourites);
         selectedFolderId_ = (kind == kSidebarFolder) ? current->data(kSidebarRoleId).toInt() : -1;
+        QMetaObject::invokeMethod(worker_, "loadCategories", Qt::QueuedConnection, Q_ARG(int, selectedFolderId_));
         triggerSearch();
     });
     sideLayout->addWidget(sidebar_);
     sideLayout->addWidget(addBtn);
 
-    // Workspace (search + results + waveform/transport)
+    // Workspace (search + UCS category + results + waveform/transport)
     auto* workspace = new QWidget(splitter);
     auto* workLayout = new QVBoxLayout(workspace);
     workLayout->setContentsMargins(10, 10, 10, 10);
     workLayout->setSpacing(8);
 
+    auto* searchRow = new QHBoxLayout();
     searchEdit_ = new QLineEdit(workspace);
-    searchEdit_->setPlaceholderText(tr("Search filenames, metadata, duration (<2s), operators (OR, -term, cat:, fmt:)…"));
+    searchEdit_->setPlaceholderText(tr("Search filenames, metadata, duration (<2s), operators (OR, -term, cat:, tag:, fmt:)…"));
     searchEdit_->setClearButtonEnabled(true);
     searchEdit_->installEventFilter(this);
     connect(searchEdit_, &QLineEdit::textChanged, this, [this] { triggerSearch(); });
-    workLayout->addWidget(searchEdit_);
+
+    categoryBox_ = new QComboBox(workspace);
+    categoryBox_->setMinimumWidth(180);
+    categoryBox_->addItem(tr("All UCS Categories"), QString());
+    connect(categoryBox_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        const QString catId = categoryBox_->itemData(index).toString();
+        if (catId.isEmpty()) return;
+        const QString token = QStringLiteral("cat:%1").arg(catId);
+        const QString current = searchEdit_->text().trimmed();
+        if (!current.contains(token, Qt::CaseInsensitive)) {
+            searchEdit_->setText(current.isEmpty() ? token : current + QLatin1Char(' ') + token);
+        }
+    });
+
+    auto* similarBtn = new QPushButton(tr("Find Similar"), workspace);
+    connect(similarBtn, &QPushButton::clicked, this, &MainWindow::triggerSimilarSearch);
+
+    searchRow->addWidget(searchEdit_, 1);
+    searchRow->addWidget(categoryBox_);
+    searchRow->addWidget(similarBtn);
+    workLayout->addLayout(searchRow);
 
     resultsView_ = new QTableView(workspace);
     resultsView_->setModel(resultsModel_);
@@ -235,6 +283,7 @@ void MainWindow::buildUi() {
     resultsView_->setDragEnabled(true);
     resultsView_->setDragDropMode(QAbstractItemView::DragOnly);
     resultsView_->setAlternatingRowColors(true);
+    resultsView_->setContextMenuPolicy(Qt::CustomContextMenu);
     resultsView_->verticalHeader()->setVisible(false);
     resultsView_->horizontalHeader()->setStretchLastSection(false);
     resultsView_->horizontalHeader()->setSectionResizeMode(ResultsModel::NameColumn, QHeaderView::Stretch);
@@ -250,6 +299,22 @@ void MainWindow::buildUi() {
             });
     connect(resultsView_, &QTableView::doubleClicked, this, [this](const QModelIndex& idx) {
         if (idx.isValid()) selectRow(idx.row(), true);
+    });
+    connect(resultsView_, &QTableView::customContextMenuRequested, this, [this](const QPoint& pos) {
+        const QModelIndex idx = resultsView_->indexAt(pos);
+        if (!idx.isValid()) return;
+        selectRow(idx.row(), false);
+        QMenu menu(this);
+        menu.addAction(tr("Play Preview"), this, [this] { player_->playFromSelectionStart(); });
+        menu.addAction(tr("Find Similar Sounds"), this, &MainWindow::triggerSimilarSearch);
+        menu.addAction(tr("Add to Favourites"), this, [this] {
+            if (!selectedFile_) return;
+            QMetaObject::invokeMethod(worker_, "toggleFavourite", Qt::QueuedConnection,
+                                      Q_ARG(int, selectedFile_->fileId), Q_ARG(bool, true));
+        });
+        menu.addAction(tr("Tags and Collections…"), this, &MainWindow::openSelectsDialog);
+        menu.addAction(tr("Reveal in File Manager"), this, &MainWindow::revealSelectedFile);
+        menu.exec(resultsView_->viewport()->mapToGlobal(pos));
     });
     workLayout->addWidget(resultsView_, 1);
 
@@ -293,6 +358,9 @@ void MainWindow::buildUi() {
         statusLabel_->setText(tr("Added to Favourites"));
     });
 
+    auto* selectsBtn = new QPushButton(tr("Tags…"), workspace);
+    connect(selectsBtn, &QPushButton::clicked, this, &MainWindow::openSelectsDialog);
+
     auto* revealBtn = new QPushButton(tr("Reveal"), workspace);
     connect(revealBtn, &QPushButton::clicked, this, &MainWindow::revealSelectedFile);
 
@@ -310,6 +378,7 @@ void MainWindow::buildUi() {
     transportRow->addWidget(loopButton_);
     transportRow->addWidget(rateBox);
     transportRow->addWidget(favBtn);
+    transportRow->addWidget(selectsBtn);
     transportRow->addWidget(revealBtn);
     transportRow->addStretch(1);
     transportRow->addWidget(timeLabel_);
@@ -332,7 +401,7 @@ void MainWindow::buildUi() {
     splitter->addWidget(workspace);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({230, 930});
+    splitter->setSizes({230, 950});
     setCentralWidget(splitter);
 
     statusLabel_ = new QLabel(tr("Opening catalog…"), this);
@@ -452,6 +521,62 @@ void MainWindow::triggerSearch() {
                               Q_ARG(QString, searchEdit_->text()),
                               Q_ARG(int, selectedFolderId_),
                               Q_ARG(bool, favouritesFilter_));
+}
+
+void MainWindow::triggerSimilarSearch() {
+    if (!selectedFile_) {
+        statusLabel_->setText(tr("Select a sound first to find similar matches"));
+        return;
+    }
+    worker_->cancelActiveQuery();
+    const quint64 token = ++searchToken_;
+    statusLabel_->setText(tr("Finding sounds similar to %1…").arg(QString::fromStdString(selectedFile_->name)));
+    QMetaObject::invokeMethod(worker_, "runExampleSearch", Qt::QueuedConnection,
+                              Q_ARG(quint64, token),
+                              Q_ARG(int, selectedFile_->fileId),
+                              Q_ARG(QString, QString::fromStdString(selectedFile_->path)),
+                              Q_ARG(int, selectedFolderId_));
+}
+
+void MainWindow::openSelectsDialog() {
+    SelectsDialog dialog(selectedFile_, this);
+    connect(&dialog, &SelectsDialog::addTagRequested, this, [this](int fileId, const QString& tag) {
+        QMetaObject::invokeMethod(worker_, "addTag", Qt::QueuedConnection,
+                                  Q_ARG(int, fileId), Q_ARG(QString, tag));
+    });
+    connect(&dialog, &SelectsDialog::addCollectionRequested, this, [this](int fileId, const QString& name) {
+        qint64 startMs = -1;
+        qint64 endMs = -1;
+        if (auto range = waveform_->selection(); range && player_->durationMs() > 0) {
+            startMs = static_cast<qint64>(range->first * static_cast<double>(player_->durationMs()));
+            endMs = static_cast<qint64>(range->second * static_cast<double>(player_->durationMs()));
+            if (endMs <= startMs) { startMs = -1; endMs = -1; }
+        }
+        QMetaObject::invokeMethod(worker_, "addCollection", Qt::QueuedConnection,
+                                  Q_ARG(int, fileId), Q_ARG(QString, name),
+                                  Q_ARG(qint64, startMs), Q_ARG(qint64, endMs));
+    });
+    connect(&dialog, &SelectsDialog::browseTagRequested, this, [this](const QString& tag) {
+        worker_->cancelActiveQuery();
+        const quint64 token = ++searchToken_;
+        QMetaObject::invokeMethod(worker_, "runSelectsBrowse", Qt::QueuedConnection,
+                                  Q_ARG(quint64, token), Q_ARG(uint32_t, WS_SELECTS_TAG),
+                                  Q_ARG(QString, tag), Q_ARG(int, selectedFolderId_));
+    });
+    connect(&dialog, &SelectsDialog::browseCollectionRequested, this, [this](const QString& name) {
+        worker_->cancelActiveQuery();
+        const quint64 token = ++searchToken_;
+        QMetaObject::invokeMethod(worker_, "runSelectsBrowse", Qt::QueuedConnection,
+                                  Q_ARG(quint64, token), Q_ARG(uint32_t, WS_SELECTS_COLLECTION),
+                                  Q_ARG(QString, name), Q_ARG(int, selectedFolderId_));
+    });
+    connect(&dialog, &SelectsDialog::exportJsonRequested, this, [this](const QString& dest) {
+        QMetaObject::invokeMethod(worker_, "exportSelectsJson", Qt::QueuedConnection, Q_ARG(QString, dest));
+    });
+    connect(&dialog, &SelectsDialog::importJsonRequested, this, [this](const QString& src) {
+        QMetaObject::invokeMethod(worker_, "importSelectsJson", Qt::QueuedConnection, Q_ARG(QString, src));
+    });
+    dialog.exec();
 }
 
 void MainWindow::selectRow(int row, bool autoplay) {

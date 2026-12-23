@@ -14,12 +14,19 @@ explicitly assigned. Entries describe changes, not planned features.
 - Shared **Qt 6** desktop frontend for **Linux and Windows** under
   [`desktop/`](desktop/README.md): CMake 3.22+ build, pure C++20 RAII
   `CoreBridge` wrapper over `wavesearch.h` with end-to-end integration test
-  (`desktop/tests/core_bridge_test.cpp`, verified natively and cross-compiled to
-  `x86_64-linux-gnu` and `x86_64-windows-gnu`), Qt 6 Widgets + Multimedia UI
-  (`MainWindow`, `LibraryWorker`, `ResultsModel` with `text/uri-list` DAW
-  drag-and-drop, Rose-accented `WaveformWidget`, `PreviewPlayer`,
-  `QFileSystemWatcher` subtree rescan), and Linux/Windows CI steps in
-  `.github/workflows/check.yml` (#40).
+  (`desktop/tests/core_bridge_test.cpp`, covering lifecycle, search, tags,
+  collections, selects JSON, example search, `ws_spectrum_column_v1`,
+  `ws_host_audio_*` compressed PCM refinement, and backup/restore—verified
+  natively and cross-compiled to `x86_64-linux-gnu` and `x86_64-windows-gnu`),
+  Qt 6 Widgets + Multimedia UI (`MainWindow` with UCS category filter and Find
+  Similar, `SelectsDialog`, `HostAudioDecoder` via `QAudioDecoder`,
+  `LibraryWorker`, `ResultsModel` with `text/uri-list` DAW drag-and-drop,
+  Rose-accented `WaveformWidget`, `PreviewPlayer`, `QFileSystemWatcher` subtree
+  rescan), Linux/Windows packaging scripts (`scripts/package-desktop-linux.sh`,
+  `scripts/package-desktop-windows.ps1`), `.github/workflows/release-desktop.yml`,
+  and Linux/Windows CI steps in `.github/workflows/check.yml` (#40).
+- Homebrew Cask template in `packaging/homebrew/wavesearch.rb` for `0.0.1`
+  alpha (#27) and an ABI-1 host usage matrix in `documentation/C_API.md` (#44).
 - [Showcase page](documentation/showcase/index.html) presenting the app, with an
   in-browser demo of search (including bilingual vocabulary, accent folding and
   prefix `cat:` filtering), keyboard-accessible waveform and spectrogram preview
@@ -128,6 +135,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Slimmed `acoustic.SearchResult` and `catalog_fingerprints.candidatesForIds`
+  from 3,376-byte `SearchCandidate` (carrying unused 2 KiB `search_text`) to
+  1,304-byte `WSResult` (-60.7% per acoustic candidate) (#67).
 - Upgraded optional semantic search runtime pin from ONNX Runtime `1.29.0` to
   verified live **ONNX Runtime 1.32.0** (`OrtGetApiBase()->GetApi(29)` verified)
   in `CLAPInstaller.swift`, `CLAPInstallationView.swift`, `en`/`es`

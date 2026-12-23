@@ -7,12 +7,17 @@ Shared thin native desktop frontend for **Linux** and **Windows** built on
 ## Architecture
 
 - `src/CoreBridge.{hpp,cpp}`: Pure C++20 RAII wrapper over `wavesearch.h`
-  (`WSEngine`, `WSQueryRequest`, indexing, lexical/hybrid search, long paths,
-  metadata, favourites/selects, waveforms, refinement status, and online
-  backup/restore). Zero Qt dependencies so it builds and tests independently.
-- `src/LibraryWorker.{hpp,cpp}`: Dedicated background worker thread keeping
-  indexing, searches, `QFileSystemWatcher` subtree rescans, and backup/restore
-  off the GUI thread, with cooperative latest-request cancellation.
+  (`WSEngine`, `WSQueryRequest`, indexing, lexical/hybrid/example search, UCS
+  categories, long paths, metadata, favourites/tags/collections/selects JSON,
+  waveforms, `ws_spectrum_column_v1`, `ws_host_audio_*` compressed refinement,
+  refinement status, and online backup/restore). Zero Qt dependencies so it
+  builds and tests independently.
+- `src/LibraryWorker.{hpp,cpp}` & `src/HostAudioDecoder.{hpp,cpp}`: Dedicated
+  background worker thread keeping indexing, searches, `QFileSystemWatcher`
+  subtree rescans, `QAudioDecoder` compressed audio refinement (MP3/FLAC/Ogg/M4A),
+  and backup/restore off the GUI thread, with cooperative latest-request cancellation.
+- `src/SelectsDialog.{hpp,cpp}`: Tags, collections (with preview range bounds),
+  and portable Selects JSON import/export dialog.
 - `src/ResultsModel.{hpp,cpp}`: Table model exposing drag-and-drop `text/uri-list`
   file URLs for Linux and Windows DAWs (Reaper, Bitwig, Ardour, Cubase,
   Ableton, FL Studio).
@@ -20,8 +25,14 @@ Shared thin native desktop frontend for **Linux** and **Windows** built on
   (`#ed5487`) interactive waveform display with in/out range selection and
   Qt Multimedia (`QMediaPlayer`) playback.
 - `src/MainWindow.{hpp,cpp}`: Sidebar, instant search bar (`Ctrl+K`, `/`,
-  `Esc`), keyboard-navigable results (`j`/`k`, arrows, `Space`, `Return`,
-  `i`/`o`, `b`), and catalog backup/restore actions.
+  `Esc`), UCS category filter, Find Similar, keyboard-navigable results
+  (`j`/`k`, arrows, `Space`, `Return`, `i`/`o`, `b`), and catalog backup/restore.
+
+## Packaging
+
+- Linux tarball + `.desktop` launcher + `SHA256SUMS`: `bash scripts/package-desktop-linux.sh 0.0.1`
+- Windows portable zip (`windeployqt`) + `SHA256SUMS`: `pwsh -File scripts/package-desktop-windows.ps1 -Version 0.0.1`
+- Hosted multi-platform build: dispatch **Build and upload Linux and Windows desktop packages** (`.github/workflows/release-desktop.yml`).
 
 ## Build (Linux)
 

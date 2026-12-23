@@ -79,6 +79,10 @@ if(WAVESEARCH_BUILD_UI)
         src/MainWindow.cpp
         src/LibraryWorker.hpp
         src/LibraryWorker.cpp
+        src/HostAudioDecoder.hpp
+        src/HostAudioDecoder.cpp
+        src/SelectsDialog.hpp
+        src/SelectsDialog.cpp
         src/ResultsModel.hpp
         src/ResultsModel.cpp
         src/WaveformWidget.hpp

@@ -895,7 +895,7 @@ fn fillExampleResults(matches: []const acoustic.SearchResult, output: [*]WSExamp
     for (matches, output[0..matches.len]) |match, *dest| dest.* = .{
         .struct_size = @sizeOf(WSExampleResult),
         .version = types.WS_EXAMPLE_RESULT_VERSION,
-        .result = candidateResult(&match.candidate),
+        .result = match.candidate,
         .fused_score = match.fused_score,
         .fingerprint_score_ppm = match.fingerprint_score_ppm,
         .fingerprint_votes = match.fingerprint_votes,

@@ -66,8 +66,10 @@ global contract requires a new ABI version. A newer optional API needs a capabil
 check even when the ABI version matches. Static callers must link against a
 library providing every symbol they reference. A host loading a library dynamically
 must first look up the negotiation symbols; if either is absent, reject it as a
-legacy library without this negotiation contract. This repository currently
-builds a static library/XCFramework, not a shared-library loader.
+legacy library without this negotiation contract. The core builds static
+libraries (`zig build lib`), macOS universal XCFrameworks (`zig build xcframework`),
+and shared libraries with pkg-config metadata (`zig build shared-lib`:
+`libwavesearch.dylib` / `libwavesearch.so` / `wavesearch.dll` + `wavesearch.pc`).
 
 ## Superseded entry points
 
@@ -97,7 +99,28 @@ marked. The app no longer calls them, but they have no exact replacement:
 extrema tiers.
 
 These superseded and legacy exports live in `core/src/main_c_superseded.zig`,
-which forwards to the maintained implementations in `main_c.zig`. The next
+which forwards to the maintained implementations in `main_c.zig`.
+
+### Host usage matrix (ABI 1)
+
+| Export family | macOS (`macos/`) | Linux/Windows (`desktop/`) | Notes for ABI v2 (#44) |
+| --- | --- | --- | --- |
+| `ws_abi_version`, `ws_capabilities`, `ws_last_error_message` | Yes | Yes | Retain |
+| `ws_engine_*_v1` | Yes | Yes | Thread `WSEngine *` through all catalog/provider calls |
+| `ws_init`, `ws_deinit` | Tests only | No | Retire at ABI v2 in favor of `WSEngine *` |
+| `ws_index_folder_ex`, `ws_index_subtrees_v1`, `ws_cancel_*`, `ws_operation_status`, `ws_folder_count`, `ws_remove_folder` | Yes | Yes | Retain (engine-scoped) |
+| `ws_query_*`, `ws_search_v2`, `ws_search_needs_refinement`, `ws_list_folder_page_v2` | Yes | Yes | Retain (engine-scoped) |
+| `ws_file_lookup_*`, `ws_file_path_v1`, `ws_file_metadata_v1`, `ws_file_identity_v1`, `ws_category_list_v1`, `ws_file_category_v1` | Yes | Yes | Retain (engine-scoped) |
+| `ws_selects_*_v1` | Yes | Yes | Retain (engine-scoped) |
+| `ws_search_by_example_v2`, `ws_search_by_example_pcm_v2`, `ws_search_by_example_id_v1`, `ws_acoustic_*` | Yes | Yes | Retain (engine-scoped) |
+| `ws_clap_*`, `ws_semantic_*`, `ws_refinement_*` | Yes | Yes | Retain (engine-scoped); `ws_search_with_embedding` kept for external embedders |
+| `ws_host_audio_*` | Yes | Yes | Retain (engine-scoped) |
+| `ws_waveform_analyzer_*`, `ws_waveform_result_*`, `ws_waveform_tier_*`, `ws_waveform_work_*_v2`, `ws_waveform_cache_status/clear`, `ws_spectrum_column_v1` | Yes | Yes | Retain |
+| `ws_waveform`, `ws_waveform_cache_size/load/store` | No | RMS preview | Retire at ABI v2 once desktop adopts WVT3 tiers |
+| `ws_backup_*`, `ws_integrity_check`, `ws_duplicate_*`, `ws_fingerprint_storage_repack_v1` | Yes | Yes | Retain (engine-scoped) |
+| `WS_SUPERSEDED` exports in `main_c_superseded.zig` | No | No | Remove at ABI v2 |
+
+The next
 `WS_ABI_VERSION` removes that file, `legacy_abi_test.c`, and code only they use:
 the legacy waveform identity in `catalog_waveforms.zig`, and `audio.waveform`
 once the perf tool stops timing it.

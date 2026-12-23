@@ -5,7 +5,8 @@ const builtin = @import("builtin");
 const fingerprint = @import("fingerprint.zig");
 const query_cancel = @import("query.zig");
 const c = @import("c");
-const Candidate = @import("types.zig").SearchCandidate;
+const types = @import("types.zig");
+const WSResult = types.WSResult;
 const db = @import("db.zig");
 
 var acoustic_group_rebuild_serial: u64 = 0;
@@ -625,18 +626,18 @@ pub fn acousticGroupsForIds(allocator: std.mem.Allocator, ids: []const i32, min_
     return groups;
 }
 
-pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candidate {
-    if (ids.len == 0) return allocator.alloc(Candidate, 0);
+pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]WSResult {
+    if (ids.len == 0) return allocator.alloc(WSResult, 0);
     db.lock();
     defer db.mutex.unlock();
-    var rows: std.ArrayList(Candidate) = .empty;
+    var rows: std.ArrayList(WSResult) = .empty;
     errdefer rows.deinit(allocator);
     try rows.ensureTotalCapacity(allocator, ids.len);
 
     const CHUNK = 64;
-    // Candidate carries fixed path/name buffers (~3.4 KiB each): heap-allocate
-    // the batch scratch so small 512 KiB worker stacks never overflow on Linux.
-    const chunk_rows = try allocator.alloc(Candidate, @min(ids.len, CHUNK));
+    // Heap-allocate the 64-row batch scratch so small 512 KiB worker stacks
+    // never overflow on Linux.
+    const chunk_rows = try allocator.alloc(WSResult, @min(ids.len, CHUNK));
     defer allocator.free(chunk_rows);
     var chunk_present: [CHUNK]bool = undefined;
     var offset: usize = 0;
@@ -654,7 +655,7 @@ pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candi
             if (rc == c.SQLITE_DONE) break;
             if (rc != c.SQLITE_ROW) return error.StepFailed;
             const file_id = c.sqlite3_column_int(stmt, 0);
-            var row = Candidate{};
+            var row = std.mem.zeroes(WSResult);
             row.file_id = file_id;
             row.folder_id = c.sqlite3_column_int(stmt, 1);
             db.copyText(stmt, 2, &row.path);

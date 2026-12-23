@@ -6,6 +6,7 @@
 #include "ResultsModel.hpp"
 #include "WaveformWidget.hpp"
 
+#include <QComboBox>
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QLabel>
@@ -42,6 +43,8 @@ private:
     void saveSettings() const;
     void rebuildSidebar();
     void triggerSearch();
+    void triggerSimilarSearch();
+    void openSelectsDialog();
     void selectRow(int row, bool autoplay = false);
     void addLibraryFolder();
     void removeSelectedLibrary();
@@ -57,6 +60,7 @@ private:
 
     QListWidget* sidebar_ = nullptr;
     QLineEdit* searchEdit_ = nullptr;
+    QComboBox* categoryBox_ = nullptr;
     QTableView* resultsView_ = nullptr;
     WaveformWidget* waveform_ = nullptr;
     QLabel* titleLabel_ = nullptr;

@@ -46,7 +46,7 @@ fn writeToneWav(dir: std.Io.Dir, relative_path: []const u8, rate: u32, frequency
     try dir.writeFile(io, .{ .sub_path = relative_path, .data = bytes });
 }
 
-fn resultCandidateName(candidate: *const db.Candidate) []const u8 {
+fn resultCandidateName(candidate: *const main_c.WSResult) []const u8 {
     return std.mem.sliceTo(&candidate.name, 0);
 }
 
