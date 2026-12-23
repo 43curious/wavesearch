@@ -75,6 +75,16 @@ jobs:
         if: runner.os != 'Windows'
         run: make check-core
 
+      - name: Build and test shared Qt 6 desktop frontend on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake qt6-base-dev qt6-multimedia-dev
+          cmake -S desktop -B desktop/build -DCMAKE_BUILD_TYPE=Release \
+            -DWAVESEARCH_CORE_LIBRARY="$PWD/core/zig-out/lib/libwavesearch.a"
+          cmake --build desktop/build --parallel
+          ctest --test-dir desktop/build --output-on-failure
+
       - name: Run native Windows core tests, C ABI checks and library build
         if: runner.os == 'Windows'
         run: |
@@ -82,6 +92,12 @@ jobs:
           "$ZIG" fmt --check build.zig src
           "$ZIG" build test -Doptimize=safe --summary all
           "$ZIG" build lib -Doptimize=safe
+          cd ..
+          "$ZIG" c++ -std=c++20 -O2 -Wall -Wextra -Icore/include -Idesktop/src \
+            desktop/src/CoreBridge.cpp desktop/tests/core_bridge_test.cpp \
+            core/zig-out/lib/wavesearch.lib -lkernel32 -luser32 -ladvapi32 -lws2_32 \
+            -o desktop/core_bridge_test.exe
+          ./desktop/core_bridge_test.exe
 
       - name: Build the macOS app and run lifecycle, policy, installer and watcher checks
         if: runner.os == 'macOS'

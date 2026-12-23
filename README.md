@@ -43,8 +43,9 @@ local CLAP semantic search.
 - **Keep control of your files.** Choose original-file imports or persistent
   copies, and manage catalog backups, recovery, and waveform caches in Settings.
 
-The current version is **0.2.0**, build **1** (alpha). The original
-**0.1_alpha** and subsequent changes are recorded in the [changelog](CHANGELOG.md).
+The current alpha version is **0.0.1**, build **1** (shipping `--unsigned` on
+macOS for now). The original **0.1_alpha** and subsequent changes are recorded
+in the [changelog](CHANGELOG.md).
 
 ## Build
 
@@ -85,8 +86,9 @@ zig build test -Doptimize=safe
 zig build lib -Doptimize=safe
 ```
 
-The `xcframework` build step requires a macOS host. Linux currently has a core
-library and checks; Linux and Windows desktop apps are future work.
+The `xcframework` build step requires a macOS host. Linux and Windows share a
+thin **Qt 6** desktop frontend under [`desktop/`](desktop/README.md) linking
+`libwavesearch` (`zig build lib` / `zig build shared-lib`).
 
 ## Using WaveSearch
 
@@ -242,19 +244,16 @@ The CLI installer remains available:
 ./scripts/install-clap-model.sh
 ```
 
-The pinned installer supports macOS arm64 and Linux x86_64. It installs the
-verified `muzaiten/clap-htsat-base-onnx` pack and a dynamically loaded ONNX
-Runtime. Lexical search remains available during installation and when the
-provider is absent or cannot load. The pinned macOS runtime requires Apple silicon.
+The pinned installer supports macOS arm64, Linux x86_64/aarch64, and Windows
+x86_64/arm64. It installs the verified `muzaiten/clap-htsat-base-onnx` pack and
+dynamically loaded ONNX Runtime 1.32.0. Lexical search remains available during
+installation and when the provider is absent or cannot load. The pinned macOS
+runtime requires Apple silicon.
 
 The CLAP text model understands English. Spanish queries such as
 `perro ladrando` are turned into English prompts from a sound vocabulary
 before semantic search; unknown words are kept as typed. Lexical search
 matches the query as written.
-
-On 2026-12-06 the pinned ONNX Runtime release on GitHub returned 404, so both
-installers fail at the runtime download; see the
-[model setup](core/models/README.md#runtime-download-availability).
 
 The core decodes WAV (including RF64 and Wave64 `.w64`) and uncompressed AIFF/AIFC. The macOS app decodes MP3,
 AAC, FLAC and other formats AVFoundation reads once each, so they also receive
@@ -288,7 +287,7 @@ The repository keeps the portable core and native frontend together:
 
 ```text
 core/
-  build.zig                 Native library, tests, benchmarks, macOS XCFramework
+  build.zig                 Native static/shared library, tests, benchmarks, macOS XCFramework
   include/wavesearch.h       Public C API
   src/                      Catalog, search, fingerprints, audio, waveform DSP
   vendor/                   SQLite and ONNX Runtime headers
@@ -296,6 +295,10 @@ macos/WaveSearch/
   wavesearch.xcodeproj       Xcode project
   WaveSearch/                SwiftUI interface and native platform adapters
   Tools/                    Swift checks and waveform benchmarks
+desktop/
+  CMakeLists.txt            Shared Qt 6 desktop frontend for Linux and Windows
+  src/                      C++20 core bridge, Qt 6 Widgets UI, playback and watcher
+  tests/                    Pure C++20 CoreBridge integration test
 scripts/                    Build support, checks, and opt-in installers
 ```
 
@@ -319,6 +322,7 @@ make check-core           # Portable formatting, script checks, tests, library b
 make check-macos-headless # macOS build and lifecycle/policy checks without GUI tests
 make check-macos-runtime  # Swift compilation and runtime checks without an Xcode app build
 make check-linux          # Cross-compile the Linux x86_64 library and core checks
+make check-windows        # Cross-compile the Windows x86_64 library and core checks
 ```
 
 The macOS window and Settings checks require a logged-in desktop session and
@@ -341,3 +345,9 @@ and repository guidance current.
 
 For platform work or changes to concurrency and resource scheduling, read the
 [performance and portability plan](documentation/PERFORMANCE_AND_PORTABILITY_PLAN.md).
+
+## License
+
+WaveSearch is released under the [MIT License](LICENSE). Third-party components
+and optional model/runtime licenses are documented in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -29,13 +29,17 @@ user workflows. Check [CHANGELOG.md](CHANGELOG.md) for recent behavior changes.
   `test_support.zig`.
 - `macos/WaveSearch/WaveSearch/`: SwiftUI/AppKit interface, application state,
   native audio decoding/playback, settings, permissions, and platform adapters.
+- `desktop/`: Shared C++20 + Qt 6 (Widgets + Multimedia) desktop frontend for
+  Linux and Windows linking `libwavesearch`, with a pure C++20 `CoreBridge`
+  wrapper and standalone `core_bridge_test.cpp` integration test.
 - `macos/WaveSearch/Tools/` and `scripts/test-*.sh`: existing Swift checks.
 - `Makefile`, `build.sh`, and `.zig-version`: build entry points and the pinned
   Zig toolchain. Use this repository's Zig flags rather than assuming another
   compiler version's syntax.
-- The macOS app requires macOS 14+ and Xcode 26+. The core has macOS/Linux build
-  paths. A Linux desktop frontend and Windows support remain future work;
-  cross-compilation does not prove native runtime behavior.
+- The macOS app requires macOS 14+ and Xcode 26+. The core builds for macOS,
+  Linux, and Windows (`zig build lib` / `zig build shared-lib`), and Linux and
+  Windows share the Qt 6 frontend under `desktop/`; cross-compilation does not
+  prove native runtime behavior.
 
 Read these references when touching the corresponding behavior:
 
@@ -169,9 +173,8 @@ fetches the checksum-verified pin when `RUNNER_TEMP`, `GITHUB_PATH` and
   `git diff --check`; an application rebuild is unnecessary.
 - After core changes, rebuild the library used by Swift checks. Finish library
   and XCFramework replacement before starting Swift compilation; replacement
-  during compilation invalidates the check. The lifecycle, refinement-policy,
-  `test-clap-installer.sh` and watcher scripts support `WS_CORE_LIBRARY` and
-  `WS_CORE_HEADERS` overrides. Watcher checks inject events by default;
+  during compilation invalidates the check. The Swift check scripts support
+  `WS_CORE_LIBRARY` and `WS_CORE_HEADERS` overrides. Watcher checks inject events by default;
   `--native` additionally needs working FSEvents. Unrelated AppStore fixtures
   should set `watchesLibraries: false` to avoid unsolicited reconciliation.
 - Run benchmarks and real-audio acceptance only when relevant. Use disposable

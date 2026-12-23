@@ -8,6 +8,30 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Root [MIT License](LICENSE) and GitHub repository topics; updated
+  [README.md](README.md) with licensing, `0.0.1` alpha metadata, and 3-platform
+  build instructions (#25).
+- Shared **Qt 6** desktop frontend for **Linux and Windows** under
+  [`desktop/`](desktop/README.md): CMake 3.22+ build, pure C++20 RAII
+  `CoreBridge` wrapper over `wavesearch.h` with end-to-end integration test
+  (`desktop/tests/core_bridge_test.cpp`, verified natively and cross-compiled to
+  `x86_64-linux-gnu` and `x86_64-windows-gnu`), Qt 6 Widgets + Multimedia UI
+  (`MainWindow`, `LibraryWorker`, `ResultsModel` with `text/uri-list` DAW
+  drag-and-drop, Rose-accented `WaveformWidget`, `PreviewPlayer`,
+  `QFileSystemWatcher` subtree rescan), and Linux/Windows CI steps in
+  `.github/workflows/check.yml` (#40).
+- [Showcase page](documentation/showcase/index.html) presenting the app, with an
+  in-browser demo of search (including bilingual vocabulary, accent folding and
+  prefix `cat:` filtering), keyboard-accessible waveform and spectrogram preview
+  with hover readout, cached pitch shift, loudness, playable semantic/sonic
+  matches, free-text descriptions matched by a word list, DAW-ruled editor
+  timeline scrubbing, app screenshots with a light/dark comparison slider,
+  platform logos, hidden easter eggs (secret calibration/novelty queries and
+  descriptions, reverse playback with `R`, 5-click/Shift-click icon toggle, a
+  million-dot `62 ms` scan with double-click timing and press-and-hold slow
+  motion, Konami theme toggle, console note), and
+  [two proposed app icons](documentation/showcase/logo.html) with SVG and PNG
+  files.
 - Shared refinement queue deferral/backoff scheduler C API
   (`ws_refinement_schedule_create_v1`, `ws_refinement_schedule_destroy_v1`,
   `ws_refinement_schedule_next_v1`, `ws_refinement_schedule_defer_v1`,
@@ -104,6 +128,46 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Upgraded optional semantic search runtime pin from ONNX Runtime `1.29.0` to
+  verified live **ONNX Runtime 1.32.0** (`OrtGetApiBase()->GetApi(29)` verified)
+  in `CLAPInstaller.swift`, `CLAPInstallationView.swift`, `en`/`es`
+  localizations, `THIRD_PARTY_NOTICES.md`, `core/models/README.md` (with PyPI
+  `1.32.0` fallback notes), and `scripts/install-clap-model.sh` (extended to
+  macOS arm64, Linux x86_64/aarch64, and Windows x86_64/arm64) (#26).
+- Set alpha version to **0.0.1** in `project.pbxproj` (`MARKETING_VERSION`) and
+  `wavesearch.pc`, and added an `unsigned` boolean input (default `true` for
+  alpha) to `.github/workflows/release.yml` so free ad-hoc `--unsigned` DMGs can
+  be built locally or in Actions without Developer ID credentials (#11).
+- Core and macOS alpha-readiness simplifications and 3-platform packaging:
+  removed unused Zig audio, manifest, waveform-blob, and `semantic.reset`
+  helpers; unified terminal audio error classification
+  (`clap_audio.isTerminalDecodeError`), `file_identity.verifyStatUnchanged`,
+  `db.openSecondaryConnection`, `db.formatInClause`, `db.columnSlice`,
+  `catalog_backup` SQLite helpers, `waveform.zig` endian helpers, `search.zig`
+  token matchers, and `core/build.zig` tool definitions; added a cross-platform
+  `shared-lib` Zig build step (`libwavesearch.{dylib,so,dll}` +
+  `wavesearch.pc`), Windows `peakRssBytes` (`K32GetProcessMemoryInfo`) and
+  `initAllocator` in `perf.zig`, `WS_API` / `_MSC_VER` deprecation macros in
+  `wavesearch.h`, and an end-to-end C11 thin-host lifecycle smoke test in
+  `waveform_abi_test.c`; split `PlayerPanel.swift` (`PlayerController`,
+  `AudioMetadataStore`, `PlayerPanel`) and `MainView.swift`
+  (`IndexingStatusView`, `ResultsListView`, `LibraryOverviewView`, `MainView`),
+  extracted shared `RegularFileReader` and `cString`/`resolveFilePath` helpers,
+  deduplicated `AppStore` exclusive mutations, `BackgroundRefinementCoordinator`
+  acoustic/semantic step loops, `PlayerController` transport teardown,
+  `ResultRow` actions, and `ZigWaveformAnalysis` C ABI constants; pinned
+  `test-swift-build.sh` and `test-localization.sh` to `-target *-apple-macosx14.0`,
+  wired `WS_CORE_LIBRARY`/`WS_CORE_HEADERS` into the window/Settings scripts,
+  and hardened temp-dir cleanup in `build.sh` and `test-refinement-policy.sh`;
+  updated `THIRD_PARTY_NOTICES.md` (vendored SQLite and ONNX Runtime headers),
+  `PrivacyInfo.xcprivacy` (`UserDefaults` reason `CA92.1`), `core/models/README.md`
+  (`WS_CLAP_THREADS` default), and `.github/workflows/release.yml` Xcode 26
+  fallback.
+- Rose is now the default color theme for anyone who has not chosen one; saved
+  themes are kept. The app's accent asset, used by native selections, is the
+  same pink. The selected library in the sidebar follows the theme's accent,
+  tinted instead of gray when the list or window loses focus, and row icons turn
+  white on a focused selection. The showcase page uses the same pink (`#ed5487`).
 - Expanded C ABI test coverage in `core/src/waveform_abi_test.c` to exercise
   `ws_refinement_policy_evaluate_v1`, `ws_refinement_estimator_*`, and
   `ws_file_path_v1` argument validation directly from C (#39).
@@ -382,6 +446,25 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- `catalog_backup.restoreFrom` now closes the read-only lexical reader, clears
+  cached main-connection SQLite statements, and bumps `connection_serial`
+  atomically before publishing a restored catalog; `backupTo`, `compactTo`, and
+  `restoreFrom` now use UTF-8-safe `std.Io.Dir` rename/delete instead of ANSI
+  CRT `rename`/`remove` so Windows backup overwrites and non-ASCII paths work
+  cleanly (#38).
+- Windows core portability fixes: `legacy_abi_test.c` now uses Win32 temp-dir
+  and path conventions on `_WIN32`, `onnx_bridge.c` uses `LoadLibraryExW` with
+  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` plus
+  `GetLastError()` diagnostics, and `search.normalizeSubtrees` rejects `\` and
+  `:` (#38).
+- macOS alpha fixes: `ZigWaveformAnalysis` now maps `AVAudioFormat.channelLayout`
+  into `WS_WAVEFORM_ANALYZE_CHANNEL_MASK` / `WS_WAVEFORM_ANALYZE_UNKNOWN_LAYOUT`
+  for multichannel recordings (#64), `HostAudioRefinement` falls back to
+  `ws_file_path_v1` for paths ≥1024 bytes (#39), `MainView` matches `/` and
+  letter shortcuts by character so Spanish ISO and other non-US layouts work
+  (#28), `ResultRow.accessibilityActions` shares `contextMenu` actions including
+  `Tags and Collections…` (#28), and `LibraryBackend.live` verifies
+  `ws_abi_version() == WS_ABI_VERSION` on open.
 - Fixed an unlocked `pool.jobs.ensureUnusedCapacity` race in parallel directory
   scans (`core/src/scan_inspect.zig`) by pre-allocating the bounded job queue
   before spawning workers (#33).
