@@ -87,11 +87,17 @@ private struct WaveformColorPreview: View {
         let waveform = AppTheme.waveform
         let played = AppTheme.waveformPlayed
         Canvas { context, size in
+            let barCount: CGFloat = 80
+            let barWidth: CGFloat = max(1, size.width / barCount - 2)
+            let maxBarHeight: CGFloat = size.height - 20
             for index in 0..<80 {
-                let x = CGFloat(index) / 80 * size.width
-                let height = 12 + abs(sin(Double(index) * 0.47) * cos(Double(index) * 0.13)) * (size.height - 20)
-                let bar = Path(roundedRect: CGRect(x: x, y: (size.height - height) / 2, width: max(1, size.width / 80 - 2), height: height), cornerRadius: 1)
-                context.fill(bar, with: .color(index < 28 ? played : waveform))
+                let phase = Double(index)
+                let amplitude = CGFloat(abs(sin(phase * 0.47) * cos(phase * 0.13)))
+                let x: CGFloat = CGFloat(index) / barCount * size.width
+                let height: CGFloat = 12 + amplitude * maxBarHeight
+                let y: CGFloat = (size.height - height) / 2
+                let rect = CGRect(x: x, y: y, width: barWidth, height: height)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(index < 28 ? played : waveform))
             }
         }
         .padding(10)
