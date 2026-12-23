@@ -456,6 +456,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Bundled Zig's `compiler_rt` (`bundle_compiler_rt = true`) in `core/build.zig`
+  static library targets (`macLibrary` and `lib`) so universal macOS `x86_64`
+  Xcode Release builds and non-Zig static linkers resolve Zig runtime helpers
+  such as `___zig_probe_stack` (#11).
 - Fixed continuous GitHub Actions CI failures and hardened the CI/CD pipeline:
   heap-allocated the 64-row `Candidate` scratch buffers (~216 KiB each) in
   `catalog_fingerprints.candidatesForIds` and `db.hydrateLexicalHits` so small

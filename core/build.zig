@@ -49,7 +49,8 @@ fn macLibrary(b: *std.Build, optimize: std.builtin.OptimizeMode, arch: std.Targe
         .root_module = mod,
         .linkage = .static,
     });
-    lib.bundle_compiler_rt = false;
+    // Non-Zig linkers (Xcode ld64) need Zig's compiler_rt helpers such as ___zig_probe_stack on x86_64.
+    lib.bundle_compiler_rt = true;
     return lib;
 }
 
@@ -88,6 +89,7 @@ pub fn build(b: *std.Build) void {
     });
     configureModule(b, native_mod);
     const native_lib = b.addLibrary(.{ .name = "wavesearch", .root_module = native_mod, .linkage = .static });
+    native_lib.bundle_compiler_rt = true;
     const install_native = b.addInstallArtifact(native_lib, .{});
     const install_header = b.addInstallHeaderFile(b.path("include/wavesearch.h"), "wavesearch.h");
     const pkgconfig_files = b.addWriteFiles();
