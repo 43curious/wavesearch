@@ -3,10 +3,7 @@ const db = @import("db.zig");
 const vector = @import("vector.zig");
 
 /// Semantic rows are streamed from SQLite into a dimension-sized decode buffer
-/// and a K-sized result heap. This keeps one-million-vector retrieval bounded
-/// instead of retaining a multi-gigabyte process-wide snapshot.
-pub fn reset() void {}
-
+/// and a K-sized result heap.
 pub const Retrieval = struct {
     model_id: i64,
     connection_serial: u64,

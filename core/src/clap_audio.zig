@@ -180,19 +180,7 @@ const AudioFile = struct {
 
     /// Fails unless both the path and the open handle still match the opening stat.
     fn verifyUnchanged(self: *const AudioFile) !void {
-        const current = try std.Io.Dir.cwd().statFile(self.io, self.path, .{});
-        const after = try self.file.stat(self.io);
-        const expected = self.stat;
-        if (current.inode != expected.inode or
-            current.size != expected.size or
-            current.mtime.nanoseconds != expected.mtime.nanoseconds or
-            current.ctime.nanoseconds != expected.ctime.nanoseconds or
-            after.size != expected.size or
-            after.mtime.nanoseconds != expected.mtime.nanoseconds or
-            after.ctime.nanoseconds != expected.ctime.nanoseconds)
-        {
-            return error.FileChangedDuringScan;
-        }
+        try @import("file_identity.zig").verifyStatUnchanged(self.io, self.path, self.file, self.stat);
     }
 };
 
@@ -1682,6 +1670,41 @@ test "resampler tables are shared per rate pair and owned once the shared set is
     } else return error.TestUnexpectedResult;
     defer owned.deinit(allocator);
     try std.testing.expectEqual(POLYPHASE_TABLE_LEN, owned.weights().len);
+}
+
+/// True for permanent container/format/sample defects that retrying cannot fix.
+pub fn isTerminalDecodeError(err: anyerror) bool {
+    return switch (err) {
+        error.FileTooLarge,
+        error.TruncatedWav,
+        error.NotWav,
+        error.MalformedRiff,
+        error.MalformedChunk,
+        error.ChunkTooLarge,
+        error.TruncatedChunk,
+        error.DuplicateFormatChunk,
+        error.MultipleDataChunks,
+        error.MissingFormatChunk,
+        error.MissingDataChunk,
+        error.EmptyAudio,
+        error.PartialAudioFrame,
+        error.AudioTooLarge,
+        error.MalformedFormat,
+        error.UnsupportedChannelCount,
+        error.UnsupportedSampleRate,
+        error.MalformedExtensibleFormat,
+        error.UnsupportedEncoding,
+        error.UnsupportedBitDepth,
+        error.UnsupportedValidBits,
+        error.NonFiniteSample,
+        error.InvalidFrameRange,
+        error.ResamplerFailure,
+        error.TruncatedAudio,
+        error.TruncatedAiff,
+        error.MalformedAiff,
+        => true,
+        else => false,
+    };
 }
 
 test "rational resampler steps match direct positions" {

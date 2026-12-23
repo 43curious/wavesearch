@@ -95,6 +95,7 @@ overwrites it. These bounded checks do not establish exhaustive parser safety.
 ```bash
 make check-core                 # Execute portable checks on this host
 make check-linux                # Compile Linux library + check executables only
+make check-windows              # Compile Windows library + check executables only
 make check-macos-headless       # macOS app + policy/installer/watcher/lifecycle, rebuilt XCFramework
 make check-macos-runtime        # Swift source compilation/linkage + runtime checks, no Xcode app build
 make check                      # Full local check, including desktop interaction

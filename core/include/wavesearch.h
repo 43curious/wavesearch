@@ -37,11 +37,28 @@ extern "C" {
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
 uint32_t ws_abi_version(void);
 
+// Shared-library symbol visibility for DLL/DSO builds (define WS_SHARED when
+// consuming a dynamic build, and WS_BUILDING_SHARED when building it). Static
+// library consumers leave WS_SHARED undefined and get plain declarations.
+#if defined(_WIN32) && defined(WS_SHARED)
+#  if defined(WS_BUILDING_SHARED)
+#    define WS_API __declspec(dllexport)
+#  else
+#    define WS_API __declspec(dllimport)
+#  endif
+#elif defined(WS_SHARED) && (defined(__clang__) || defined(__GNUC__))
+#  define WS_API __attribute__((visibility("default")))
+#else
+#  define WS_API
+#endif
+
 // Superseded entry points keep working within this ABI version, but compilers
 // warn on use; each names its replacement. See "Superseded entry points" in
 // documentation/C_API.md. Define WS_ALLOW_SUPERSEDED to silence the warnings.
 #if !defined(WS_ALLOW_SUPERSEDED) && (defined(__clang__) || defined(__GNUC__))
 #define WS_SUPERSEDED(replacement) __attribute__((deprecated("use " replacement)))
+#elif !defined(WS_ALLOW_SUPERSEDED) && defined(_MSC_VER)
+#define WS_SUPERSEDED(replacement) __declspec(deprecated("use " replacement))
 #else
 #define WS_SUPERSEDED(replacement)
 #endif

@@ -43,7 +43,7 @@ pub const IndexOptions = struct {
 /// anything outside its root.
 pub fn normalizeSubtrees(allocator: std.mem.Allocator, input: []const []const u8) ![][]const u8 {
     for (input) |subtree| {
-        if (subtree.len == 0 or subtree[0] == '/' or subtree[subtree.len - 1] == '/') return error.InvalidSubtree;
+        if (subtree.len == 0 or subtree[0] == '/' or subtree[subtree.len - 1] == '/' or std.mem.indexOfAny(u8, subtree, "\\:") != null) return error.InvalidSubtree;
         var parts = std.mem.splitScalar(u8, subtree, '/');
         while (parts.next()) |part| {
             if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..") or std.mem.indexOfScalar(u8, part, 0) != null) return error.InvalidSubtree;
@@ -1033,40 +1033,26 @@ fn classify(query: []const u8, row: *const db.Candidate, allow_fts: bool) ?u8 {
     const text = normalizeText(zSlice(&row.search_text));
     if (std.ascii.eqlIgnoreCase(q, name.slice()) or std.ascii.eqlIgnoreCase(q, stem.slice())) return 0;
     if (std.ascii.startsWithIgnoreCase(name.slice(), q)) return 1;
-    if (std.ascii.findIgnoreCase(text.slice(), q) != null or std.ascii.findIgnoreCase(name.slice(), q) != null or allTokensPresent(q, text.slice())) return 2;
-    if (allTokensNear(q, text.slice())) return 4;
+    if (std.ascii.findIgnoreCase(text.slice(), q) != null or std.ascii.findIgnoreCase(name.slice(), q) != null or allTokensMatch(q, text.slice(), tokenStartsWith)) return 2;
+    if (allTokensMatch(q, text.slice(), distanceAtMostOne)) return 4;
     return if (allow_fts) 3 else null;
 }
 
-fn allTokensPresent(query: []const u8, text: []const u8) bool {
+fn tokenStartsWith(query_token: []const u8, word: []const u8) bool {
+    return std.mem.startsWith(u8, word, query_token);
+}
+
+fn allTokensMatch(query: []const u8, text: []const u8, comptime matches: fn ([]const u8, []const u8) bool) bool {
     var queries = std.mem.tokenizeScalar(u8, query, ' ');
     var had_query = false;
     while (queries.next()) |q| {
         had_query = true;
         var words = std.mem.tokenizeScalar(u8, text, ' ');
         var found = false;
-        while (words.next()) |word| if (std.mem.startsWith(u8, word, q)) {
+        while (words.next()) |word| if (matches(q, word)) {
             found = true;
             break;
         };
-        if (!found) return false;
-    }
-    return had_query;
-}
-
-fn allTokensNear(query: []const u8, text: []const u8) bool {
-    var queries = std.mem.tokenizeAny(u8, query, " ");
-    var had_query = false;
-    while (queries.next()) |q| {
-        had_query = true;
-        var words = std.mem.tokenizeAny(u8, text, " ");
-        var found = false;
-        while (words.next()) |word| {
-            if (distanceAtMostOne(q, word)) {
-                found = true;
-                break;
-            }
-        }
         if (!found) return false;
     }
     return had_query;

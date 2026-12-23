@@ -192,21 +192,31 @@ int ws_onnx_runtime_open(const char *library_path, WsOnnxRuntime **out_runtime,
     {
         wchar_t *wide_path = ws_utf8_to_wide(library_path);
         FARPROC proc;
+        char win_err[64];
         if (wide_path == NULL) {
             copy_string(error, error_capacity, "failed to convert ONNX Runtime library path to UTF-16");
             free(runtime);
             return WS_ONNX_INVALID_ARGUMENT;
         }
-        runtime->library = (void *)LoadLibraryW(wide_path);
+        /* Resolve sibling provider DLLs in the unpacked runtime directory. */
+        runtime->library = (void *)LoadLibraryExW(
+            wide_path,
+            NULL,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (runtime->library == NULL) {
+            runtime->library = (void *)LoadLibraryW(wide_path);
+        }
         free(wide_path);
         if (runtime->library == NULL) {
-            copy_string(error, error_capacity, "failed to load ONNX Runtime library");
+            snprintf(win_err, sizeof(win_err), "Win32 error %lu", (unsigned long)GetLastError());
+            format_message(error, error_capacity, "failed to load ONNX Runtime library", win_err);
             free(runtime);
             return WS_ONNX_LIBRARY_LOAD_FAILED;
         }
         proc = GetProcAddress((HMODULE)runtime->library, "OrtGetApiBase");
         if (proc == NULL) {
-            copy_string(error, error_capacity, "ONNX Runtime entry point OrtGetApiBase was not found");
+            snprintf(win_err, sizeof(win_err), "Win32 error %lu", (unsigned long)GetLastError());
+            format_message(error, error_capacity, "ONNX Runtime entry point OrtGetApiBase was not found", win_err);
             ws_dl_close(runtime->library);
             free(runtime);
             return WS_ONNX_SYMBOL_NOT_FOUND;

@@ -2,7 +2,6 @@
 const std = @import("std");
 const db = @import("db.zig");
 const main_c = @import("main_c.zig");
-const semantic = @import("semantic.zig");
 const c = db.c;
 
 pub const allocator = std.testing.allocator;
@@ -33,7 +32,6 @@ pub const Fixture = struct {
     }
 
     pub fn deinit(self: *Fixture) void {
-        semantic.reset();
         db.close();
         allocator.free(self.db_path);
         allocator.free(self.root);

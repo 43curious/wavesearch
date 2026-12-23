@@ -1,13 +1,19 @@
 // Deliberately independent of today's header: compile a representative original
 // catalog caller so incompatible signature/layout changes cannot hide in a recompile.
+#if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE
+#include <unistd.h>
+#else
+#define WIN32_LEAN_AND_MEAN
+#include <direct.h>
+#include <windows.h>
+#endif
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 typedef struct {
     int file_id;
@@ -27,14 +33,42 @@ extern int ws_list_folder(int folder_id, LegacyResult *out, int max_results);
 _Static_assert(sizeof(LegacyResult) == 1304, "original result size");
 _Static_assert(offsetof(LegacyResult, content_hash) == 1296, "original hash offset");
 
+static void ws_remove_file(const char *path) {
+#if defined(_WIN32)
+    DeleteFileA(path);
+#else
+    unlink(path);
+#endif
+}
+
+static void ws_remove_dir(const char *path) {
+#if defined(_WIN32)
+    _rmdir(path);
+#else
+    rmdir(path);
+#endif
+}
+
 int ws_legacy_abi_test(void) {
     // A real WAL catalog and a tiny PCM file let the old caller validate bytes
     // written through its frozen result layout, not just link old symbol names.
-    char directory[] = "/tmp/wavesearch-legacy-XXXXXX";
+    char directory[512];
+#if defined(_WIN32)
+    char temp_root[384];
+    DWORD n = GetTempPathA((DWORD)sizeof(temp_root), temp_root);
+    if (n == 0 || n >= sizeof(temp_root)) return 60;
+    while (n > 0 && (temp_root[n - 1] == '\\' || temp_root[n - 1] == '/')) temp_root[--n] = '\0';
+    snprintf(directory, sizeof(directory), "%s\\wavesearch-legacy-%lu", temp_root, (unsigned long)GetCurrentProcessId());
+    if (_mkdir(directory) != 0) return 60;
+    const char sep = '\\';
+#else
+    snprintf(directory, sizeof(directory), "/tmp/wavesearch-legacy-XXXXXX");
     if (!mkdtemp(directory)) return 60;
-    char database[256], audio[256], sidecar[272];
-    snprintf(database, sizeof(database), "%s/catalog.sqlite", directory);
-    snprintf(audio, sizeof(audio), "%s/rain.wav", directory);
+    const char sep = '/';
+#endif
+    char database[640], audio[640], sidecar[656];
+    snprintf(database, sizeof(database), "%s%ccatalog.sqlite", directory, sep);
+    snprintf(audio, sizeof(audio), "%s%crain.wav", directory, sep);
     const unsigned char wav[] = {
         'R','I','F','F', 44,0,0,0, 'W','A','V','E',
         'f','m','t',' ', 16,0,0,0, 1,0, 1,0,
@@ -60,12 +94,12 @@ int ws_legacy_abi_test(void) {
 close_catalog:
     ws_deinit();
 cleanup:
-    unlink(audio);
-    unlink(database);
+    ws_remove_file(audio);
+    ws_remove_file(database);
     snprintf(sidecar, sizeof(sidecar), "%s-wal", database);
-    unlink(sidecar);
+    ws_remove_file(sidecar);
     snprintf(sidecar, sizeof(sidecar), "%s-shm", database);
-    unlink(sidecar);
-    rmdir(directory);
+    ws_remove_file(sidecar);
+    ws_remove_dir(directory);
     return status;
 }

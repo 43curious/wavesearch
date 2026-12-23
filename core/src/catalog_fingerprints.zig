@@ -609,22 +609,8 @@ pub fn acousticGroupsForIds(allocator: std.mem.Allocator, ids: []const i32, min_
         try query_cancel.check();
         const batch = ids[offset..@min(offset + CHUNK, ids.len)];
         var sql_buf: [512]u8 = undefined;
-        var pos: usize = 0;
-        const prefix = "SELECT file_id,group_id FROM acoustic_groups WHERE algorithm_id=? AND member_count>1 AND confidence_ppm>=? AND file_id IN (";
-        @memcpy(sql_buf[pos..][0..prefix.len], prefix);
-        pos += prefix.len;
-        for (0..batch.len) |i| {
-            if (i > 0) {
-                sql_buf[pos] = ',';
-                pos += 1;
-            }
-            sql_buf[pos] = '?';
-            pos += 1;
-        }
-        sql_buf[pos] = ')';
-        pos += 1;
-        sql_buf[pos] = 0;
-        const stmt = try db.prepareLocked(sql_buf[0..pos :0]);
+        const sql = db.formatInClause(&sql_buf, "SELECT file_id,group_id FROM acoustic_groups WHERE algorithm_id=? AND member_count>1 AND confidence_ppm>=? AND file_id IN (", batch.len);
+        const stmt = try db.prepareLocked(sql);
         defer _ = c.sqlite3_finalize(stmt);
         try db.bindInt64(stmt, 1, algorithm_id);
         try db.bindInt64(stmt, 2, min_confidence_ppm);
@@ -656,22 +642,8 @@ pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candi
         const batch = ids[offset..@min(offset + CHUNK, ids.len)];
         @memset(chunk_present[0..batch.len], false);
         var sql_buf: [512]u8 = undefined;
-        var pos: usize = 0;
-        const prefix = "SELECT id,folder_id,path,name,duration_ms,content_hash FROM files WHERE id IN (";
-        @memcpy(sql_buf[pos..][0..prefix.len], prefix);
-        pos += prefix.len;
-        for (0..batch.len) |i| {
-            if (i > 0) {
-                sql_buf[pos] = ',';
-                pos += 1;
-            }
-            sql_buf[pos] = '?';
-            pos += 1;
-        }
-        sql_buf[pos] = ')';
-        pos += 1;
-        sql_buf[pos] = 0;
-        const stmt = try db.prepareLocked(sql_buf[0..pos :0]);
+        const sql = db.formatInClause(&sql_buf, "SELECT id,folder_id,path,name,duration_ms,content_hash FROM files WHERE id IN (", batch.len);
+        const stmt = try db.prepareLocked(sql);
         defer _ = c.sqlite3_finalize(stmt);
         for (batch, 0..) |id, i| try db.bindInt(stmt, @intCast(i + 1), id);
         while (true) {

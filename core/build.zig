@@ -53,6 +53,29 @@ fn macLibrary(b: *std.Build, optimize: std.builtin.OptimizeMode, arch: std.Targe
     return lib;
 }
 
+fn addTool(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    name: []const u8,
+    source: []const u8,
+    step_name: []const u8,
+    description: []const u8,
+    with_core_c: bool,
+) *std.Build.Step.Compile {
+    const mod = b.createModule(.{
+        .root_source_file = b.path(source),
+        .target = target,
+        .optimize = .safe,
+        .link_libc = true,
+    });
+    if (with_core_c) configureModule(b, mod);
+    const exe = b.addExecutable(.{ .name = name, .root_module = mod });
+    const run = b.addRunArtifact(exe);
+    run.addPassthruArgs();
+    b.step(step_name, description).dependOn(&run.step);
+    return exe;
+}
+
 pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const target = b.standardTargetOptions(.{});
@@ -66,14 +89,52 @@ pub fn build(b: *std.Build) void {
     configureModule(b, native_mod);
     const native_lib = b.addLibrary(.{ .name = "wavesearch", .root_module = native_mod, .linkage = .static });
     const install_native = b.addInstallArtifact(native_lib, .{});
-    const lib_step = b.step("lib", "Build and install the portable native static library");
+    const install_header = b.addInstallHeaderFile(b.path("include/wavesearch.h"), "wavesearch.h");
+    const pkgconfig_files = b.addWriteFiles();
+    const libs_private: []const u8 = switch (target.result.os.tag) {
+        .linux => "-lm -ldl -lpthread",
+        .macos => "-lc",
+        else => "",
+    };
+    const pc_content = b.fmt(
+        \\prefix=/usr/local
+        \\exec_prefix=${{prefix}}
+        \\libdir=${{exec_prefix}}/lib
+        \\includedir=${{prefix}}/include
+        \\
+        \\Name: wavesearch
+        \\Description: Portable sound-effects catalog, search, fingerprint, and waveform core
+        \\Version: 0.0.1
+        \\Libs: -L${{libdir}} -lwavesearch
+        \\Libs.private: {s}
+        \\Cflags: -I${{includedir}}
+        \\
+    , .{libs_private});
+    const install_pc = b.addInstallFile(pkgconfig_files.add("wavesearch.pc", pc_content), "lib/pkgconfig/wavesearch.pc");
+    const lib_step = b.step("lib", "Build and install the portable native static library, C header, and pkg-config file");
     lib_step.dependOn(&install_native.step);
+    lib_step.dependOn(&install_header.step);
+    lib_step.dependOn(&install_pc.step);
     if (b.graph.host.result.os.tag == .macos and target.result.os.tag == .macos) {
         const ranlib = b.addSystemCommand(&.{"ranlib"});
         ranlib.addFileArg(b.graph.path(.install_lib, "libwavesearch.a"));
         ranlib.step.dependOn(&install_native.step);
         lib_step.dependOn(&ranlib.step);
     }
+
+    const shared_mod = b.createModule(.{
+        .root_source_file = b.path("src/main_c.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    configureModule(b, shared_mod);
+    const shared_lib = b.addLibrary(.{ .name = "wavesearch", .root_module = shared_mod, .linkage = .dynamic });
+    const install_shared = b.addInstallArtifact(shared_lib, .{});
+    const shared_step = b.step("shared-lib", "Build and install the shared library (.so/.dylib/.dll) and C header");
+    shared_step.dependOn(&install_shared.step);
+    shared_step.dependOn(&install_header.step);
+    shared_step.dependOn(&install_pc.step);
 
     const test_mod = b.createModule(.{
         .root_source_file = b.path("src/tests.zig"),
@@ -133,113 +194,23 @@ pub fn build(b: *std.Build) void {
     waveform_abi_step.dependOn(&run_waveform_abi.step);
     test_step.dependOn(&run_waveform_abi.step);
 
-    const bench_mod = b.createModule(.{
-        .root_source_file = b.path("src/bench.zig"),
-        .target = target,
-        .optimize = .safe,
-        .link_libc = true,
-    });
-    const bench_exe = b.addExecutable(.{ .name = "vector-bench", .root_module = bench_mod });
-    const run_bench = b.addRunArtifact(bench_exe);
-    run_bench.addPassthruArgs();
-    const bench_step = b.step("bench", "Exact top-20 over synthetic normalized 512-D vectors (default 10k)");
-    bench_step.dependOn(&run_bench.step);
-
-    const semantic_bench_mod = b.createModule(.{
-        .root_source_file = b.path("src/semantic_bench.zig"),
-        .target = target,
-        .optimize = .safe,
-        .link_libc = true,
-    });
-    configureModule(b, semantic_bench_mod);
-    const semantic_bench_exe = b.addExecutable(.{ .name = "semantic-bench", .root_module = semantic_bench_mod });
-    const run_semantic_bench = b.addRunArtifact(semantic_bench_exe);
-    run_semantic_bench.addPassthruArgs();
-    const semantic_bench_step = b.step("semantic-bench", "Compare SQLite exact retrieval and SQ8 plus exact reranking");
-    semantic_bench_step.dependOn(&run_semantic_bench.step);
+    _ = addTool(b, target, "vector-bench", "src/bench.zig", "bench", "Exact top-20 over synthetic normalized 512-D vectors (default 10k)", false);
+    const semantic_bench_exe = addTool(b, target, "semantic-bench", "src/semantic_bench.zig", "semantic-bench", "Compare SQLite exact retrieval and SQ8 plus exact reranking", true);
     // Compile the opt-in benchmark without generating a corpus during checks.
     test_step.dependOn(&semantic_bench_exe.step);
 
-    const optimization_mod = b.createModule(.{
-        .root_source_file = b.path("src/optimization_bench.zig"),
-        .target = target,
-        .optimize = .safe,
-        .link_libc = true,
-    });
-    configureModule(b, optimization_mod);
-    const optimization_exe = b.addExecutable(.{ .name = "optimization-bench", .root_module = optimization_mod });
-    const run_optimization = b.addRunArtifact(optimization_exe);
-    run_optimization.addPassthruArgs();
-    b.step("optimization-bench", "Disposable catalog, waveform, acoustic, fingerprint and filesystem benchmarks").dependOn(&run_optimization.step);
-
-    const waveform_bench_mod = b.createModule(.{
-        .root_source_file = b.path("src/waveform_bench.zig"),
-        .target = target,
-        .optimize = .safe,
-        .link_libc = true,
-    });
-    const waveform_bench_exe = b.addExecutable(.{ .name = "waveform-bench", .root_module = waveform_bench_mod });
-    const run_waveform_bench = b.addRunArtifact(waveform_bench_exe);
-    run_waveform_bench.addPassthruArgs();
-    const waveform_bench_step = b.step("waveform-bench", "Portable streaming PCM waveform throughput gate");
-    waveform_bench_step.dependOn(&run_waveform_bench.step);
-
-    const relevance_mod = b.createModule(.{
-        .root_source_file = b.path("src/relevance.zig"),
-        .target = target,
-        .optimize = .safe,
-        .link_libc = true,
-    });
-    configureModule(b, relevance_mod);
-    const relevance_exe = b.addExecutable(.{ .name = "relevance", .root_module = relevance_mod });
-    const run_relevance = b.addRunArtifact(relevance_exe);
-    run_relevance.addPassthruArgs();
-    const relevance_step = b.step("relevance", "Run the opt-in real-audio CLAP relevance acceptance set");
-    relevance_step.dependOn(&run_relevance.step);
-
-    const coverage_mod = b.createModule(.{
-        .root_source_file = b.path("src/coverage_relevance.zig"),
-        .target = target,
-        .optimize = .safe,
-        .link_libc = true,
-    });
-    configureModule(b, coverage_mod);
-    const coverage_exe = b.addExecutable(.{ .name = "coverage-relevance", .root_module = coverage_mod });
-    const run_coverage = b.addRunArtifact(coverage_exe);
-    run_coverage.addPassthruArgs();
-    b.step("coverage-relevance", "Opt-in mean/segment CLAP coverage comparison with held-out judgments").dependOn(&run_coverage.step);
+    _ = addTool(b, target, "optimization-bench", "src/optimization_bench.zig", "optimization-bench", "Disposable catalog, waveform, acoustic, fingerprint and filesystem benchmarks", true);
+    _ = addTool(b, target, "waveform-bench", "src/waveform_bench.zig", "waveform-bench", "Portable streaming PCM waveform throughput gate", false);
+    _ = addTool(b, target, "relevance", "src/relevance.zig", "relevance", "Run the opt-in real-audio CLAP relevance acceptance set", true);
+    const coverage_exe = addTool(b, target, "coverage-relevance", "src/coverage_relevance.zig", "coverage-relevance", "Opt-in mean/segment CLAP coverage comparison with held-out judgments", true);
     // Compile the optional harness in ordinary checks; never load/download models.
     test_step.dependOn(&coverage_exe.step);
+    _ = addTool(b, target, "acoustic-acceptance", "src/acoustic_acceptance.zig", "acoustic-acceptance", "Run the opt-in transformed-codec acoustic acceptance set", true);
+    const perf_exe = addTool(b, target, "perf", "src/perf.zig", "perf", "Generate and benchmark an opt-in large synthetic metadata corpus", true);
     const check_compile = b.step("check-compile", "Compile core check executables without running them");
-    for ([_]*std.Build.Step.Compile{ tests, fuzz_exe, waveform_abi_exe, coverage_exe, semantic_bench_exe }) |artifact| {
+    for ([_]*std.Build.Step.Compile{ tests, fuzz_exe, waveform_abi_exe, coverage_exe, semantic_bench_exe, perf_exe }) |artifact| {
         check_compile.dependOn(&artifact.step);
     }
-
-    const acoustic_acceptance_mod = b.createModule(.{
-        .root_source_file = b.path("src/acoustic_acceptance.zig"),
-        .target = target,
-        .optimize = .safe,
-        .link_libc = true,
-    });
-    configureModule(b, acoustic_acceptance_mod);
-    const acoustic_acceptance_exe = b.addExecutable(.{ .name = "acoustic-acceptance", .root_module = acoustic_acceptance_mod });
-    const run_acoustic_acceptance = b.addRunArtifact(acoustic_acceptance_exe);
-    run_acoustic_acceptance.addPassthruArgs();
-    const acoustic_acceptance_step = b.step("acoustic-acceptance", "Run the opt-in transformed-codec acoustic acceptance set");
-    acoustic_acceptance_step.dependOn(&run_acoustic_acceptance.step);
-
-    const perf_mod = b.createModule(.{
-        .root_source_file = b.path("src/perf.zig"),
-        .target = target,
-        .optimize = .safe,
-        .link_libc = true,
-    });
-    configureModule(b, perf_mod);
-    const perf_exe = b.addExecutable(.{ .name = "perf", .root_module = perf_mod });
-    const run_perf = b.addRunArtifact(perf_exe);
-    run_perf.addPassthruArgs();
-    const perf_step = b.step("perf", "Generate and benchmark an opt-in large synthetic metadata corpus");
-    perf_step.dependOn(&run_perf.step);
 
     const xc_step = b.step("xcframework", "Build the macOS universal WaveSearchKit.xcframework");
     if (b.graph.host.result.os.tag != .macos) {

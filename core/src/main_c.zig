@@ -3,7 +3,6 @@ const db = @import("db.zig");
 const search = @import("search.zig");
 const audio = @import("audio.zig");
 const types = @import("types.zig");
-const semantic = @import("semantic.zig");
 const vector = @import("vector.zig");
 const clap_provider = @import("clap_provider.zig");
 const acoustic = @import("acoustic.zig");
@@ -171,7 +170,6 @@ pub export fn ws_engine_open_v1(engine: ?*Engine, db_path: ?[*:0]const u8) c_int
         if (current != eng) return fail("EngineAlreadyOpen");
     }
     clap_provider.unload();
-    semantic.reset();
     db.open(allocator, std.mem.span(path)) catch |err| {
         eng.open = false;
         if (active_engine == eng) active_engine = null;
@@ -188,7 +186,6 @@ pub export fn ws_engine_close_v1(engine: ?*Engine) c_int {
     defer mutation_mutex.unlock();
     if (!eng.open) return 0;
     clap_provider.unload();
-    semantic.reset();
     db.close();
     eng.open = false;
     if (active_engine == eng) active_engine = null;
@@ -210,7 +207,6 @@ pub export fn ws_init(db_path: ?[*:0]const u8) c_int {
         active_engine = null;
     }
     clap_provider.unload();
-    semantic.reset();
     return cStatus(db.open(allocator, std.mem.span(path)));
 }
 
@@ -224,7 +220,6 @@ pub export fn ws_deinit() void {
     // Provider references can outlive their initiating API call while ONNX is
     // running; detach and drain them before closing SQLite.
     clap_provider.unload();
-    semantic.reset();
     db.close();
 }
 
@@ -454,7 +449,6 @@ pub export fn ws_backup_restore(source: ?[*:0]const u8) c_int {
     lockMutations();
     defer mutation_mutex.unlock();
     clap_provider.unload();
-    semantic.reset();
     return cStatus(db.backup.restoreFrom(std.mem.span(path)));
 }
 
@@ -467,7 +461,6 @@ pub export fn ws_remove_folder(folder_id: c_int) c_int {
     lockMutations();
     defer mutation_mutex.unlock();
     db.removeFolder(folder_id) catch |err| return failErr(err);
-    semantic.reset();
     acoustic.rebuildGroups(allocator) catch |err| setLastError(err);
     packSemanticBlocks();
     return 0;
@@ -730,7 +723,6 @@ pub export fn ws_clap_load(runtime_library_path: ?[*:0]const u8, model_dir: ?[*:
     lockMutations();
     defer mutation_mutex.unlock();
     clap_provider.load(std.mem.span(runtime_ptr), std.mem.span(model_ptr), @intCast(intra_op_threads)) catch |err| return failErr(err);
-    semantic.reset();
     return 0;
 }
 
@@ -757,7 +749,6 @@ pub fn clapIndexPending(folder_id: c_int, max_files: c_int, expected_generation:
     else
         clap_provider.indexPending(allocator, folderFilter(folder_id), @intCast(max_files));
     const value = result catch |err| return failErr(err);
-    semantic.reset();
     packSemanticBlocks();
     if (value.successful > std.math.maxInt(c_int)) return fail("IndexCountOverflow");
     return @intCast(value.successful);
@@ -1224,10 +1215,7 @@ pub export fn ws_host_audio_finish(session: ?*anyopaque, expected_generation: u6
     lockMutations();
     defer mutation_mutex.unlock();
     const published = self.finish(expected_generation) catch |err| return hostAudioFailure(err);
-    if (published.semantic) {
-        semantic.reset();
-        packSemanticBlocks();
-    }
+    if (published.semantic) packSemanticBlocks();
     return @intCast(@as(u32, @bitCast(published)));
 }
 

@@ -124,19 +124,6 @@ pub fn loadWaveformCacheBlob(path: []const u8, output: []u8) !?usize {
     return byte_len;
 }
 
-pub fn getWaveformCacheBlob(allocator: std.mem.Allocator, path: []const u8, max_bytes: usize) !?[]u8 {
-    db.lock();
-    defer db.mutex.unlock();
-    const stmt = try db.prepareLocked("SELECT a.blob FROM waveform_analyses a JOIN files f ON f.id=a.file_id WHERE f.path=?");
-    defer _ = c.sqlite3_finalize(stmt);
-    try db.bindText(stmt, 1, path);
-    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return null;
-    const blob = c.sqlite3_column_blob(stmt, 0) orelse return null;
-    const byte_len: usize = @intCast(c.sqlite3_column_bytes(stmt, 0));
-    if (byte_len == 0 or byte_len > max_bytes) return error.InvalidWaveformCacheBlob;
-    return @as(?[]u8, try allocator.dupe(u8, @as([*]const u8, @ptrCast(blob))[0..byte_len]));
-}
-
 pub fn saveWaveformCacheBlob(path: []const u8, bytes: []const u8) !void {
     if (bytes.len == 0 or bytes.len > 64 * 1024 * 1024) return error.InvalidWaveformCacheBlob;
     db.lock();
@@ -201,31 +188,13 @@ pub fn loadWaveformTierBlob(file_id: i32, detailed: bool, output: []u8) !?usize 
     return byte_len;
 }
 
-fn waveformDetailedBytesLocked() !i64 {
-    const stmt = try db.prepareLocked("SELECT detailed_bytes FROM catalog_stats WHERE singleton=1");
-    defer _ = c.sqlite3_finalize(stmt);
-    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
-    return c.sqlite3_column_int64(stmt, 0);
-}
-
-fn waveformDetailedCountLocked() !i64 {
-    const stmt = try db.prepareLocked("SELECT detailed_count FROM catalog_stats WHERE singleton=1");
-    defer _ = c.sqlite3_finalize(stmt);
-    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
-    return c.sqlite3_column_int64(stmt, 0);
-}
-
-fn waveformDetailedBudgetLocked() !i64 {
-    const stmt = try db.prepareLocked("SELECT detailed_budget_bytes FROM waveform_cache_state WHERE singleton=1");
-    defer _ = c.sqlite3_finalize(stmt);
-    if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.StepFailed;
-    return c.sqlite3_column_int64(stmt, 0);
-}
-
 fn evictDetailedWaveformsLocked(protected_file_id: i32) !void {
-    const budget = try waveformDetailedBudgetLocked();
-    var bytes = try waveformDetailedBytesLocked();
-    var count = try waveformDetailedCountLocked();
+    const totals = try db.prepareLocked("SELECT s.detailed_bytes,s.detailed_count,w.detailed_budget_bytes FROM catalog_stats s JOIN waveform_cache_state w ON w.singleton=1 WHERE s.singleton=1");
+    defer _ = c.sqlite3_finalize(totals);
+    if (c.sqlite3_step(totals) != c.SQLITE_ROW) return error.StepFailed;
+    var bytes = c.sqlite3_column_int64(totals, 0);
+    var count = c.sqlite3_column_int64(totals, 1);
+    const budget = c.sqlite3_column_int64(totals, 2);
     if (bytes <= budget and count <= 10000) return;
     const oldest = try db.prepareLocked("SELECT file_id,detailed_bytes FROM waveform_tiers WHERE detailed_blob IS NOT NULL AND file_id!=? ORDER BY detailed_access_ns,file_id LIMIT 256");
     defer _ = c.sqlite3_finalize(oldest);

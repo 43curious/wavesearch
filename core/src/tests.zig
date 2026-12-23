@@ -293,8 +293,13 @@ test "online backup restore and integrity checks recover the live database" {
     try db.backup.backupTo(backup_path);
     try db.removeFolder(4);
     try std.testing.expectEqual(@as(c_int, 0), try db.countForFolder(4));
+    // Warm the read-only lexical reader while the folder is absent; restoreFrom
+    // must close it and bump connection_serial so restored rows are visible.
+    var check_hits: [4]main_c.WSResult = undefined;
+    try std.testing.expectEqual(@as(usize, 0), try search.search(allocator, "backup", 4, &check_hits, check_hits.len));
     try db.backup.restoreFrom(backup_path);
     try std.testing.expectEqual(@as(c_int, 1), try db.countForFolder(4));
+    try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "backup", 4, &check_hits, check_hits.len));
     var restored_claim = std.mem.zeroes(main_c.WSWaveformWorkClaim);
     restored_claim.struct_size = @sizeOf(main_c.WSWaveformWorkClaim);
     try std.testing.expectEqual(@as(c_int, 1), main_c.ws_waveform_work_claim_v2(&restored_claim));
@@ -1559,7 +1564,7 @@ test "subtree rescans publish changes below their directories and retain the res
     try std.testing.expect(try db.inspectFile("B/three.wav") == null);
     try std.testing.expectEqual(edited.id, (try db.inspectFile("b/three.wav")).?.id);
 
-    for ([_][]const u8{ "", "/a", "a/", "a/../b", "./a", "a//b" }) |invalid| {
+    for ([_][]const u8{ "", "/a", "a/", "a/../b", "./a", "a//b", "a\\b", "C:a" }) |invalid| {
         try std.testing.expectError(error.InvalidSubtree, search.normalizeSubtrees(allocator, &.{invalid}));
     }
 }

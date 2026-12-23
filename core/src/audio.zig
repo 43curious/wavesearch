@@ -21,17 +21,6 @@ pub fn appendMetadataTextIo(allocator: std.mem.Allocator, out: *std.ArrayList(u8
     return appendMetadataTextIoSparse(allocator, out, io, path, @import("wav_metadata.zig").NORMAL_BUDGET);
 }
 
-pub fn appendMetadataTextIoLimit(allocator: std.mem.Allocator, out: *std.ArrayList(u8), io: std.Io, path: []const u8, max_read: usize) !void {
-    const ext = std.fs.path.extension(path);
-    if (!std.ascii.eqlIgnoreCase(ext, ".wav")) return;
-
-    var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
-    defer file.close(io);
-
-    const stat = try file.stat(io);
-    return appendMetadataTextFromFileLimit(allocator, out, .{ .handle = &file, .io = io, .size = stat.size }, max_read);
-}
-
 /// Legacy prefix-reader reference for comparisons and byte-parser fuzzing.
 /// Production discovery uses the bounded sparse parser in wav_metadata.zig.
 pub fn appendMetadataTextFromFileLimit(allocator: std.mem.Allocator, out: *std.ArrayList(u8), reader: audio_file.Reader, max_read: usize) !void {
@@ -129,36 +118,6 @@ pub fn durationMsFromFile(reader: audio_file.Reader, path: []const u8) !i32 {
     return clap_audio.durationMsFromFile(reader);
 }
 
-fn durationMsFromWavBytes(data: []const u8) !i32 {
-    if (data.len < 44) return error.TooShort;
-    if (!std.mem.eql(u8, data[0..4], "RIFF")) return error.NotWav;
-    if (!std.mem.eql(u8, data[8..12], "WAVE")) return error.NotWav;
-
-    var byte_rate: u32 = 0;
-    var data_size: u32 = 0;
-    var pos: usize = 12;
-
-    while (pos + 8 <= data.len) {
-        const chunk_id = data[pos .. pos + 4];
-        const chunk_size = std.mem.readInt(u32, data[pos + 4 .. pos + 8][0..4], .little);
-        pos += 8;
-
-        if (std.mem.eql(u8, chunk_id, "fmt ")) {
-            if (pos + 16 > data.len) break;
-            byte_rate = std.mem.readInt(u32, data[pos + 8 .. pos + 12][0..4], .little);
-        } else if (std.mem.eql(u8, chunk_id, "data")) {
-            data_size = chunk_size;
-            break;
-        }
-
-        pos += chunk_size + (chunk_size & 1);
-    }
-
-    if (byte_rate == 0 or data_size == 0) return 0;
-    const ms = (@as(u64, data_size) * 1000) / @as(u64, byte_rate);
-    return @intCast(@min(ms, @as(u64, @intCast(std.math.maxInt(i32)))));
-}
-
 fn waveformFromWav(path: []const u8, out: [*]f32, num_points: usize) !void {
     const samples = try clap_audio.decodeFingerprintFile(std.heap.c_allocator, sync.blockingIo(), path);
     defer std.heap.c_allocator.free(samples);
@@ -173,114 +132,6 @@ fn waveformFromWav(path: []const u8, out: [*]f32, num_points: usize) !void {
         for (samples[first..end]) |sample| energy += @as(f64, sample) * sample;
         out[point] = @floatCast(@sqrt(energy / @as(f64, @floatFromInt(end - first))));
     }
-}
-
-// Retained temporarily as a parser reference while all callers use the shared,
-// validated decoder above.
-fn legacyWaveformFromWav(path: []const u8, out: [*]f32, num_points: usize) !void {
-    const io = sync.blockingIo();
-
-    var file = try std.Io.Dir.openFileAbsolute(io, path, .{});
-    defer file.close(io);
-
-    const file_size = (try file.stat(io)).size;
-    if (file_size < 44) return error.TooShort;
-
-    // Only the RIFF headers are buffered. Sample data is streamed below in
-    // bounded blocks, so long recordings cannot allocate hundreds of MiB.
-    const MAX_HEADER_READ: usize = 2 * 1024 * 1024;
-    const read_size: usize = @intCast(@min(file_size, MAX_HEADER_READ));
-    const data = try std.heap.c_allocator.alloc(u8, read_size);
-    defer std.heap.c_allocator.free(data);
-
-    const bytes_read = try file.readPositionalAll(io, data, 0);
-    if (bytes_read < 44) return error.TooShort;
-
-    if (!std.mem.eql(u8, data[0..4], "RIFF")) return error.NotWav;
-    if (!std.mem.eql(u8, data[8..12], "WAVE")) return error.NotWav;
-
-    var bits_per_sample: u16 = 0;
-    var num_channels: u16 = 1;
-    var data_start: usize = 0;
-    var data_size: usize = 0;
-    var pos: usize = 12;
-
-    while (pos + 8 <= bytes_read) {
-        const chunk_id = data[pos .. pos + 4];
-        const chunk_size = std.mem.readInt(u32, data[pos + 4 .. pos + 8][0..4], .little);
-        pos += 8;
-
-        if (std.mem.eql(u8, chunk_id, "fmt ")) {
-            if (pos + 16 > bytes_read) break;
-            num_channels = std.mem.readInt(u16, data[pos + 2 .. pos + 4][0..2], .little);
-            bits_per_sample = std.mem.readInt(u16, data[pos + 14 .. pos + 16][0..2], .little);
-        } else if (std.mem.eql(u8, chunk_id, "data")) {
-            data_start = pos;
-            data_size = @intCast(@min(@as(u64, chunk_size), file_size -| pos));
-            break;
-        }
-
-        pos += chunk_size + (chunk_size & 1);
-    }
-
-    if (data_start == 0 or bits_per_sample == 0 or num_channels == 0) return error.BadFormat;
-
-    const bytes_per_sample = bits_per_sample / 8;
-    if (bytes_per_sample == 0) return error.BadFormat;
-
-    const bytes_per_frame = @as(usize, bytes_per_sample) * @as(usize, num_channels);
-    if (bytes_per_frame == 0) return error.BadFormat;
-
-    const total_frames = data_size / bytes_per_frame;
-    if (total_frames == 0) return error.NoSamples;
-
-    const frames_per_point = @as(f64, @floatFromInt(total_frames)) / @as(f64, @floatFromInt(num_points));
-
-    var rms_acc: f64 = 0;
-    var rms_count: u64 = 0;
-    var point_idx: usize = 0;
-
-    const block_frames = @max(@as(usize, 1), (64 * 1024) / bytes_per_frame);
-    const block = try std.heap.c_allocator.alloc(u8, block_frames * bytes_per_frame);
-    defer std.heap.c_allocator.free(block);
-    var first_frame: usize = 0;
-    while (first_frame < total_frames and point_idx < num_points) {
-        const wanted_frames = @min(block_frames, total_frames - first_frame);
-        const wanted_bytes = wanted_frames * bytes_per_frame;
-        const got = try file.readPositionalAll(io, block[0..wanted_bytes], data_start + first_frame * bytes_per_frame);
-        const got_frames = got / bytes_per_frame;
-        if (got_frames == 0) break;
-        for (0..got_frames) |local_frame| {
-            const frame = first_frame + local_frame;
-            const frame_offset = local_frame * bytes_per_frame;
-            const s = block[frame_offset .. frame_offset + bytes_per_sample];
-            const sample: f32 = switch (bits_per_sample) {
-                8 => (@as(f32, @floatFromInt(s[0])) - 128.0) / 128.0,
-                16 => @as(f32, @floatFromInt(std.mem.readInt(i16, s[0..2], .little))) / 32768.0,
-                24 => blk: {
-                    const raw = @as(i32, s[0]) | (@as(i32, s[1]) << 8) | (@as(i32, s[2]) << 16);
-                    const value: i32 = if (raw & 0x800000 != 0) raw | @as(i32, @bitCast(@as(u32, 0xFF000000))) else raw;
-                    break :blk @as(f32, @floatFromInt(value)) / 8388608.0;
-                },
-                32 => @as(f32, @floatFromInt(std.mem.readInt(i32, s[0..4], .little))) / 2147483648.0,
-                else => 0.0,
-            };
-            rms_acc += @as(f64, sample) * @as(f64, sample);
-            rms_count += 1;
-            const next_boundary = @as(f64, @floatFromInt(point_idx + 1)) * frames_per_point;
-            if (@as(f64, @floatFromInt(frame + 1)) >= next_boundary) {
-                out[point_idx] = if (rms_count > 0) @floatCast(std.math.sqrt(rms_acc / @as(f64, @floatFromInt(rms_count)))) else 0.0;
-                point_idx += 1;
-                rms_acc = 0;
-                rms_count = 0;
-                if (point_idx == num_points) break;
-            }
-        }
-        first_frame += got_frames;
-        if (got < wanted_bytes) break;
-    }
-
-    while (point_idx < num_points) : (point_idx += 1) out[point_idx] = 0;
 }
 
 fn placeholderWaveform(out: [*]f32, num_points: usize) void {

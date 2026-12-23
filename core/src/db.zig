@@ -231,18 +231,6 @@ pub const FileInfo = struct {
     hash_algorithm: file_identity.Algorithm,
 };
 
-pub const ExistingFile = struct {
-    relative_path: []u8,
-    file_size: i64,
-    mtime_ns: i64,
-    content_hash: i64,
-};
-
-pub fn freeFolderManifest(allocator: std.mem.Allocator, manifest: []ExistingFile) void {
-    for (manifest) |file| allocator.free(file.relative_path);
-    allocator.free(manifest);
-}
-
 pub fn open(_: std.mem.Allocator, path: []const u8) !void {
     index_connection_mutex.lock();
     defer index_connection_mutex.unlock();
@@ -265,8 +253,7 @@ pub fn open(_: std.mem.Allocator, path: []const u8) !void {
     db_handle = handle;
     c.sqlite3_progress_handler(handle, 1000, queryProgress, null);
     db_path_owned = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
-    const next_serial = connection_serial +% 1;
-    @atomicStore(u64, &connection_serial, if (next_serial == 0) 1 else next_serial, .release);
+    bumpConnectionSerialLocked();
     errdefer closeLocked();
     try registerVectorFunctions(handle.?);
 
@@ -289,7 +276,12 @@ pub fn close() void {
     closeLocked();
 }
 
-fn closeLexicalReader() void {
+pub fn bumpConnectionSerialLocked() void {
+    const next_serial = connection_serial +% 1;
+    @atomicStore(u64, &connection_serial, if (next_serial == 0) 1 else next_serial, .release);
+}
+
+pub fn closeLexicalReader() void {
     lexical_reader_mutex.lock();
     defer lexical_reader_mutex.unlock();
     if (lexical_reader) |reader| {
@@ -297,6 +289,45 @@ fn closeLexicalReader() void {
         lexical_reader = null;
         lexical_reader_serial = 0;
     }
+}
+
+pub fn openSecondaryConnection(
+    path: [:0]const u8,
+    open_flags: c_int,
+    pragmas: [*:0]const u8,
+    install_progress: bool,
+) !*c.sqlite3 {
+    var opened: ?*c.sqlite3 = null;
+    if (c.sqlite3_open_v2(path.ptr, &opened, open_flags | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
+        if (opened) |h| _ = c.sqlite3_close_v2(h);
+        return error.DbOpenFailed;
+    }
+    const handle = opened orelse return error.DbOpenFailed;
+    errdefer _ = c.sqlite3_close_v2(handle);
+    try registerVectorFunctions(handle);
+    if (c.sqlite3_busy_timeout(handle, 5000) != c.SQLITE_OK) return error.PragmaFailed;
+    if (c.sqlite3_exec(handle, pragmas, null, null, null) != c.SQLITE_OK) return error.PragmaFailed;
+    if (install_progress) c.sqlite3_progress_handler(handle, 1000, queryProgress, null);
+    return handle;
+}
+
+/// Formats `prefix + "?,?,...)"` as a NUL-terminated SQL statement into `buf`.
+pub fn formatInClause(buf: []u8, prefix: []const u8, count: usize) [:0]const u8 {
+    var pos: usize = 0;
+    @memcpy(buf[pos..][0..prefix.len], prefix);
+    pos += prefix.len;
+    for (0..count) |i| {
+        if (i > 0) {
+            buf[pos] = ',';
+            pos += 1;
+        }
+        buf[pos] = '?';
+        pos += 1;
+    }
+    buf[pos] = ')';
+    pos += 1;
+    buf[pos] = 0;
+    return buf[0..pos :0];
 }
 
 pub const LexicalReader = struct {
@@ -349,21 +380,12 @@ pub const LexicalReader = struct {
             lexical_reader = null;
             lexical_reader_serial = 0;
         }
-        var opened: ?*c.sqlite3 = null;
-        if (c.sqlite3_open_v2(snapshot.path.ptr, &opened, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
-            if (opened) |h| _ = c.sqlite3_close_v2(h);
-            return error.DbOpenFailed;
-        }
-        const reader = opened orelse return error.DbOpenFailed;
-        errdefer {
-            _ = c.sqlite3_close_v2(reader);
-            lexical_reader = null;
-            lexical_reader_serial = 0;
-        }
-        try registerVectorFunctions(reader);
-        c.sqlite3_progress_handler(reader, 1000, queryProgress, null);
-        if (c.sqlite3_busy_timeout(reader, 5000) != c.SQLITE_OK) return error.PragmaFailed;
-        if (c.sqlite3_exec(reader, "PRAGMA query_only=ON; PRAGMA cache_size=-16384;", null, null, null) != c.SQLITE_OK) return error.PragmaFailed;
+        const reader = try openSecondaryConnection(
+            snapshot.path,
+            c.SQLITE_OPEN_READONLY,
+            "PRAGMA query_only=ON; PRAGMA cache_size=-16384;",
+            true,
+        );
         lexical_reader = reader;
         lexical_reader_serial = snapshot.serial;
         return .{ .handle = reader, .uses_main_lock = false };
@@ -603,7 +625,7 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
             _ = c.sqlite3_clear_bindings(check_stmt);
             try bindInt(check_stmt, 1, hit.file_id);
             if (c.sqlite3_step(check_stmt) != c.SQLITE_ROW) continue;
-            if (!filter.text.matches(columnTextSlice(check_stmt, 0), columnTextSlice(check_stmt, 1), columnTextSlice(check_stmt, 2))) continue;
+            if (!filter.text.matches(columnSlice(check_stmt, 0), columnSlice(check_stmt, 1), columnSlice(check_stmt, 2))) continue;
         }
         if (hits.items.len < limit) {
             hits.appendAssumeCapacity(hit);
@@ -636,22 +658,8 @@ fn hydrateLexicalHits(allocator: std.mem.Allocator, handle: *c.sqlite3, hits: []
         const batch = hits[offset..@min(offset + CHUNK, hits.len)];
         @memset(chunk_present[0..batch.len], false);
         var query_buf: [512]u8 = undefined;
-        var pos: usize = 0;
-        const prefix = "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE id IN (";
-        @memcpy(query_buf[pos..][0..prefix.len], prefix);
-        pos += prefix.len;
-        for (0..batch.len) |i| {
-            if (i > 0) {
-                query_buf[pos] = ',';
-                pos += 1;
-            }
-            query_buf[pos] = '?';
-            pos += 1;
-        }
-        query_buf[pos] = ')';
-        pos += 1;
-        query_buf[pos] = 0;
-        const hydrate = try prepareOn(handle, query_buf[0..pos :0]);
+        const sql = formatInClause(&query_buf, "SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE id IN (", batch.len);
+        const hydrate = try prepareOn(handle, sql);
         defer _ = c.sqlite3_finalize(hydrate);
         for (batch, 0..) |hit, i| try bindInt(hydrate, @intCast(i + 1), hit.file_id);
         while (true) {
@@ -777,34 +785,6 @@ pub fn listFolderPage(allocator: std.mem.Allocator, folder_id: i32, after_name: 
     return collectCandidates(allocator, stmt, limit);
 }
 
-pub fn folderManifest(allocator: std.mem.Allocator, folder_id: i32) ![]ExistingFile {
-    lock();
-    defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT relative_path,file_size,mtime_ns,content_hash FROM files WHERE folder_id=?");
-    defer _ = c.sqlite3_finalize(stmt);
-    try bindInt(stmt, 1, folder_id);
-
-    var files: std.ArrayList(ExistingFile) = .empty;
-    errdefer {
-        for (files.items) |file| allocator.free(file.relative_path);
-        files.deinit(allocator);
-    }
-    while (true) {
-        const rc = c.sqlite3_step(stmt);
-        if (rc == c.SQLITE_DONE) break;
-        if (rc != c.SQLITE_ROW) return error.StepFailed;
-        const ptr = c.sqlite3_column_text(stmt, 0) orelse return error.InvalidStoredPath;
-        const len: usize = @intCast(c.sqlite3_column_bytes(stmt, 0));
-        try files.append(allocator, .{
-            .relative_path = try allocator.dupe(u8, ptr[0..len]),
-            .file_size = c.sqlite3_column_int64(stmt, 1),
-            .mtime_ns = c.sqlite3_column_int64(stmt, 2),
-            .content_hash = c.sqlite3_column_int64(stmt, 3),
-        });
-    }
-    return files.toOwnedSlice(allocator);
-}
-
 fn collectCandidates(allocator: std.mem.Allocator, stmt: *c.sqlite3_stmt, limit: usize) ![]Candidate {
     return collectFilteredCandidates(allocator, stmt, .{}, limit);
 }
@@ -818,16 +798,10 @@ fn collectFilteredCandidates(allocator: std.mem.Allocator, stmt: *c.sqlite3_stmt
         const rc = c.sqlite3_step(stmt);
         if (rc == c.SQLITE_DONE) break;
         if (rc != c.SQLITE_ROW) return error.StepFailed;
-        if (check_text and !text_filter.matches(columnTextSlice(stmt, 3), columnTextSlice(stmt, 2), columnTextSlice(stmt, 6))) continue;
+        if (check_text and !text_filter.matches(columnSlice(stmt, 3), columnSlice(stmt, 2), columnSlice(stmt, 6))) continue;
         try rows.append(allocator, try candidateAt(stmt));
     }
     return rows.toOwnedSlice(allocator);
-}
-
-pub fn columnTextSlice(stmt: *c.sqlite3_stmt, column: c_int) []const u8 {
-    const ptr = c.sqlite3_column_text(stmt, column) orelse return "";
-    const len: usize = @intCast(c.sqlite3_column_bytes(stmt, column));
-    return ptr[0..len];
 }
 
 fn candidateAt(stmt: *c.sqlite3_stmt) !Candidate {
@@ -1135,17 +1109,12 @@ const VerificationConnection = struct {
             break :blk .{ .path = try std.heap.c_allocator.dupeSentinel(u8, db_path_owned.?, 0), .serial = connection_serial };
         };
         defer std.heap.c_allocator.free(identity.path);
-        var opened: ?*c.sqlite3 = null;
-        if (c.sqlite3_open_v2(identity.path.ptr, &opened, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
-            if (opened) |handle| _ = c.sqlite3_close_v2(handle);
-            return error.DbOpenFailed;
-        }
-        const h = opened orelse return error.DbOpenFailed;
-        errdefer _ = c.sqlite3_close_v2(h);
-        try registerVectorFunctions(h);
-        if (c.sqlite3_busy_timeout(h, 5000) != c.SQLITE_OK) return error.PragmaFailed;
-        try execOn(h, "PRAGMA query_only=ON; PRAGMA cache_size=-2048; BEGIN DEFERRED;");
-        c.sqlite3_progress_handler(h, 1000, queryProgress, null);
+        const h = try openSecondaryConnection(
+            identity.path,
+            c.SQLITE_OPEN_READONLY,
+            "PRAGMA query_only=ON; PRAGMA cache_size=-2048; BEGIN DEFERRED;",
+            true,
+        );
         return .{ .handle = h, .serial = identity.serial };
     }
 

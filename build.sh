@@ -19,9 +19,11 @@ echo "▶ Checking for SQLite amalgamation..."
 if [ ! -f "core/vendor/sqlite3.c" ]; then
     echo "  Downloading SQLite amalgamation..."
     mkdir -p core/vendor
-    curl -L "https://www.sqlite.org/2024/sqlite-amalgamation-3450200.zip" -o /tmp/sqlite.zip
-    unzip -j /tmp/sqlite.zip "*/sqlite3.c" "*/sqlite3.h" -d core/vendor
-    rm /tmp/sqlite.zip
+    SQLITE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/wavesearch-sqlite.XXXXXX")"
+    trap 'rm -rf "$SQLITE_TMP"' EXIT
+    curl -fsSL --proto '=https' --tlsv1.2 "https://www.sqlite.org/2024/sqlite-amalgamation-3450200.zip" -o "$SQLITE_TMP/sqlite.zip"
+    unzip -j "$SQLITE_TMP/sqlite.zip" "*/sqlite3.c" "*/sqlite3.h" -d core/vendor
+    rm -rf "$SQLITE_TMP"
     echo "  ✓ SQLite ready"
 else
     echo "  ✓ SQLite already present"

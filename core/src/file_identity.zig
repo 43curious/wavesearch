@@ -110,9 +110,7 @@ pub const Source = struct {
 
     pub fn confirm(self: *Source) !void {
         try query_cancel.check();
-        const path_stat = try std.Io.Dir.cwd().statFile(self.io, self.path, .{});
-        const after = try self.file.stat(self.io);
-        if (path_stat.inode != self.stat.inode or path_stat.size != self.stat.size or path_stat.mtime.nanoseconds != self.stat.mtime.nanoseconds or path_stat.ctime.nanoseconds != self.stat.ctime.nanoseconds or after.size != self.stat.size or after.mtime.nanoseconds != self.stat.mtime.nanoseconds or after.ctime.nanoseconds != self.stat.ctime.nanoseconds) return error.StaleContentIdentity;
+        verifyStatUnchanged(self.io, self.path, self.file, self.stat) catch return error.StaleContentIdentity;
         try query_cancel.check();
     }
 
@@ -141,3 +139,19 @@ pub const Source = struct {
         return equal;
     }
 };
+
+/// Fails unless both `path` and the already-open `file` still match `expected`.
+pub fn verifyStatUnchanged(io: std.Io, path: []const u8, file: std.Io.File, expected: std.Io.File.Stat) !void {
+    const current = try std.Io.Dir.cwd().statFile(io, path, .{});
+    const after = try file.stat(io);
+    if (current.inode != expected.inode or
+        current.size != expected.size or
+        current.mtime.nanoseconds != expected.mtime.nanoseconds or
+        current.ctime.nanoseconds != expected.ctime.nanoseconds or
+        after.size != expected.size or
+        after.mtime.nanoseconds != expected.mtime.nanoseconds or
+        after.ctime.nanoseconds != expected.ctime.nanoseconds)
+    {
+        return error.FileChangedDuringScan;
+    }
+}

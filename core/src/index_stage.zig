@@ -41,16 +41,12 @@ const IndexConnection = struct {
             break :blk .{ .path = try std.heap.c_allocator.dupeSentinel(u8, db.db_path_owned.?, 0), .serial = db.connection_serial };
         };
         defer std.heap.c_allocator.free(identity.path);
-        var opened: ?*c.sqlite3 = null;
-        if (c.sqlite3_open_v2(identity.path.ptr, &opened, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
-            if (opened) |h| _ = c.sqlite3_close_v2(h);
-            return error.DbOpenFailed;
-        }
-        const h = opened orelse return error.DbOpenFailed;
-        errdefer _ = c.sqlite3_close_v2(h);
-        try registerVectorFunctions(h);
-        if (c.sqlite3_busy_timeout(h, 5000) != c.SQLITE_OK) return error.PragmaFailed;
-        try execOn(h, "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-8192; PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;");
+        const h = try db.openSecondaryConnection(
+            identity.path,
+            c.SQLITE_OPEN_READWRITE,
+            "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-8192; PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;",
+            false,
+        );
         return .{ .handle = h, .serial = identity.serial };
     }
 

@@ -865,42 +865,42 @@ pub fn serialize(result: *const Result, tier: u32, output: []u8) !usize {
     const required = try serializedSize(result, tier);
     if (output.len < required) return error.BufferTooSmall;
     const level = try tierLevel(result, tier);
-    writeU32(output, 0, WVT3_MAGIC);
-    writeU32(output, 4, WVT3_FORMAT_VERSION);
-    writeU32(output, 8, CODEC_VERSION);
-    writeU32(output, 12, tier);
-    writeU32(output, 16, ANALYZER_VERSION);
-    writeI64(output, 20, result.source_file_size);
-    writeI64(output, 28, result.source_mtime_ns);
-    writeI64(output, 36, result.source_content_hash);
-    writeF64(output, 44, result.sample_rate);
-    writeI64(output, 52, @intCast(result.frame_count));
-    writeU32(output, 60, result.source_channel_count);
-    writeU32(output, 64, @intCast(level.bucket_count));
-    writeU32(output, 68, result.rendered_channel_count);
-    writeF64(output, 72, result.integrated_lufs orelse std.math.nan(f64));
-    writeF64(output, 80, result.sample_peak_dbfs orelse std.math.nan(f64));
+    writeLe(u32, output, 0, WVT3_MAGIC);
+    writeLe(u32, output, 4, WVT3_FORMAT_VERSION);
+    writeLe(u32, output, 8, CODEC_VERSION);
+    writeLe(u32, output, 12, tier);
+    writeLe(u32, output, 16, ANALYZER_VERSION);
+    writeLe(i64, output, 20, result.source_file_size);
+    writeLe(i64, output, 28, result.source_mtime_ns);
+    writeLe(i64, output, 36, result.source_content_hash);
+    writeLe(f64, output, 44, result.sample_rate);
+    writeLe(i64, output, 52, @intCast(result.frame_count));
+    writeLe(u32, output, 60, result.source_channel_count);
+    writeLe(u32, output, 64, @intCast(level.bucket_count));
+    writeLe(u32, output, 68, result.rendered_channel_count);
+    writeLe(f64, output, 72, result.integrated_lufs orelse std.math.nan(f64));
+    writeLe(f64, output, 80, result.sample_peak_dbfs orelse std.math.nan(f64));
     @memcpy(output[WVT3_HEADER_BYTES .. WVT3_HEADER_BYTES + level.codes.len], std.mem.sliceAsBytes(level.codes));
     const checksum = checksum64(output[0 .. required - WVT3_CHECKSUM_BYTES]);
-    writeU64(output, required - WVT3_CHECKSUM_BYTES, checksum);
+    writeLe(u64, output, required - WVT3_CHECKSUM_BYTES, checksum);
     return required;
 }
 
 pub fn deserialize(allocator: std.mem.Allocator, bytes: []const u8) !*Result {
     if (bytes.len < WVT3_HEADER_BYTES + WVT3_CHECKSUM_BYTES or bytes.len > MAX_WVT3_BYTES) return error.CorruptWvt3;
-    const stored_checksum = readU64(bytes, bytes.len - WVT3_CHECKSUM_BYTES) catch return error.CorruptWvt3;
+    const stored_checksum = readLe(u64, bytes, bytes.len - WVT3_CHECKSUM_BYTES) catch return error.CorruptWvt3;
     if (stored_checksum != checksum64(bytes[0 .. bytes.len - WVT3_CHECKSUM_BYTES])) return error.CorruptWvt3;
-    if ((readU32(bytes, 0) catch return error.CorruptWvt3) != WVT3_MAGIC or (readU32(bytes, 4) catch return error.CorruptWvt3) != WVT3_FORMAT_VERSION or (readU32(bytes, 8) catch return error.CorruptWvt3) != CODEC_VERSION or (readU32(bytes, 16) catch return error.CorruptWvt3) != ANALYZER_VERSION) return error.CorruptWvt3;
-    const tier = readU32(bytes, 12) catch return error.CorruptWvt3;
+    if ((readLe(u32, bytes, 0) catch return error.CorruptWvt3) != WVT3_MAGIC or (readLe(u32, bytes, 4) catch return error.CorruptWvt3) != WVT3_FORMAT_VERSION or (readLe(u32, bytes, 8) catch return error.CorruptWvt3) != CODEC_VERSION or (readLe(u32, bytes, 16) catch return error.CorruptWvt3) != ANALYZER_VERSION) return error.CorruptWvt3;
+    const tier = readLe(u32, bytes, 12) catch return error.CorruptWvt3;
     if (tier != TIER_UNIVERSAL and tier != TIER_DETAILED) return error.CorruptWvt3;
-    const source_file_size = readI64(bytes, 20) catch return error.CorruptWvt3;
-    const source_mtime_ns = readI64(bytes, 28) catch return error.CorruptWvt3;
-    const source_content_hash = readI64(bytes, 36) catch return error.CorruptWvt3;
-    const sample_rate = readF64(bytes, 44) catch return error.CorruptWvt3;
-    const frame_count_i = readI64(bytes, 52) catch return error.CorruptWvt3;
-    const source_channels = readU32(bytes, 60) catch return error.CorruptWvt3;
-    const buckets: usize = readU32(bytes, 64) catch return error.CorruptWvt3;
-    const rendered_channels: usize = readU32(bytes, 68) catch return error.CorruptWvt3;
+    const source_file_size = readLe(i64, bytes, 20) catch return error.CorruptWvt3;
+    const source_mtime_ns = readLe(i64, bytes, 28) catch return error.CorruptWvt3;
+    const source_content_hash = readLe(i64, bytes, 36) catch return error.CorruptWvt3;
+    const sample_rate = readLe(f64, bytes, 44) catch return error.CorruptWvt3;
+    const frame_count_i = readLe(i64, bytes, 52) catch return error.CorruptWvt3;
+    const source_channels = readLe(u32, bytes, 60) catch return error.CorruptWvt3;
+    const buckets: usize = readLe(u32, bytes, 64) catch return error.CorruptWvt3;
+    const rendered_channels: usize = readLe(u32, bytes, 68) catch return error.CorruptWvt3;
     if (source_file_size < 0 or source_mtime_ns < 0 or !std.math.isFinite(sample_rate) or sample_rate < MIN_LOUDNESS_SAMPLE_RATE or sample_rate > 768_000 or frame_count_i <= 0 or source_channels == 0 or source_channels > MAX_CHANNELS or buckets == 0 or buckets > MAX_BUCKETS or rendered_channels == 0 or rendered_channels > 2 or rendered_channels > source_channels) return error.CorruptWvt3;
     const code_count = std.math.mul(usize, buckets, rendered_channels * 2) catch return error.CorruptWvt3;
     if (bytes.len != WVT3_HEADER_BYTES + code_count + WVT3_CHECKSUM_BYTES) return error.CorruptWvt3;
@@ -925,8 +925,8 @@ pub fn deserialize(allocator: std.mem.Allocator, bytes: []const u8) !*Result {
         allocator.free(levels);
     }
     const result = try allocator.create(Result);
-    const lufs_raw = readF64(bytes, 72) catch return error.CorruptWvt3;
-    const peak_raw = readF64(bytes, 80) catch return error.CorruptWvt3;
+    const lufs_raw = readLe(f64, bytes, 72) catch return error.CorruptWvt3;
+    const peak_raw = readLe(f64, bytes, 80) catch return error.CorruptWvt3;
     var flags: u32 = RESULT_LOUDNESS_COMPLETE | RESULT_UNIVERSAL_AVAILABLE;
     if (tier == TIER_DETAILED) flags |= RESULT_DETAILED_AVAILABLE;
     if (std.math.isFinite(lufs_raw)) flags |= RESULT_LUFS_VALID;
@@ -958,32 +958,15 @@ pub fn checksum64(bytes: []const u8) u64 {
     return hash;
 }
 
-fn writeU32(bytes: []u8, offset: usize, value: u32) void {
-    std.mem.writeInt(u32, bytes[offset..][0..4], value, .little);
+fn writeLe(comptime T: type, bytes: []u8, offset: usize, value: T) void {
+    const Int = if (T == f64) u64 else T;
+    std.mem.writeInt(Int, bytes[offset..][0..@sizeOf(T)], @bitCast(value), .little);
 }
-fn writeU64(bytes: []u8, offset: usize, value: u64) void {
-    std.mem.writeInt(u64, bytes[offset..][0..8], value, .little);
-}
-fn writeI64(bytes: []u8, offset: usize, value: i64) void {
-    std.mem.writeInt(i64, bytes[offset..][0..8], value, .little);
-}
-fn writeF64(bytes: []u8, offset: usize, value: f64) void {
-    writeU64(bytes, offset, @bitCast(value));
-}
-fn readU32(bytes: []const u8, offset: usize) !u32 {
-    if (offset > bytes.len or bytes.len - offset < 4) return error.CorruptWvt3;
-    return std.mem.readInt(u32, bytes[offset..][0..4], .little);
-}
-fn readU64(bytes: []const u8, offset: usize) !u64 {
-    if (offset > bytes.len or bytes.len - offset < 8) return error.CorruptWvt3;
-    return std.mem.readInt(u64, bytes[offset..][0..8], .little);
-}
-fn readI64(bytes: []const u8, offset: usize) !i64 {
-    if (offset > bytes.len or bytes.len - offset < 8) return error.CorruptWvt3;
-    return std.mem.readInt(i64, bytes[offset..][0..8], .little);
-}
-fn readF64(bytes: []const u8, offset: usize) !f64 {
-    return @bitCast(try readU64(bytes, offset));
+
+fn readLe(comptime T: type, bytes: []const u8, offset: usize) !T {
+    const Int = if (T == f64) u64 else T;
+    if (offset > bytes.len or bytes.len - offset < @sizeOf(T)) return error.CorruptWvt3;
+    return @bitCast(std.mem.readInt(Int, bytes[offset..][0..@sizeOf(T)], .little));
 }
 
 fn testConfig(frames: u64, channels: u32, purpose: u32, loudness: bool) types.WSWaveformAnalyzerConfig {

@@ -9,7 +9,8 @@ const RUNS: usize = 30;
 
 pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.c_allocator;
-    var args = std.process.Args.Iterator.init(init.minimal.args);
+    var args = try std.process.Args.Iterator.initAllocator(init.minimal.args, allocator);
+    defer args.deinit();
     _ = args.skip();
     const count = if (args.next()) |raw| try std.fmt.parseInt(usize, raw, 10) else 1_000_000;
     const path = args.next() orelse "../.perf/library.sqlite";
@@ -130,8 +131,29 @@ fn seconds(ns: anytype) f64 {
     return @as(f64, @floatFromInt(ns)) / 1_000_000_000.0;
 }
 
+const WinProcessMemoryCounters = extern struct {
+    cb: u32,
+    page_fault_count: u32,
+    peak_working_set_size: usize,
+    working_set_size: usize,
+    quota_peak_paged_pool_usage: usize,
+    quota_paged_pool_usage: usize,
+    quota_peak_non_paged_pool_usage: usize,
+    quota_non_paged_pool_usage: usize,
+    pagefile_usage: usize,
+    peak_pagefile_usage: usize,
+};
+
+extern "kernel32" fn GetCurrentProcess() callconv(.winapi) *anyopaque;
+extern "kernel32" fn K32GetProcessMemoryInfo(process: *anyopaque, counters: *WinProcessMemoryCounters, cb: u32) callconv(.winapi) i32;
+
 pub fn peakRssBytes() u64 {
-    if (builtin.os.tag == .windows) return 0;
+    if (builtin.os.tag == .windows) {
+        var counters = std.mem.zeroes(WinProcessMemoryCounters);
+        counters.cb = @sizeOf(WinProcessMemoryCounters);
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, counters.cb) == 0) return 0;
+        return @intCast(counters.peak_working_set_size);
+    }
     // Zig's libc binding avoids translated anonymous unions in glibc rusage.
     var usage: std.c.rusage = undefined;
     if (std.c.getrusage(std.c.rusage.SELF, &usage) != 0) return 0;

@@ -464,21 +464,12 @@ fn semanticReaderLocked(path: [:0]const u8, serial: u64) !*c.sqlite3 {
         semantic_reader_serial = 0;
     }
 
-    var opened: ?*c.sqlite3 = null;
-    if (c.sqlite3_open_v2(path.ptr, &opened, c.SQLITE_OPEN_READONLY | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) {
-        if (opened) |handle| _ = c.sqlite3_close_v2(handle);
-        return error.DbOpenFailed;
-    }
-    const reader = opened orelse return error.DbOpenFailed;
-    errdefer {
-        _ = c.sqlite3_close_v2(reader);
-        semantic_reader = null;
-        semantic_reader_serial = 0;
-    }
-    try db.registerVectorFunctions(reader);
-    c.sqlite3_progress_handler(reader, 1000, db.queryProgress, null);
-    if (c.sqlite3_busy_timeout(reader, 5000) != c.SQLITE_OK) return error.PragmaFailed;
-    if (c.sqlite3_exec(reader, "PRAGMA query_only=ON; PRAGMA cache_size=-16384;", null, null, null) != c.SQLITE_OK) return error.PragmaFailed;
+    const reader = try db.openSecondaryConnection(
+        path,
+        c.SQLITE_OPEN_READONLY,
+        "PRAGMA query_only=ON; PRAGMA cache_size=-16384;",
+        true,
+    );
     semantic_reader = reader;
     semantic_reader_serial = serial;
     return reader;
@@ -586,7 +577,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
         try query_cancel.check();
         if (rc == c.SQLITE_DONE) break;
         if (rc != c.SQLITE_ROW) return error.StepFailed;
-        if (has_text_filter and !filter.text.matches(db.columnTextSlice(stmt, 3), db.columnTextSlice(stmt, 4), db.columnTextSlice(stmt, 5))) continue;
+        if (has_text_filter and !filter.text.matches(db.columnSlice(stmt, 3), db.columnSlice(stmt, 4), db.columnSlice(stmt, 5))) continue;
         const raw_id = c.sqlite3_column_int64(stmt, 0);
         if (raw_id <= 0 or raw_id > std.math.maxInt(i32)) return error.ResultIdOverflow;
         const blob = c.sqlite3_column_blob(stmt, 1) orelse return error.InvalidStoredVector;
@@ -619,7 +610,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
                 try query_cancel.check();
                 if (rc == c.SQLITE_DONE) break;
                 if (rc != c.SQLITE_ROW) return error.StepFailed;
-                if (has_text_filter and !filter.text.matches(db.columnTextSlice(stmt, 3), db.columnTextSlice(stmt, 4), db.columnTextSlice(stmt, 5))) continue;
+                if (has_text_filter and !filter.text.matches(db.columnSlice(stmt, 3), db.columnSlice(stmt, 4), db.columnSlice(stmt, 5))) continue;
                 refinement_scanned += 1;
                 const blob = c.sqlite3_column_blob(stmt, 1) orelse return error.InvalidStoredVector;
                 const length: usize = @intCast(c.sqlite3_column_bytes(stmt, 1));

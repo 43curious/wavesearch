@@ -341,7 +341,7 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
                 // Only deterministic file/codec defects are terminal. Runtime,
                 // memory, I/O, and model failures remain pending and abort this
                 // pass so a later call can retry them.
-                if (!isTerminalDecodeError(err)) return err;
+                if (!clap_audio.isTerminalDecodeError(err)) return err;
                 try db.embeddings.recordEmbeddingFailureForModel(provider.model_id, file.id, file.source_content_hash, "decode", @errorName(err));
                 result.failed += 1;
                 continue;
@@ -357,40 +357,6 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         }
     }
     return result;
-}
-
-fn isTerminalDecodeError(err: anyerror) bool {
-    return switch (err) {
-        error.FileTooLarge,
-        error.TruncatedWav,
-        error.NotWav,
-        error.MalformedRiff,
-        error.MalformedChunk,
-        error.ChunkTooLarge,
-        error.TruncatedChunk,
-        error.DuplicateFormatChunk,
-        error.MultipleDataChunks,
-        error.MissingFormatChunk,
-        error.MissingDataChunk,
-        error.EmptyAudio,
-        error.PartialAudioFrame,
-        error.AudioTooLarge,
-        error.MalformedFormat,
-        error.UnsupportedChannelCount,
-        error.UnsupportedSampleRate,
-        error.MalformedExtensibleFormat,
-        error.UnsupportedEncoding,
-        error.UnsupportedBitDepth,
-        error.UnsupportedValidBits,
-        error.NonFiniteSample,
-        error.InvalidFrameRange,
-        error.ResamplerFailure,
-        error.TruncatedAudio,
-        error.TruncatedAiff,
-        error.MalformedAiff,
-        => true,
-        else => false,
-    };
 }
 
 test "TextCache normalizes case/whitespace and evicts least-recently-used entries" {
