@@ -34,9 +34,9 @@ nonisolated struct CLAPInstallPlan: Sendable {
             model("audio.onnx", "9533ed823c150fb13c91ecd7359aa3bff1aa6da7b44099a21ccea10c0adba2d6", 285177239),
             model("text.onnx", "069e323e309284ae9aca6587b884afcd38f943fa1cba260823f4673b18f09a26", 501450229),
             model("tokenizer.json", "2bb1a22cfbe25b8e5a232b7fc4d7fc5073923b45724a5f813b00811bb6620f66", 3558642),
-            .init(path: "runtime.tgz", url: URL(string: "https://github.com/microsoft/onnxruntime/releases/download/v1.29.0/onnxruntime-osx-arm64-1.29.0.tgz")!,
-                  sha256: "d0706fc34f315d8c88639d0a8c81f2e09e815f282cabed3493c06a054352cf92", size: nil, maximumBytes: 64 * 1024 * 1024)
-        ], runtimePath: "onnxruntime-osx-arm64-1.29.0/lib/libonnxruntime.dylib", supported: supported)
+            .init(path: "runtime.tgz", url: URL(string: "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz")!,
+                  sha256: "8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043", size: 38_721_388, maximumBytes: 64 * 1024 * 1024)
+        ], runtimePath: "onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib", supported: supported)
     }()
 }
 
@@ -112,21 +112,13 @@ nonisolated struct CLAPInstaller: Sendable {
     }
 
     private static func openRegularArtifact(_ url: URL) throws -> (FileHandle, Int64) {
-        try Task.checkCancellation()
-        let descriptor = try url.withUnsafeFileSystemRepresentation { path in
-            guard let path else { throw CocoaError(.fileReadInvalidFileName) }
-            return Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
-        }
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        // Inspect the opened target: installed runtimes can be symlinks, while
-        // a FIFO must not wait for a writer during verification or shutdown.
-        var info = Darwin.stat()
-        guard Darwin.fstat(descriptor, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard info.st_mode & S_IFMT == S_IFREG else {
+        do {
+            return try RegularFileReader.open(url)
+        } catch RegularFileReader.Error.invalidPath {
+            throw CocoaError(.fileReadInvalidFileName)
+        } catch RegularFileReader.Error.notRegularFile {
             throw CLAPInstallFailure(message: String(localized: "Artifact is not a regular file: \(url.lastPathComponent)"))
         }
-        return (file, info.st_size)
     }
 
     static func digest(_ url: URL, maximumBytes: Int64) throws -> (String, Int64) {

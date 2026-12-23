@@ -152,7 +152,7 @@ final class LibraryWatchCoordinator {
             // and at most `maxSubtrees` directories each cross to the UI actor.
             let affected = Self.affectedRoots(event, roots: watchedRoots)
             guard !affected.isEmpty else { return }
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, self.generation == generation else { return }
                 self.mark(affected)
             }

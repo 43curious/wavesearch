@@ -20,13 +20,13 @@ SOURCES=()
 for file in macos/WaveSearch/WaveSearch/*.swift; do
     [[ "$file" == */WaveSearchApp.swift ]] || SOURCES+=("$file")
 done
-swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
+swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library -swift-version 5 -default-isolation MainActor \
     -strict-concurrency=complete -warnings-as-errors \
     -emit-localized-strings -emit-localized-strings-path "$BUILD/keys" \
     -I "$CORE_HEADERS" "$CORE_LIBRARY" -framework IOKit \
     "${SOURCES[@]}" macos/WaveSearch/Tools/LocalizationCheck.swift -o "$CONTENTS/MacOS/check"
 # Include the app's scene/menu source in extraction too; it has a separate @main.
-swiftc -parse-as-library -typecheck -swift-version 5 -default-isolation MainActor \
+swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library -typecheck -swift-version 5 -default-isolation MainActor \
     -emit-localized-strings -emit-localized-strings-path "$BUILD/keys" \
     -I "$CORE_HEADERS" "${SOURCES[@]}" macos/WaveSearch/WaveSearch/WaveSearchApp.swift
 python3 scripts/check-localizations.py "$BUILD/keys"

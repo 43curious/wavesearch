@@ -32,8 +32,7 @@ final class BackgroundRefinementCoordinator {
     private var schedule = RefinementSchedule()
     private var estimator = RefinementEstimator()
     private var consecutiveMissingWaveforms = 0
-    private var acousticNoProgressFolders: Set<Int32> = []
-    private var semanticNoProgressFolders: Set<Int32> = []
+    private var noProgressFolders: [RefinementQueue: Set<Int32>] = [:]
     private var semanticLoadAttempted = false
     private var semanticProviderError: String?
     private var semanticProviderOwner: UUID?
@@ -97,7 +96,7 @@ final class BackgroundRefinementCoordinator {
         lastError = nil
         cachedSnapshot = nil
         schedule.resetDeferrals(.semantic)
-        semanticNoProgressFolders.removeAll()
+        noProgressFolders[.semantic] = []
         startWorkerIfNeeded()
     }
 
@@ -373,14 +372,8 @@ final class BackgroundRefinementCoordinator {
             return 0
         }
 
-        let claimedPath = withUnsafeBytes(of: claimed.path) {
-            String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
-        }
-        let pathCapacity = MemoryLayout.size(ofValue: claimed.path) - 1
         let (path, pathExists) = await Task.detached(priority: .background) { () -> (String, Bool) in
-            let resolved = claimedPath.utf8.count >= pathCapacity
-                ? (SearchRequest.fullPath(for: claimed.file_id) ?? claimedPath)
-                : claimedPath
+            let resolved = resolveFilePath(from: claimed.path, fileID: claimed.file_id)
             return (resolved, FileManager.default.fileExists(atPath: resolved))
         }.value
         guard isRunning, !Task.isCancelled else {
@@ -460,69 +453,80 @@ final class BackgroundRefinementCoordinator {
         return Task.isCancelled ? 0 : completed
     }
 
-    private func runAcousticStep(folderIDs: [Int32], pendingBefore: Int64) async -> Int64 {
-        guard !Task.isCancelled, let folderID = schedule.nextFolder(for: .acoustic, from: folderIDs) else { return 0 }
+    private func runIndexedRefinementStep(
+        queue: RefinementQueue,
+        folderIDs: [Int32],
+        pendingBefore: Int64,
+        failureMessage: String,
+        stepCore: @escaping @Sendable (Int32, UInt64) -> (Int32, Int64?),
+        onAllDeferred: (@Sendable () -> Void)? = nil
+    ) async -> Int64 {
+        guard !Task.isCancelled, let folderID = schedule.nextFolder(for: queue, from: folderIDs) else { return 0 }
         let expectedGeneration = ws_refinement_generation()
         let outcome = await Task.detached(priority: .background) { () -> (Int32, Int64?, String?) in
-            var result = ws_acoustic_index_pending_v2(folderID, 1, expectedGeneration)
-            if result == 0 { result = Self.hostAudioStep(folderID: folderID, expectedGeneration: expectedGeneration) }
-            var status = WSAcousticStatus()
-            status.struct_size = UInt32(MemoryLayout<WSAcousticStatus>.size)
-            let pending = ws_acoustic_status(&status) == 0 ? status.pending_count : nil
-            return (result, pending, result < 0 ? ifBackendError() : nil)
+            let (coreResult, pending) = stepCore(folderID, expectedGeneration)
+            return (coreResult, pending, coreResult < 0 ? ifBackendError() : nil)
         }.value
         guard !Task.isCancelled else { return 0 }
         if outcome.0 < 0, outcome.2 != "Cancelled" {
-            lastError = outcome.2 ?? String(localized: "Acoustic refinement failed")
+            lastError = outcome.2 ?? failureMessage
             try? await Task.sleep(for: .seconds(2))
         } else if outcome.0 > 0 || (outcome.1 ?? pendingBefore) < pendingBefore {
-            acousticNoProgressFolders.removeAll()
+            noProgressFolders[queue] = []
             lastError = nil
         } else if outcome.0 == 0 {
-            acousticNoProgressFolders.insert(folderID)
-            if Set(folderIDs).isSubset(of: acousticNoProgressFolders) {
-                // Flush dirty duplicate groups when all available libraries have
-                // drained so an offline library cannot leave groups hidden.
-                _ = await Task.detached(priority: .background) { ws_acoustic_flush_groups_v1() }.value
-                acousticNoProgressFolders.removeAll()
-                schedule.deferQueue(.acoustic, forSeconds: 30)
+            noProgressFolders[queue, default: []].insert(folderID)
+            if Set(folderIDs).isSubset(of: noProgressFolders[queue, default: []]) {
+                if let onAllDeferred {
+                    await Task.detached(priority: .background) { onAllDeferred() }.value
+                }
+                noProgressFolders[queue] = []
+                schedule.deferQueue(queue, forSeconds: 30)
             }
         }
         // One-file calls can also resolve a terminal failure without a ready result.
         return outcome.0 >= 0 ? min(1, max(Int64(outcome.0), pendingBefore - (outcome.1 ?? pendingBefore))) : 0
     }
 
+    private func runAcousticStep(folderIDs: [Int32], pendingBefore: Int64) async -> Int64 {
+        await runIndexedRefinementStep(
+            queue: .acoustic,
+            folderIDs: folderIDs,
+            pendingBefore: pendingBefore,
+            failureMessage: String(localized: "Acoustic refinement failed"),
+            stepCore: { folderID, expectedGeneration in
+                var result = ws_acoustic_index_pending_v2(folderID, 1, expectedGeneration)
+                if result == 0 { result = Self.hostAudioStep(folderID: folderID, expectedGeneration: expectedGeneration) }
+                var status = WSAcousticStatus()
+                status.struct_size = UInt32(MemoryLayout<WSAcousticStatus>.size)
+                return (result, ws_acoustic_status(&status) == 0 ? status.pending_count : nil)
+            },
+            onAllDeferred: {
+                // Flush dirty duplicate groups when all available libraries have
+                // drained so an offline library cannot leave groups hidden.
+                _ = ws_acoustic_flush_groups_v1()
+            }
+        )
+    }
+
     private func runSemanticStep(folderIDs: [Int32], pendingBefore: Int64) async -> Int64 {
         guard !Task.isCancelled,
               await ensureSemanticProvider(),
-              !Task.isCancelled else { return 0 }
-        if pendingBefore == 0 { return 0 }
-        guard let folderID = schedule.nextFolder(for: .semantic, from: folderIDs) else { return 0 }
-        let expectedGeneration = ws_refinement_generation()
-        let outcome = await Task.detached(priority: .background) { () -> (Int32, Int64?, String?) in
-            var result = ws_clap_index_pending_v2(folderID, 1, expectedGeneration)
-            if result == 0 { result = Self.hostAudioStep(folderID: folderID, expectedGeneration: expectedGeneration) }
-            var status = WSSemanticStatus()
-            status.struct_size = UInt32(MemoryLayout<WSSemanticStatus>.size)
-            let pending = ws_semantic_status(&status) == 0 ? status.pending_count : nil
-            return (result, pending, result < 0 ? ifBackendError() : nil)
-        }.value
-        guard !Task.isCancelled else { return 0 }
-        if outcome.0 < 0, outcome.2 != "Cancelled" {
-            lastError = outcome.2 ?? String(localized: "Semantic refinement failed")
-            try? await Task.sleep(for: .seconds(2))
-        } else if outcome.0 > 0 || (outcome.1 ?? pendingBefore) < pendingBefore {
-            semanticNoProgressFolders.removeAll()
-            lastError = nil
-        } else if outcome.0 == 0 {
-            semanticNoProgressFolders.insert(folderID)
-            if Set(folderIDs).isSubset(of: semanticNoProgressFolders) {
-                semanticNoProgressFolders.removeAll()
-                schedule.deferQueue(.semantic, forSeconds: 30)
+              !Task.isCancelled,
+              pendingBefore > 0 else { return 0 }
+        return await runIndexedRefinementStep(
+            queue: .semantic,
+            folderIDs: folderIDs,
+            pendingBefore: pendingBefore,
+            failureMessage: String(localized: "Semantic refinement failed"),
+            stepCore: { folderID, expectedGeneration in
+                var result = ws_clap_index_pending_v2(folderID, 1, expectedGeneration)
+                if result == 0 { result = Self.hostAudioStep(folderID: folderID, expectedGeneration: expectedGeneration) }
+                var status = WSSemanticStatus()
+                status.struct_size = UInt32(MemoryLayout<WSSemanticStatus>.size)
+                return (result, ws_semantic_status(&status) == 0 ? status.pending_count : nil)
             }
-        }
-        // One-file calls can also resolve a terminal failure without a ready result.
-        return outcome.0 >= 0 ? min(1, max(Int64(outcome.0), pendingBefore - (outcome.1 ?? pendingBefore))) : 0
+        )
     }
 
     /// When the core finds no WAV/AIFF work, decodes one compressed file;
@@ -592,8 +596,7 @@ final class BackgroundRefinementCoordinator {
         lastModelProbe = .distantPast
         schedule.resetDeferrals()
         consecutiveMissingWaveforms = 0
-        acousticNoProgressFolders.removeAll()
-        semanticNoProgressFolders.removeAll()
+        noProgressFolders.removeAll()
         if !semanticLoadedByCoordinator { semanticLoadAttempted = false }
         policyDidChange()
     }

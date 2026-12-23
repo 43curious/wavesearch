@@ -24,12 +24,17 @@ python3 scripts/release-macos.py --unsigned \
   --release-date "$RELEASE_DATE" --commit "$RELEASE_COMMIT"
 ```
 
+The first public alpha (`0.0.1`, build `1`) ships `--unsigned` (ad-hoc signed
+app in an unsigned DMG) until Developer ID signing and notarization credentials
+are configured.
+
 The chosen metadata, clean source, toolchain and source-check requirements below
 still apply. Add `--plan` to inspect the command without building. This option
 uses a free ad-hoc app signature with the same sandbox/Hardened Runtime
 entitlements; it does not establish a developer identity. The DMG is unsigned
 and neither artifact is notarized or stapled. Signing credentials cannot be
-combined with `--unsigned`. The existing Actions workflow remains signed-only.
+combined with `--unsigned`. The Actions workflow supports both `--unsigned`
+(the current alpha default) and Developer ID signing when `unsigned` is `false`.
 
 Outputs use an `-unsigned` suffix in the directory and DMG filename. Bundle
 contents, universal architectures, app signature/entitlements and DMG image
@@ -129,14 +134,15 @@ secure timestamps and Apple tickets mean this is not a byte-reproducible build.
 
 ## GitHub Actions
 
-[Build and upload signed DMG](../.github/workflows/release.yml) is manual-only.
+[Build and upload macOS DMG](../.github/workflows/release.yml) is manual-only.
 Run it only for Jon's instructed build/upload, with the selected commit and
-release metadata. It uses a read-only repository token, pinned actions and the
-same checksum-verified Zig setup as normal CI. It uploads verified DMG/checksum/
-manifest files as an Actions artifact, plus separate diagnostics; it never
-creates a tag or GitHub release. Artifact retention is finite, so retain an
-approved distribution before it expires. Public release upload is a separate
-instructed action.
+release metadata (`unsigned: true` builds the free ad-hoc `0.0.1` alpha DMG;
+`unsigned: false` runs Developer ID signing and notarization). It uses a
+read-only repository token, pinned actions and the same checksum-verified Zig
+setup as normal CI. It uploads verified DMG/checksum/manifest files as an
+Actions artifact, plus separate diagnostics; it never creates a tag or GitHub
+release. Artifact retention is finite, so retain an approved distribution before
+it expires. Public release upload is a separate instructed action.
 
 Configure these secrets in the `release` environment:
 

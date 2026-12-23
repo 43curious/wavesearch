@@ -1,4 +1,5 @@
 import SwiftUI
+import WaveSearchKit
 
 struct WaveSearchCommands: Commands {
     @ObservedObject var store: AppStore
@@ -17,7 +18,7 @@ struct WaveSearchCommands: Commands {
         CommandMenu("Library") {
             Button("Tags, Collections & Favourites…") { store.showsSelects = true }
                 .disabled(!store.canUseLibrary)
-            Button("Browse Favourites") { store.browseSelects(kind: 0) }
+            Button("Browse Favourites") { store.browseSelects(kind: UInt32(WS_SELECTS_FAVOURITE)) }
                 .disabled(!store.canUseLibrary)
             Divider()
             Button("Add Library…") { store.addFolder() }

@@ -1,10 +1,19 @@
 # Third-party notices
 
-WaveSearch bundles the public-domain **Universal Category System 8.2.1** CatID,
-category and subcategory list. UCS is an initiative by Tim Nielsen, Justin
-Drury, Kai Paquin and the sound community. See the
-[official site](https://universalcategorysystem.com/) and the bundled
-[data provenance](core/src/data/README.md) for source/version details.
+WaveSearch bundles the following third-party components in its source tree and
+compiled core (`libwavesearch`):
+
+- **SQLite amalgamation** (`core/vendor/sqlite3.c`, `core/vendor/sqlite3.h`),
+  dedicated to the public domain. See <https://www.sqlite.org/copyright.html>.
+- **ONNX Runtime C API headers** (`core/vendor/onnxruntime/onnxruntime_c_api.h`,
+  `core/vendor/onnxruntime/LICENSE`), MIT License, Copyright (c) Microsoft
+  Corporation. Only the header declarations are compiled into `libwavesearch`;
+  the runtime library itself is optional and dynamically loaded at runtime.
+- **Universal Category System 8.2.1** CatID, category and subcategory list
+  (public domain). UCS is an initiative by Tim Nielsen, Justin Drury, Kai
+  Paquin and the sound community. See the
+  [official site](https://universalcategorysystem.com/) and the bundled
+  [data provenance](core/src/data/README.md) for source/version details.
 
 ## Optional CLAP support
 
@@ -19,9 +28,9 @@ who explicitly agree to the Settings download or invoke
   <https://huggingface.co/muzaiten/clap-htsat-base-onnx>
 - **LAION CLAP**, upstream source/model implementation, Apache License 2.0:
   <https://github.com/LAION-AI/CLAP>
-- **ONNX Runtime 1.29.0**, MIT License. Its release archive contains `LICENSE`
+- **ONNX Runtime 1.32.0**, MIT License. Its release archive contains `LICENSE`
   and `ThirdPartyNotices.txt`, which the installer preserves:
-  <https://github.com/microsoft/onnxruntime/releases/tag/v1.29.0>
+  <https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0>
 
 WaveSearch does not relicense these works. Model weights may have dataset,
 content, or use restrictions beyond source-code licensing; installation is an

@@ -38,9 +38,7 @@ nonisolated enum HostAudioRefinement {
             default: return .failed(lastError() ?? "HostAudioListFailed")
             }
             after = item.file_id
-            let path = withUnsafeBytes(of: item.path) {
-                String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
-            }
+            let path = resolveFilePath(from: item.path, fileID: item.file_id)
             // A missing file may be on an offline volume: leave it pending.
             guard FileManager.default.fileExists(atPath: path) else { continue }
             return process(item, url: URL(fileURLWithPath: path), expectedGeneration: expectedGeneration)

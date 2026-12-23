@@ -16,8 +16,6 @@ final class SettingsState: ObservableObject {
 }
 
 extension AppStore {
-    var keepsLibrariesUpdated: Bool { settings.keepsLibrariesUpdated }
-    var libraryWatchStatus: String { settings.libraryWatchStatus }
     var refinementMode: RefinementMode {
         get { settings.refinementMode }
         set { settings.refinementMode = newValue }

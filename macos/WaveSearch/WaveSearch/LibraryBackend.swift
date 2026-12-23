@@ -1,6 +1,24 @@
 import Foundation
 import WaveSearchKit
 
+/// Decodes a NUL-terminated fixed-size C char array imported as a Swift tuple.
+nonisolated func cString<T>(from tuple: T) -> String {
+    withUnsafeBytes(of: tuple) {
+        String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
+    }
+}
+
+/// Decodes a fixed-size C path buffer and fetches the full path via
+/// `ws_file_path_v1` if the buffer may have been truncated.
+nonisolated func resolveFilePath<T>(from tuple: T, fileID: Int32) -> String {
+    let fixed = cString(from: tuple)
+    if fixed.utf8.count >= MemoryLayout<T>.size - 1,
+       let full = SearchRequest.fullPath(for: fileID) {
+        return full
+    }
+    return fixed
+}
+
 nonisolated struct LibraryFolder: Identifiable, Codable, Sendable {
     let id: Int
     var name: String
@@ -122,6 +140,7 @@ nonisolated struct LibraryBackend: Sendable {
         private var handle: OpaquePointer?
 
         func open(_ path: String) -> Int32 {
+            guard ws_abi_version() == WS_ABI_VERSION else { return -1 }
             lock.lock()
             defer { lock.unlock() }
             if handle == nil { handle = ws_engine_create_v1() }

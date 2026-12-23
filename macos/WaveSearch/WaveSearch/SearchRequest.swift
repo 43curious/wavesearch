@@ -224,15 +224,10 @@ nonisolated final class SearchRequest: @unchecked Sendable {
     }
 
     static func file(_ result: WSResult, group: Int64 = 0) -> SoundFile {
-        var path = withUnsafeBytes(of: result.path) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
-        if path.utf8.count >= MemoryLayout.size(ofValue: result.path) - 1,
-           let full = fullPath(for: result.file_id) {
-            path = full
-        }
-        return SoundFile(
+        SoundFile(
             id: Int(result.file_id), folderId: Int(result.folder_id),
-            path: path,
-            name: withUnsafeBytes(of: result.name) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) },
+            path: resolveFilePath(from: result.path, fileID: result.file_id),
+            name: cString(from: result.name),
             durationMs: Int(result.duration_ms), contentHash: result.content_hash, acousticGroupId: group
         )
     }

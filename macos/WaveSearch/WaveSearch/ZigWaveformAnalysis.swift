@@ -1,5 +1,6 @@
 import Foundation
 @preconcurrency import AVFoundation
+import AudioToolbox
 import WaveSearchKit
 
 nonisolated struct WaveformCoreError: Error, CustomStringConvertible, Sendable {
@@ -38,8 +39,35 @@ nonisolated struct ExactWaveformAnalysis: Sendable {
 }
 
 nonisolated extension AudioAnalyzer {
-    static let codecVersion: UInt32 = 3
-    private static let chunkFrames: AVAudioFrameCount = 32_768
+    static let codecVersion: UInt32 = WS_WAVEFORM_CODEC_VERSION
+    private static let chunkFrames: AVAudioFrameCount = WS_WAVEFORM_MAX_PUSH_FRAMES
+
+    /// Resolves a CoreAudio channel layout into a WAVEFORMATEXTENSIBLE speaker
+    /// bitmask when the layout has known speaker roles matching `channelCount`.
+    private static func speakerChannelMask(for format: AVAudioFormat, channelCount: Int) -> UInt64? {
+        guard let layout = format.channelLayout else { return nil }
+        let tag = layout.layoutTag
+        let bitmap: UInt32
+        if tag == kAudioChannelLayoutTag_UseChannelBitmap {
+            bitmap = layout.layout.pointee.mChannelBitmap.rawValue
+        } else {
+            var mutableTag = tag
+            var resolved: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            let status = AudioFormatGetProperty(
+                kAudioFormatProperty_BitmapForLayoutTag,
+                UInt32(MemoryLayout<AudioChannelLayoutTag>.size),
+                &mutableTag,
+                &size,
+                &resolved
+            )
+            guard status == noErr, resolved != 0 else { return nil }
+            bitmap = resolved
+        }
+        let mask = UInt64(bitmap)
+        guard mask.nonzeroBitCount == channelCount, (mask & ~UInt64(0x3_FFFF)) == 0 else { return nil }
+        return mask
+    }
 
     /// Streams host-decoded PCM through libwavesearch's analyzer for exact
     /// extrema and, for loudness purposes, BS.1770 integrated loudness, sample
@@ -57,7 +85,7 @@ nonisolated extension AudioAnalyzer {
         )
         let sourceChannels = reader.channelCount
         let format = reader.processingFormat
-        guard sourceChannels > 0, sourceChannels <= 256,
+        guard sourceChannels > 0, sourceChannels <= Int(WS_WAVEFORM_MAX_CHANNELS),
               reader.frameCount > 0,
               format.sampleRate == reader.sampleRate,
               Int(format.channelCount) == sourceChannels,
@@ -67,10 +95,23 @@ nonisolated extension AudioAnalyzer {
 
         var config = WSWaveformAnalyzerConfig()
         config.struct_size = UInt32(MemoryLayout<WSWaveformAnalyzerConfig>.size)
-        config.version = 1
-        config.purpose = purpose == .backgroundUniversal ? 2 : 1
-        config.flags = purpose == .selectedEnvelopeOnly ? 0 : 1
-        config.backend = 1
+        config.version = WS_WAVEFORM_ANALYZER_ABI_VERSION
+        config.purpose = purpose == .backgroundUniversal
+            ? WS_WAVEFORM_PURPOSE_UNIVERSAL_512
+            : WS_WAVEFORM_PURPOSE_DETAILED_4096
+        var flags: UInt32 = purpose == .selectedEnvelopeOnly ? 0 : WS_WAVEFORM_ANALYZE_LOUDNESS
+        if (flags & WS_WAVEFORM_ANALYZE_LOUDNESS) != 0, sourceChannels > 2 {
+            if let mask = speakerChannelMask(for: format, channelCount: sourceChannels) {
+                flags |= WS_WAVEFORM_ANALYZE_CHANNEL_MASK
+                config.reserved.0 = mask
+            } else {
+                // Discrete/unknown multichannel recordings keep uniform 1.0 weights
+                // rather than silently dropping channel 4 as LFE.
+                flags |= WS_WAVEFORM_ANALYZE_UNKNOWN_LAYOUT
+            }
+        }
+        config.flags = flags
+        config.backend = WS_WAVEFORM_BACKEND_PORTABLE
         config.sample_rate = reader.sampleRate
         config.total_frames = UInt64(reader.frameCount)
         config.channel_count = UInt32(sourceChannels)
@@ -102,8 +143,8 @@ nonisolated extension AudioAnalyzer {
             for ch in 0..<sourceChannels { planes[ch] = UnsafePointer<Float>(sourcePlanes[ch]) }
             var pcm = WSWaveformPCMBuffer()
             pcm.struct_size = UInt32(MemoryLayout<WSWaveformPCMBuffer>.size)
-            pcm.version = 1
-            pcm.layout = 1
+            pcm.version = WS_WAVEFORM_PCM_BUFFER_VERSION
+            pcm.layout = WS_PCM_LAYOUT_PLANAR
             pcm.channel_count = UInt32(sourceChannels)
             pcm.frame_count = UInt64(frameCount)
             status = planes.withUnsafeBufferPointer { planeBuffer in
@@ -143,8 +184,8 @@ nonisolated extension AudioAnalyzer {
         defer { ws_waveform_result_destroy(result) }
         let (purpose, data) = try waveformData(from: result, standardizedPath: standardizedPath)
         switch purpose {
-        case 1: return (.detailed, data)
-        case 2: return (.universal, data)
+        case WS_WAVEFORM_PURPOSE_DETAILED_4096: return (.detailed, data)
+        case WS_WAVEFORM_PURPOSE_UNIVERSAL_512: return (.universal, data)
         default: throw CocoaError(.fileReadCorruptFile)
         }
     }
@@ -175,10 +216,10 @@ nonisolated extension AudioAnalyzer {
     ) throws -> (purpose: UInt32, data: WaveformData) {
         var info = WSWaveformResultInfo()
         info.struct_size = UInt32(MemoryLayout<WSWaveformResultInfo>.size)
-        info.version = 1
+        info.version = WS_WAVEFORM_RESULT_INFO_VERSION
         var status = ws_waveform_result_info_v1(result, &info)
         let renderedChannels = Int(info.rendered_channel_count)
-        guard status == 0, info.level_count > 0, info.level_count <= 4, renderedChannels > 0 else {
+        guard status == 0, info.level_count > 0, info.level_count <= WS_WAVEFORM_MAX_LEVELS, renderedChannels > 0 else {
             throw WaveformCoreError(status: status)
         }
         let bucketCounts = withUnsafeBytes(of: info.level_bucket_counts) {
@@ -209,8 +250,8 @@ nonisolated extension AudioAnalyzer {
             }
             levels.append(.init(bucketCount: bucketCount, channels: channels))
         }
-        let lufsValid = (info.flags & 2) != 0
-        let peakValid = (info.flags & 4) != 0
+        let lufsValid = (info.flags & WS_WAVEFORM_RESULT_LUFS_VALID) != 0
+        let peakValid = (info.flags & WS_WAVEFORM_RESULT_SAMPLE_PEAK_VALID) != 0
         return (info.purpose, WaveformData(
             signature: .init(
                 standardizedPath: standardizedPath,
@@ -227,7 +268,7 @@ nonisolated extension AudioAnalyzer {
             loudness: .init(
                 integratedLUFS: lufsValid && info.integrated_lufs.isFinite ? info.integrated_lufs : nil,
                 samplePeakDBFS: peakValid && info.sample_peak_dbfs.isFinite ? info.sample_peak_dbfs : nil,
-                analysisComplete: (info.flags & 1) != 0
+                analysisComplete: (info.flags & WS_WAVEFORM_RESULT_LOUDNESS_COMPLETE) != 0
             )
         ))
     }

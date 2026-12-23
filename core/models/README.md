@@ -58,11 +58,12 @@ For terminal installation, review and explicitly run:
 # Pass an explicit directory to use environment-variable configuration instead.
 ```
 
-Supported pinned runtime platforms are macOS arm64 and Linux x86_64. The script
-fails clearly on macOS x86_64 because the pinned ONNX Runtime release does not
-provide the selected artifact. Downloads use a pinned Hugging Face commit and
-ONNX Runtime 1.29.0, verify hardcoded SHA-256 values, stage on the destination
-filesystem, and atomically rename the completed installation.
+Supported pinned runtime platforms are macOS arm64, Linux x86_64/aarch64, and
+Windows x86_64/arm64. The script fails clearly on macOS x86_64 because the
+pinned ONNX Runtime release does not provide an Intel macOS artifact. Downloads
+use a pinned Hugging Face commit and ONNX Runtime 1.32.0, verify hardcoded
+SHA-256 values, stage on the destination filesystem, and atomically rename the
+completed installation.
 
 Native verification opens artifacts and runtime receipts nonblocking and checks
 the opened target's type and size before reading. Regular-file symlinks remain
@@ -75,25 +76,30 @@ Apple's [file metadata API reasons](https://developer.apple.com/documentation/bu
 
 ### Runtime download availability
 
-On 2026-12-06, `github.com/microsoft/onnxruntime` and its pinned v1.29.0
-release returned 404, so the Settings and CLI installers fail at the runtime
-download after verifying the model files. The PyPI wheel
-`onnxruntime-1.29.0-cp313-cp313-macosx_14_0_arm64.whl` (SHA-256
-`be0f8ed688cfb1d4d5765a137193b7bfab0c8ea214eed99260b380bb525a3a7f`, from
-PyPI's metadata) contains
-`onnxruntime/capi/libonnxruntime.1.29.0.dylib`, a different 1.29.0 build than
-the pinned archive. The December 2026 measurements in
-[relevance acceptance](RELEVANCE.md) and the
-[inference experiments](../../documentation/history/CLAP_INFERENCE_EXPERIMENTS.md)
-used it through `WS_ORT_LIBRARY`. The pinned source and hashes are unchanged
-pending a decision on a new runtime source.
+Both the macOS Settings installer and `scripts/install-clap-model.sh` pin
+official **ONNX Runtime 1.32.0** release archives from Microsoft GitHub (loaded
+through `ORT_API_VERSION = 29` via `OrtGetApiBase()->GetApi(29)`, verified live
+on 2026-12-23):
+
+- macOS arm64: `onnxruntime-osx-arm64-1.32.0.tgz` (38,721,388 bytes)
+- Linux x86_64: `onnxruntime-linux-x64-1.32.0.tgz` (13,425,244 bytes)
+- Linux aarch64: `onnxruntime-linux-aarch64-1.32.0.tgz` (11,167,120 bytes)
+- Windows x86_64: `onnxruntime-win-x64-1.32.0.zip` (96,945,131 bytes)
+- Windows arm64: `onnxruntime-win-arm64-1.32.0.zip` (97,544,700 bytes)
+
+If GitHub releases are ever temporarily unavailable (as happened on 2026-12-06
+with `v1.29.0`), Microsoft's official PyPI wheels for `onnxruntime==1.32.0`
+provide an alternative source for manual `WS_ORT_LIBRARY` setup (for example
+`onnxruntime-1.32.0-cp313-cp313-macosx_14_0_arm64.whl`, SHA-256
+`27bf5dad46355a8a435c9c4e1556464d99ca834ea44e0f452909712068b8821b`, containing
+`onnxruntime/capi/libonnxruntime.1.32.0.dylib`).
 
 The current model/runtime disk sizes are approximately:
 
 - `audio.onnx`: 285,177,239 bytes (272 MiB)
 - `text.onnx`: 501,450,229 bytes (478 MiB)
 - `tokenizer.json`: 3,558,642 bytes (3.4 MiB)
-- ONNX Runtime macOS arm64 library: 43,184,400 bytes (41 MiB)
+- ONNX Runtime macOS arm64 archive: 38,721,388 bytes (37 MiB)
 - complete model pack: 790,186,924 bytes (about 754 MiB)
 
 See `THIRD_PARTY_NOTICES.md` before installing.
@@ -137,7 +143,7 @@ custom locations or Linux hosts, set:
 ```sh
 export WS_ORT_LIBRARY=/absolute/path/to/libonnxruntime.dylib # .so on Linux
 export WS_CLAP_MODEL_DIR=/absolute/path/to/model
-export WS_CLAP_THREADS=2 # optional; defaults to 2 in the app
+export WS_CLAP_THREADS=1 # optional; defaults to 1 in the app
 ```
 
 The separately downloaded runtime is supported for local/developer and direct

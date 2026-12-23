@@ -45,11 +45,11 @@ struct CLAPInstallationView: View {
         .sheet(isPresented: $showsTerms) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Download optional semantic search").font(.headline)
-                Text("This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime 1.29.0 from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded.")
+                Text("This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime 1.32.0 from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded.")
                 Text("Review the model card and licensing terms before continuing. WaveSearch does not relicense model weights or their source datasets.")
                 Link("Model card and terms", destination: URL(string: "https://huggingface.co/muzaiten/clap-htsat-base-onnx/tree/d4d4372c9894b975ec118589b4f4328103796e15")!)
                 Link("LAION CLAP · Apache 2.0", destination: URL(string: "https://github.com/LAION-AI/CLAP")!)
-                Link("ONNX Runtime · MIT and third-party notices", destination: URL(string: "https://github.com/microsoft/onnxruntime/releases/tag/v1.29.0")!)
+                Link("ONNX Runtime · MIT and third-party notices", destination: URL(string: "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0")!)
                 HStack {
                     Spacer()
                     Button("Cancel", role: .cancel) { showsTerms = false }

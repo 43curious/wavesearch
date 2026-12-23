@@ -9,12 +9,17 @@ if [ "$#" -gt 1 ]; then
     exit 2
 fi
 
+UNAME_S=$(uname -s)
+UNAME_M=$(uname -m)
+
 if [ "$#" -eq 1 ]; then
     DEST=$1
-elif [ "$(uname -s)" = Darwin ]; then
+elif [ "$UNAME_S" = Darwin ]; then
     # WaveSearch is sandboxed; its writable/readable Application Support lives
     # inside the app container. The app auto-discovers this default location.
     DEST="$HOME/Library/Containers/SPL.WaveSearch/Data/Library/Application Support/WaveSearch"
+elif [ -n "${LOCALAPPDATA:-}" ]; then
+    DEST="$LOCALAPPDATA/WaveSearch"
 else
     DEST="${XDG_DATA_HOME:-$HOME/.local/share}/wavesearch"
 fi
@@ -24,30 +29,58 @@ if [ -e "$BUNDLE" ]; then
     exit 1
 fi
 command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 1; }
-command -v tar >/dev/null 2>&1 || { echo "tar is required" >&2; exit 1; }
 
-case "$(uname -s):$(uname -m)" in
+ORT_VERSION=1.32.0
+ORT_FORMAT=tgz
+case "$UNAME_S:$UNAME_M" in
     Darwin:arm64)
-        ORT_ARCHIVE=onnxruntime-osx-arm64-1.29.0.tgz
-        ORT_SHA256=d0706fc34f315d8c88639d0a8c81f2e09e815f282cabed3493c06a054352cf92
-        ORT_DIR=onnxruntime-osx-arm64-1.29.0
+        ORT_ARCHIVE="onnxruntime-osx-arm64-$ORT_VERSION.tgz"
+        ORT_SHA256=8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043
+        ORT_DIR="onnxruntime-osx-arm64-$ORT_VERSION"
         ORT_LIBRARY=lib/libonnxruntime.dylib
         ;;
     Linux:x86_64)
-        ORT_ARCHIVE=onnxruntime-linux-x64-1.29.0.tgz
-        ORT_SHA256=c3fddc4f139a045b0c4902c57410f0694f1c2fdf9b6939fbe38b1aeae7cd14ba
-        ORT_DIR=onnxruntime-linux-x64-1.29.0
+        ORT_ARCHIVE="onnxruntime-linux-x64-$ORT_VERSION.tgz"
+        ORT_SHA256=bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503
+        ORT_DIR="onnxruntime-linux-x64-$ORT_VERSION"
         ORT_LIBRARY=lib/libonnxruntime.so
         ;;
+    Linux:aarch64|Linux:arm64)
+        ORT_ARCHIVE="onnxruntime-linux-aarch64-$ORT_VERSION.tgz"
+        ORT_SHA256=81a46251dd90da4122f4b9ceb4433f836fbc79ee1eddffca7c09033af81a1939
+        ORT_DIR="onnxruntime-linux-aarch64-$ORT_VERSION"
+        ORT_LIBRARY=lib/libonnxruntime.so
+        ;;
+    MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64)
+        ORT_ARCHIVE="onnxruntime-win-x64-$ORT_VERSION.zip"
+        ORT_SHA256=aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127
+        ORT_DIR="onnxruntime-win-x64-$ORT_VERSION"
+        ORT_LIBRARY=lib/onnxruntime.dll
+        ORT_FORMAT=zip
+        ;;
+    MINGW*:aarch64|MINGW*:arm64|MSYS*:aarch64|MSYS*:arm64|CYGWIN*:aarch64|CYGWIN*:arm64)
+        ORT_ARCHIVE="onnxruntime-win-arm64-$ORT_VERSION.zip"
+        ORT_SHA256=5eacf4eb3bee0cc99e280ddef563c90c561de61b1e08809fe648922326e3ce50
+        ORT_DIR="onnxruntime-win-arm64-$ORT_VERSION"
+        ORT_LIBRARY=lib/onnxruntime.dll
+        ORT_FORMAT=zip
+        ;;
     Darwin:x86_64)
-        echo "The pinned ONNX Runtime 1.29.0 release has no supported macOS x86_64 artifact; installation aborted." >&2
+        echo "The pinned ONNX Runtime $ORT_VERSION release has no supported macOS x86_64 artifact; installation aborted." >&2
         exit 1
         ;;
     *)
-        echo "Unsupported platform: $(uname -s) $(uname -m) (supported: macOS arm64, Linux x86_64)" >&2
+        echo "Unsupported platform: $UNAME_S $UNAME_M (supported: macOS arm64, Linux x86_64/aarch64, Windows x86_64/arm64)" >&2
         exit 1
         ;;
 esac
+
+if [ "$ORT_FORMAT" = tgz ]; then
+    command -v tar >/dev/null 2>&1 || { echo "tar is required" >&2; exit 1; }
+elif ! command -v unzip >/dev/null 2>&1 && ! command -v tar >/dev/null 2>&1; then
+    echo "unzip or tar is required" >&2
+    exit 1
+fi
 
 SHA_TOOL=
 if command -v shasum >/dev/null 2>&1; then
@@ -66,7 +99,7 @@ MODEL="$STAGE/model"
 mkdir -p "$MODEL"
 HF_REV=d4d4372c9894b975ec118589b4f4328103796e15
 HF_BASE="https://huggingface.co/muzaiten/clap-htsat-base-onnx/resolve/$HF_REV"
-ORT_URL="https://github.com/microsoft/onnxruntime/releases/download/v1.29.0/$ORT_ARCHIVE"
+ORT_URL="https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$ORT_ARCHIVE"
 
 verify() {
     expected=$1
@@ -101,7 +134,13 @@ download "$HF_BASE/text.onnx" 069e323e309284ae9aca6587b884afcd38f943fa1cba260823
 download "$HF_BASE/tokenizer.json" 2bb1a22cfbe25b8e5a232b7fc4d7fc5073923b45724a5f813b00811bb6620f66 "$MODEL/tokenizer.json"
 download "$ORT_URL" "$ORT_SHA256" "$STAGE/$ORT_ARCHIVE"
 
-tar -xzf "$STAGE/$ORT_ARCHIVE" -C "$STAGE"
+if [ "$ORT_FORMAT" = tgz ]; then
+    tar -xzf "$STAGE/$ORT_ARCHIVE" -C "$STAGE"
+elif command -v unzip >/dev/null 2>&1; then
+    unzip -q "$STAGE/$ORT_ARCHIVE" -d "$STAGE"
+else
+    tar -xf "$STAGE/$ORT_ARCHIVE" -C "$STAGE"
+fi
 rm "$STAGE/$ORT_ARCHIVE"
 [ -f "$STAGE/$ORT_DIR/$ORT_LIBRARY" ] || { echo "ONNX Runtime archive layout did not match the pinned contract" >&2; exit 1; }
 
@@ -109,12 +148,12 @@ rm "$STAGE/$ORT_ARCHIVE"
 mv "$STAGE" "$BUNDLE"
 trap - EXIT HUP INT TERM
 
-echo "Installed verified CLAP model and ONNX Runtime in $BUNDLE"
-if [ "$(uname -s)" = Darwin ] && [ "$#" -eq 0 ]; then
+echo "Installed verified CLAP model and ONNX Runtime $ORT_VERSION in $BUNDLE"
+if [ "$UNAME_S" = Darwin ] && [ "$#" -eq 0 ]; then
     echo "WaveSearch will auto-discover this container installation on its next launch."
 else
     echo "Set:"
     echo "export WS_CLAP_MODEL_DIR='$BUNDLE/model'"
     echo "export WS_ORT_LIBRARY='$BUNDLE/$ORT_DIR/$ORT_LIBRARY'"
-    echo "export WS_CLAP_THREADS=2"
+    echo "export WS_CLAP_THREADS=1"
 fi

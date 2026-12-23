@@ -14,7 +14,6 @@ nonisolated struct SoundFile: Identifiable, Hashable, Sendable {
     var acousticGroupId: Int64 = 0
 
     var url: URL { URL(fileURLWithPath: path) }
-    var ext: String { url.pathExtension.uppercased() }
 
     var displayName: String {
         guard let dot = name.lastIndex(of: ".") else { return name }
@@ -227,13 +226,6 @@ final class AppStore: ObservableObject {
         await shutdownTask?.value
     }
 
-    var selectedFolderName: String {
-        guard let id = selectedFolderId,
-              let folder = folders.first(where: { $0.id == id })
-        else { return String(localized: "All Libraries") }
-        return folder.name
-    }
-
     var totalIndexedFiles: Int {
         folders.reduce(0) { $0 + $1.fileCount }
     }
@@ -274,12 +266,9 @@ final class AppStore: ObservableObject {
         let environment = ProcessInfo.processInfo.environment
         let modelDirectory = environment["WS_CLAP_MODEL_DIR"]
             ?? URL(fileURLWithPath: semanticInstallRoot).appendingPathComponent("model").path
-        #if arch(arm64)
-        let defaultRuntime = URL(fileURLWithPath: semanticInstallRoot)
-            .appendingPathComponent("onnxruntime-osx-arm64-1.29.0/lib/libonnxruntime.dylib").path
-        #else
-        let defaultRuntime = ""
-        #endif
+        let defaultRuntime = CLAPInstallPlan.pinned.supported
+            ? URL(fileURLWithPath: semanticInstallRoot).appendingPathComponent(CLAPInstallPlan.pinned.runtimePath).path
+            : ""
         let runtime = environment["WS_ORT_LIBRARY"] ?? defaultRuntime
         let configuredThreads = Int32(environment["WS_CLAP_THREADS"] ?? "")
         let threads = max(1, configuredThreads ?? 1)
@@ -407,10 +396,6 @@ final class AppStore: ObservableObject {
             .store(in: &playerSubscriptions)
     }
 
-    func folderName(for id: Int) -> String {
-        folders.first(where: { $0.id == id })?.name ?? String(localized: "Library")
-    }
-
     func addFolder() {
         guard canModifyLibraries else { return }
         let panel = NSOpenPanel()
@@ -452,17 +437,21 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func removeFolder(_ folder: LibraryFolder) {
-        guard canModifyLibraries, folders.contains(where: { $0.id == folder.id }) else { return }
+    func performExclusiveLibraryMutation(
+        beforeDrain: () -> Void = {},
+        mutation: @escaping @MainActor () async -> Void,
+        afterResume: @escaping @MainActor () -> Void = {}
+    ) {
         isLibraryChanging = true
         libraryWatcher.stop()
+        beforeDrain()
         currentSearchID = nil
         cancelSearches()
         refinementCoordinator.stop()
         backendWork.suspend()
         BlockingWorkRegistry.hostFiles.suspend()
-        let backend = backend
         libraryChangeTask = Task {
+            defer { libraryChangeTask = nil }
             await refinementCoordinator.stopAndDrain()
             await PlayerController.shared.stopAndDrain()
             await AudioAnalysisRepository.shared.suspendAndDrain()
@@ -470,35 +459,47 @@ final class AppStore: ObservableObject {
             await BlockingWorkRegistry.hostFiles.suspendAndDrain()
             await drainSearches()
             // A quit received while draining should not initiate another mutation.
-            guard !isShuttingDown else { libraryChangeTask = nil; return }
-            let error = await Task.detached(priority: .utility) { backend.remove(Int32(folder.id)) }.value
-            if let error {
-                lastBackendError = error
-            } else {
-                if let scope = activeScopes.removeValue(forKey: folder.id) {
-                    await Task.detached(priority: .utility) { backend.releaseScope(scope) }.value
-                }
-                folders.removeAll { $0.id == folder.id }
-                if selectedFolderId == folder.id { selectedFolderId = nil }
-                lastBackendError = nil
-                saveFolders()
-            }
+            guard !isShuttingDown else { return }
+            await mutation()
             selectedFile = nil
             isSearching = false
-            guard !isShuttingDown else { libraryChangeTask = nil; return }
+            guard !isShuttingDown else { return }
             await AudioAnalysisRepository.shared.resume()
             // Shutdown waits for this task before its final suspend/drain barrier.
-            guard !isShuttingDown else { libraryChangeTask = nil; return }
+            guard !isShuttingDown else { return }
             backendWork.resume()
             BlockingWorkRegistry.hostFiles.resume()
             PlayerController.shared.resume()
             isLibraryChanging = false
-            libraryChangeTask = nil
             startRefinement()
             updateLibraryWatching()
-            refreshAvailability()
-            refreshSearch()
+            afterResume()
         }
+    }
+
+    func removeFolder(_ folder: LibraryFolder) {
+        guard canModifyLibraries, folders.contains(where: { $0.id == folder.id }) else { return }
+        let backend = backend
+        performExclusiveLibraryMutation(
+            mutation: { [self] in
+                let error = await Task.detached(priority: .utility) { backend.remove(Int32(folder.id)) }.value
+                if let error {
+                    lastBackendError = error
+                } else {
+                    if let scope = activeScopes.removeValue(forKey: folder.id) {
+                        await Task.detached(priority: .utility) { backend.releaseScope(scope) }.value
+                    }
+                    folders.removeAll { $0.id == folder.id }
+                    if selectedFolderId == folder.id { selectedFolderId = nil }
+                    lastBackendError = nil
+                    saveFolders()
+                }
+            },
+            afterResume: { [self] in
+                refreshAvailability()
+                refreshSearch()
+            }
+        )
     }
 }
 

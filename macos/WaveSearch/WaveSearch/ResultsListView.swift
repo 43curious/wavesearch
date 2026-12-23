@@ -1,0 +1,250 @@
+import SwiftUI
+import AppKit
+
+struct SearchWorkspaceView: View {
+    let store: AppStore
+    @ObservedObject var search: SearchState
+    let resultsFocused: FocusState<Bool>.Binding
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                ResultsTableHeader()
+                Divider()
+                ResultsList(store: store, search: search, resultsFocused: resultsFocused)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Group {
+                if let file = search.selectedFile {
+                    Divider()
+                    PlayerPanel(file: file, store: store)
+                } else {
+                    Divider()
+                    PreviewPlaceholder()
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+private struct ResultsTableHeader: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Name")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Duration")
+                .frame(width: 64, alignment: .trailing)
+            Text("Bitrate / Sample Rate")
+                .frame(width: 126, alignment: .trailing)
+                .help("Bit depth or encoded bitrate / sample rate in kHz")
+            Text("Channels")
+                .frame(width: 64, alignment: .trailing)
+            Text("Library location")
+                .frame(width: 170, alignment: .leading)
+        }
+        .font(.system(size: 10, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .textCase(.uppercase)
+        .padding(.horizontal, 16)
+        .frame(height: 28)
+        .background(AppTheme.chrome)
+    }
+}
+
+private struct ResultsList: View {
+    let store: AppStore
+    @ObservedObject var search: SearchState
+    let resultsFocused: FocusState<Bool>.Binding
+    @State private var selection: Int?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            List(selection: $selection) {
+                ForEach(search.results) { file in
+                    ResultRow(file: file, isSelected: search.selectedFile?.id == file.id,
+                              location: search.libraryLocation(for: file), store: store)
+                        .tag(file.id)
+                        .id(file.id)
+                        .listRowInsets(EdgeInsets())
+                        .simultaneousGesture(TapGesture(count: 2).onEnded {
+                            store.selectFile(file, autoplay: true)
+                        })
+                        .onDrag { itemProviderForAudioImport(file) }
+                }
+                if search.canBrowseMore {
+                    Button("Load More") { store.loadMore() }
+                        .disabled(search.isSearching)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .focused(resultsFocused)
+            .accessibilityLabel("Search results")
+            .accessibilityIdentifier("sound-results")
+            .overlay {
+                if search.results.isEmpty {
+                    ContentUnavailableView.search(text: search.query)
+                        .allowsHitTesting(false)
+                }
+            }
+            // Native List owns selection during rendering; publish changes after it.
+            .onChange(of: selection) { _, id in
+                guard let id, search.selectedFile?.id != id,
+                      let file = search.results.first(where: { $0.id == id }) else { return }
+                store.selectFile(file)
+            }
+            .onAppear { selection = search.selectedFile?.id }
+            .onChange(of: search.selectedFile?.id) { _, id in
+                selection = id
+                if let id { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+    }
+}
+
+/// Observes favourites and its own metadata; the location is an input so
+/// library renames redraw rows while file-count updates do not.
+private struct ResultRow: View {
+    let file: SoundFile
+    let isSelected: Bool
+    let location: String
+    let store: AppStore
+    @ObservedObject private var selects: SelectsState
+    @ObservedObject private var metadataSignal: AudioMetadataSignal
+    private let metadataStore = AudioMetadataStore.shared
+
+    init(file: SoundFile, isSelected: Bool, location: String, store: AppStore) {
+        self.file = file
+        self.isSelected = isSelected
+        self.location = location
+        self.store = store
+        _selects = ObservedObject(wrappedValue: store.selects)
+        _metadataSignal = ObservedObject(wrappedValue: AudioMetadataStore.shared.signal(for: file.path))
+    }
+
+    private var metadata: AudioFileMetadata? {
+        metadataStore.metadata(for: file)
+    }
+
+    private var accessibilitySummary: String {
+        var parts = [file.durationMs > 0 ? LocalizedText.audioDuration(Double(file.durationMs) / 1000) : String(localized: "Duration unknown"),
+                     location]
+        if let channels = metadata?.channels { parts.append(LocalizedText.count(channels, .channels)) }
+        if store.isFavourite(file) { parts.append(String(localized: "Favourite")) }
+        if file.acousticGroupId != 0 { parts.append(String(localized: "Acoustic family")) }
+        return parts.joined(separator: ", ")
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                RowIcon(systemName: "waveform.path.ecg.rectangle", color: isSelected ? AppTheme.accent : .secondary)
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 20)
+
+                Text(file.displayName)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if store.isFavourite(file) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.yellow)
+                }
+
+                if file.acousticGroupId != 0 {
+                    Text("family")
+                        .font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.16), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(file.durationMs > 0 ? resultDurationString(file.durationMs) : "—")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 64, alignment: .trailing)
+
+            Text(metadata?.resolutionText ?? "…")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 126, alignment: .trailing)
+
+            Text(metadata?.channelText ?? "…")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 64, alignment: .trailing)
+
+            Text(location)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 170, alignment: .leading)
+                .help(file.path)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(isSelected ? AppTheme.accent.opacity(0.16) : Color.clear)
+        .contentShape(Rectangle())
+        .task(id: file) { await metadataStore.loadWhileVisible(file) }
+    }
+
+    @ViewBuilder
+    private var rowActions: some View {
+        Button("Play Preview") { store.selectFile(file, autoplay: true) }
+        Button("Find Similar Sounds") { store.searchByExample(file) }
+        Button(store.isFavourite(file) ? "Remove from Favourites" : "Add to Favourites") {
+            store.toggleFavourite(file)
+        }
+        Button("Tags and Collections…") { store.selectFile(file); store.showsSelects = true }
+        Button("Reveal in Finder") { NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "") }
+    }
+
+    var body: some View {
+        rowContent
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(file.displayName)
+            .accessibilityValue(accessibilitySummary)
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            .accessibilityAction { store.selectFile(file) }
+            .accessibilityActions { rowActions }
+            // Here rather than on the list, so the favourite label follows `SelectsState`.
+            .contextMenu { rowActions }
+    }
+}
+
+private func resultDurationString(_ durationMs: Int) -> String {
+    let totalSeconds = max(durationMs, 0) / 1000
+    let minutes = totalSeconds / 60
+    let seconds = totalSeconds % 60
+    return String(format: "%d:%02d", minutes, seconds)
+}
+
+private struct PreviewPlaceholder: View {
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: "waveform.and.magnifyingglass")
+                .font(.system(size: 42, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("Pick a sound")
+                .font(.system(size: 18, weight: .semibold))
+            Text("Preview, set in and out points, then drag the clip into DaVinci or any other timeline.")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 240)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 250)
+        .background(AppTheme.panelSunken)
+    }
+}

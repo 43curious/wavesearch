@@ -19,7 +19,6 @@ extension AppStore {
     var recoveryError: String? { recovery.error }
     var storageUsage: LibraryStorageUsage? { recovery.storageUsage }
     var storageError: String? { recovery.storageError }
-    var isRefreshingStorage: Bool { recovery.isRefreshingStorage }
 
     var indexURL: URL { URL(fileURLWithPath: dbPath) }
     var recoveryDirectory: URL { indexURL.deletingLastPathComponent().appendingPathComponent("Recovery", isDirectory: true) }
@@ -221,49 +220,29 @@ extension AppStore {
         apply: @escaping @MainActor (Value) async -> Void
     ) {
         guard canModifyLibraries || (allowUnopened && canRestoreBackup) else { return }
-        isLibraryChanging = true
-        libraryWatcher.stop()
-        recovery.status = status
-        recovery.error = nil
-        currentSearchID = nil
-        cancelSearches()
-        refinementCoordinator.stop()
-        backendWork.suspend()
-        BlockingWorkRegistry.hostFiles.suspend()
-        libraryChangeTask = Task {
-            defer { libraryChangeTask = nil }
-            await refinementCoordinator.stopAndDrain()
-            await PlayerController.shared.stopAndDrain()
-            await AudioAnalysisRepository.shared.suspendAndDrain()
-            await backendWork.suspendAndDrain()
-            await BlockingWorkRegistry.hostFiles.suspendAndDrain()
-            await drainSearches()
-            guard !isShuttingDown else { return }
-            let result = await Task.detached(priority: .utility) { Result { try operation() } }.value
-            switch result {
-            case .success(let value):
-                lastBackendError = nil
-                await apply(value)
-            case .failure(let error):
-                recovery.status = nil
-                recovery.error = error.localizedDescription
-                lastBackendError = error.localizedDescription
+        performExclusiveLibraryMutation(
+            beforeDrain: {
+                recovery.status = status
+                recovery.error = nil
+            },
+            mutation: { [self] in
+                let result = await Task.detached(priority: .utility) { Result { try operation() } }.value
+                switch result {
+                case .success(let value):
+                    lastBackendError = nil
+                    await apply(value)
+                case .failure(let error):
+                    recovery.status = nil
+                    recovery.error = error.localizedDescription
+                    lastBackendError = error.localizedDescription
+                }
+            },
+            afterResume: { [self] in
+                if isReady { startAvailabilityMonitoring() }
+                refreshAvailability()
+                refreshSearch()
+                refreshStorage()
             }
-            selectedFile = nil
-            isSearching = false
-            guard !isShuttingDown else { return }
-            await AudioAnalysisRepository.shared.resume()
-            guard !isShuttingDown else { return }
-            backendWork.resume()
-            BlockingWorkRegistry.hostFiles.resume()
-            PlayerController.shared.resume()
-            isLibraryChanging = false
-            startRefinement()
-            updateLibraryWatching()
-            if isReady { startAvailabilityMonitoring() }
-            refreshAvailability()
-            refreshSearch()
-            refreshStorage()
-        }
+        )
     }
 }

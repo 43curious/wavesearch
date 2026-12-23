@@ -79,12 +79,6 @@ actor AudioAnalysisRepository {
         order.removeAll()
     }
 
-    func invalidate(path: String) {
-        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
-        for key in memory.keys where key.hasSuffix("|\(standardized)") { memory.removeValue(forKey: key) }
-        order.removeAll { $0.hasSuffix("|\(standardized)") }
-    }
-
     private func produceStages(
         for file: SoundFile,
         continuation: AsyncThrowingStream<WaveformData, Error>.Continuation

@@ -20,9 +20,9 @@ struct CLAPInstallerCheck {
         let runtimePath = "runtime/lib/libonnxruntime.dylib"
         let fixture = base.appendingPathComponent("fixture")
         try fm.createDirectory(at: fixture.appendingPathComponent("runtime/lib"), withIntermediateDirectories: true)
-        try Data("runtime fixture".utf8).write(to: fixture.appendingPathComponent("runtime/lib/libonnxruntime.1.29.0.dylib"))
+        try Data("runtime fixture".utf8).write(to: fixture.appendingPathComponent("runtime/lib/libonnxruntime.1.32.0.dylib"))
         try fm.createSymbolicLink(atPath: fixture.appendingPathComponent(runtimePath).path,
-                                  withDestinationPath: "libonnxruntime.1.29.0.dylib")
+                                  withDestinationPath: "libonnxruntime.1.32.0.dylib")
         let tar = Process()
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         let archive = base.appendingPathComponent("fixture.tgz")

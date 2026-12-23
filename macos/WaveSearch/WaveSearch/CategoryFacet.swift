@@ -24,10 +24,7 @@ nonisolated struct CategoryFacet: Identifiable, Sendable {
             return .failure(NSError(domain: "WaveSearch", code: Int(count), userInfo: [NSLocalizedDescriptionKey: ifBackendError() ?? String(localized: "Cannot read UCS categories")]))
         }
         return .success(raw.prefix(Int(count)).map { value in
-            func string<T>(_ bytes: T) -> String {
-                withUnsafeBytes(of: bytes) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
-            }
-            return CategoryFacet(id: string(value.cat_id), category: string(value.category), subcategory: string(value.subcategory), count: value.file_count)
+            CategoryFacet(id: cString(from: value.cat_id), category: cString(from: value.category), subcategory: cString(from: value.subcategory), count: value.file_count)
         })
     }
 }

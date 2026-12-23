@@ -22,8 +22,6 @@ extension AppStore {
         set { selects.showsSelects = newValue }
     }
     var selectsDocument: SelectsDocument { selects.document }
-    var isEditingSelects: Bool { selects.isEditing }
-    var selectsStatus: String? { selects.status }
     var favouritePaths: Set<String> {
         get { selects.favouritePaths }
         set { selects.favouritePaths = newValue }

@@ -129,26 +129,15 @@ nonisolated enum PortableSelects {
         guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        // A FIFO must not block open before we can inspect it. Validate the
-        // opened target, retaining support for symlinks without a path-check race.
-        let descriptor = try url.withUnsafeFileSystemRepresentation { path in
-            guard let path else { throw CocoaError(.fileReadInvalidFileName) }
-            return Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        do {
+            return try RegularFileReader.read(url, maxBytes: limit)
+        } catch RegularFileReader.Error.invalidPath {
+            throw CocoaError(.fileReadInvalidFileName)
+        } catch RegularFileReader.Error.notRegularFile {
+            throw ImportError.notRegularFile
+        } catch RegularFileReader.Error.tooLarge {
+            throw CocoaError(.fileReadTooLarge)
         }
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? file.close() }
-        var info = Darwin.stat()
-        guard Darwin.fstat(descriptor, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw ImportError.notRegularFile }
-        guard info.st_size <= limit else { throw CocoaError(.fileReadTooLarge) }
-        var data = Data()
-        while let part = try file.read(upToCount: min(64 * 1024, limit + 1 - data.count)), !part.isEmpty {
-            try Task.checkCancellation()
-            data.append(part)
-            guard data.count <= limit else { throw CocoaError(.fileReadTooLarge) }
-        }
-        return data
     }
 
     static func writeExport(_ url: URL) throws {
