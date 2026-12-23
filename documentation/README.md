@@ -7,6 +7,11 @@ current WaveSearch application.
   printable A4 architecture and import-workflow explainer, with an
   [editable source and verification notes](handbook/README.md).
 
+- [Showcase page](showcase/index.html) — a product page with an in-browser demo of
+  search, preview and editor imports. Its sounds and file details are synthetic; its
+  app screenshots (`showcase/shots/`) show the macOS app with synthetic sounds.
+  The [icon proposals](showcase/logo.html) show two candidate app icons, not yet used by the app.
+
 ## Performance and portability
 
 - [Indexed audio metadata](AUDIO_METADATA.md) — sparse WAV text extraction,

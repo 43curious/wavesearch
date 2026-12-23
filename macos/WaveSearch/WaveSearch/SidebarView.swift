@@ -12,11 +12,13 @@ struct SidebarView: View {
                 Label("All Libraries", systemImage: "music.note.list")
                     .tag(Optional<Int>.none)
                     .listRowSeparator(.hidden)
+                    .listRowBackground(SidebarRowBackground(isSelected: selection == nil))
             }
             Section("Libraries") {
                 ForEach(store.folders) { folder in
                     FolderRow(folder: folder)
                         .tag(Optional(folder.id))
+                        .listRowBackground(SidebarRowBackground(isSelected: selection == folder.id))
                         .contextMenu {
                             LibraryFolderActions(folder: folder)
                         }
@@ -161,13 +163,31 @@ struct LibraryFolderActions: View {
     }
 }
 
+/// Draws the selected library in the theme's accent over the native selection,
+/// which uses the fixed asset color and turns gray when the list or window loses
+/// focus: solid while focused, tinted otherwise. Opaque in both cases.
+private struct SidebarRowBackground: View {
+    let isSelected: Bool
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        if isSelected {
+            let shape = RoundedRectangle(cornerRadius: 8)
+            shape
+                .fill(AppTheme.chrome)
+                .overlay(AppTheme.accent.opacity(prominence == .increased ? 1 : 0.25), in: shape)
+                .padding(.horizontal, 10)
+        }
+    }
+}
+
 struct FolderRow: View {
     let folder: LibraryFolder
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: folder.isMissing ? "externaldrive.badge.xmark" : "folder.fill")
-                .foregroundStyle(folder.isMissing ? Color.red : AppTheme.accent)
+            RowIcon(systemName: folder.isMissing ? "externaldrive.badge.xmark" : "folder.fill",
+                    color: folder.isMissing ? .red : AppTheme.accent)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text(folder.name)

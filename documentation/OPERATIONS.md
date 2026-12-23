@@ -101,7 +101,7 @@ file URL to the editor; **Copy files to Exports** copies whole files unchanged
 and renders selected waveform ranges as trimmed WAVs. Appearance
 contains System/Light/Dark mode and a color theme (Ocean, Forest, Ember, Rose,
 Violet) that sets the accent and both waveform colors together, with a live
-preview. These preferences persist across launches.
+preview. Rose is the default. These preferences persist across launches.
 
 **Delete Waveform Cache…** confirms before clearing both waveform tiers, legacy
 peaks/analyses, failures, and the host's waveform memory cache. The app drains

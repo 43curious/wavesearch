@@ -50,7 +50,8 @@ private struct AppAppearanceModifier: ViewModifier {
 /// selections and both waveform layers.
 enum ColorTheme: String, CaseIterable, Identifiable {
     case ocean, forest, ember, rose, violet
-    static let `default` = ColorTheme.ocean
+    /// Also the AccentColor asset, which native selections use whatever the theme.
+    static let `default` = ColorTheme.rose
     var id: String { rawValue }
 
     var title: String {
