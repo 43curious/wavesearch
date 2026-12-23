@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 : "${RUNNER_TEMP:?GitHub Actions RUNNER_TEMP is required}"
 : "${GITHUB_PATH:?GitHub Actions GITHUB_PATH is required}"
 : "${GITHUB_ENV:?GitHub Actions GITHUB_ENV is required}"
-version="$(cat .zig-version)"
+version="$(tr -d '\r\n' < .zig-version)"
 checksums_file="${WS_ZIG_CHECKSUMS_FILE:-$PWD/.zig-checksums}"
 ext=tar.xz
 exe=zig
@@ -49,6 +49,7 @@ with open(path) as f:
             break
 PY
 )"
+    pinned_checksum="$(printf '%s' "$pinned_checksum" | tr -d '\r')"
 fi
 
 archive="$RUNNER_TEMP/zig.$ext"
@@ -69,7 +70,7 @@ if [ -n "$cache_dir" ] && [ -n "$pinned_checksum" ] && [ -f "$cached_archive" ];
 fi
 
 if [ "$use_cached" -eq 0 ]; then
-    curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
+    curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 300 --proto '=https' --tlsv1.2 \
         https://ziglang.org/download/index.json -o "$RUNNER_TEMP/zig-index.json"
     python3 - "$version" "$platform" "$RUNNER_TEMP/zig-index.json" > "$RUNNER_TEMP/zig-release.txt" <<'PY'
 import json, sys
@@ -78,12 +79,14 @@ with open(sys.argv[3]) as source:
 print(release["tarball"], release["shasum"].lower())
 PY
     read -r url checksum < "$RUNNER_TEMP/zig-release.txt"
+    url="$(printf '%s' "$url" | tr -d '\r')"
+    checksum="$(printf '%s' "$checksum" | tr -d '\r')"
     if [ -n "$pinned_checksum" ] && [ "$checksum" != "$pinned_checksum" ]; then
         echo "Upstream Zig index checksum does not match pinned .zig-checksums" >&2
         exit 1
     fi
     expected_checksum="${pinned_checksum:-$checksum}"
-    curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
+    curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 300 --proto '=https' --tlsv1.2 \
         "$url" -o "$archive"
     verify_sha256 "$expected_checksum" "$archive"
     if [ -n "$cache_dir" ]; then
@@ -116,7 +119,7 @@ PY
 else
     tar -xJf "$archive" --strip-components=1 -C "$RUNNER_TEMP/wavesearch-zig"
 fi
-test "$("$RUNNER_TEMP/wavesearch-zig/$exe" version)" = "$version"
+test "$("$RUNNER_TEMP/wavesearch-zig/$exe" version | tr -d '\r')" = "$version"
 # Keep the verified executable even when native build scripts extend PATH.
 echo "ZIG=$RUNNER_TEMP/wavesearch-zig/$exe" >> "$GITHUB_ENV"
 echo "$RUNNER_TEMP/wavesearch-zig" >> "$GITHUB_PATH"

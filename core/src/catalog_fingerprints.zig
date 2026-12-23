@@ -634,7 +634,10 @@ pub fn candidatesForIds(allocator: std.mem.Allocator, ids: []const i32) ![]Candi
     try rows.ensureTotalCapacity(allocator, ids.len);
 
     const CHUNK = 64;
-    var chunk_rows: [CHUNK]Candidate = undefined;
+    // Candidate carries fixed path/name buffers (~3.4 KiB each): heap-allocate
+    // the batch scratch so small 512 KiB worker stacks never overflow on Linux.
+    const chunk_rows = try allocator.alloc(Candidate, @min(ids.len, CHUNK));
+    defer allocator.free(chunk_rows);
     var chunk_present: [CHUNK]bool = undefined;
     var offset: usize = 0;
     while (offset < ids.len) : (offset += CHUNK) {

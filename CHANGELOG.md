@@ -447,17 +447,20 @@ explicitly assigned. Entries describe changes, not planned features.
 ### Fixed
 
 - Fixed continuous GitHub Actions CI failures and hardened the CI/CD pipeline:
-  added `.gitattributes` enforcing LF line endings so `zig fmt --check` passes
-  on Windows runners; replaced fake-`curl` unlinking with a failing offline
-  stub in `scripts/test-ci-toolchain.py` so corrupted-cache tests no longer
-  fall through to system `curl` on Linux runners; pinned official Zig `0.17.0`
+  heap-allocated the 64-row `Candidate` scratch buffers (~216 KiB each) in
+  `catalog_fingerprints.candidatesForIds` and `db.hydrateLexicalHits` so small
+  512 KiB worker stacks never overflow on Linux x86_64; added `.gitattributes`
+  enforcing LF line endings so `zig fmt --check` passes on Windows runners;
+  replaced fake-`curl` unlinking with a failing offline stub in
+  `scripts/test-ci-toolchain.py` so corrupted-cache tests no longer fall
+  through to system `curl` on Linux runners; pinned official Zig `0.17.0`
   SHA-256 digests in `.zig-checksums` and verified cached archives solely
   against the checked-in digests (preventing cache-poisoning bypasses) with
-  TLS 1.2+ enforcement and Zip-Slip checks in `scripts/setup-ci-zig.sh`;
-  switched hosted macOS CI/release runners from congested `macos-26` to
-  `macos-15` (still selecting Xcode 26); and isolated unsigned alpha release
-  jobs from the `release` environment's signing secrets in
-  `.github/workflows/release.yml`.
+  TLS 1.2+, timeouts, Windows CRLF stripping, and Zip-Slip checks in
+  `scripts/setup-ci-zig.sh`; switched hosted macOS CI/release runners from
+  congested `macos-26` to `macos-15` (still selecting Xcode 26); and isolated
+  unsigned alpha release jobs from the `release` environment's signing secrets
+  in `.github/workflows/release.yml`.
 - `catalog_backup.restoreFrom` now closes the read-only lexical reader, clears
   cached main-connection SQLite statements, and bumps `connection_serial`
   atomically before publishing a restored catalog; `backupTo`, `compactTo`, and
