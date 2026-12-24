@@ -67,25 +67,6 @@ pub const WSFileIdentity = extern struct {
     mtime_ns: i64,
 };
 
-pub const WSDuplicateVerification = extern struct {
-    struct_size: u32,
-    version: u32,
-    file_id: c_int,
-    candidate_count: u32,
-    verified_count: u32,
-    reserved: u32,
-    source_bytes_read: u64,
-};
-
-pub const WSFingerprintStorageResult = extern struct {
-    struct_size: u32,
-    version: u32,
-    processed_count: u32,
-    reserved: u32,
-    bytes_before: u64,
-    bytes_after: u64,
-};
-
 pub const WS_SEMANTIC_STATUS_VERSION: u32 = 2;
 pub const WSSemanticStatus = extern struct {
     struct_size: u32,
@@ -121,17 +102,6 @@ pub const WSExampleResult = extern struct {
     offset_ms: i32,
     embedding_rank: i32,
     acoustic_group_id: i64,
-};
-
-pub const WS_ACOUSTIC_GROUP_VERSION: u32 = 1;
-pub const WSAcousticGroup = extern struct {
-    struct_size: u32,
-    version: u32,
-    file_id: c_int,
-    member_count: u32,
-    group_id: i64,
-    confidence_ppm: u32,
-    reserved: u32,
 };
 
 pub const WS_OPERATION_STATUS_VERSION: u32 = 1;

@@ -14,10 +14,8 @@ extern "C" {
 #define WS_ABI_VERSION 2u
 #define WS_CAP_QUERY_CANCELLATION (UINT64_C(1) << 0)
 #define WS_CAP_WAVEFORM_V1        (UINT64_C(1) << 1)
-#define WS_CAP_EXTERNAL_SEMANTIC  (UINT64_C(1) << 2)
+// Bits 2, 4 and 5 named families removed in ABI 2; leave them unassigned.
 #define WS_CAP_CLAP              (UINT64_C(1) << 3)
-#define WS_CAP_EXACT_DUPLICATES  (UINT64_C(1) << 4)
-#define WS_CAP_FINGERPRINT_REPACK (UINT64_C(1) << 5)
 #define WS_CAP_FILE_METADATA     (UINT64_C(1) << 7)
 #define WS_CAP_UCS_CATEGORIES    (UINT64_C(1) << 8)
 #define WS_CAP_SPECTRUM          (UINT64_C(1) << 10)
@@ -110,8 +108,6 @@ typedef struct {
 // folder_id=-1 means all libraries, max_categories<=753. Exact array element
 // sizes required. Returns count, -1 error. Discard output on error.
 int ws_category_list_v1(int folder_id, WSCategory *out, int max_categories);
-// Returns 1 known, 0 unknown/missing, -1 error; unchanged output on 0/-1.
-int ws_file_category_v1(int file_id, WSCategory *out);
 // Existing search APIs accept cat:CatID, alone or with text/duration filters.
 
 typedef struct WSQueryRequest WSQueryRequest;
@@ -194,17 +190,6 @@ typedef struct {
     int64_t acoustic_group_id;
 } WSExampleResult;
 
-#define WS_ACOUSTIC_GROUP_VERSION 1u
-typedef struct {
-    uint32_t struct_size;
-    uint32_t version;
-    int file_id;
-    uint32_t member_count;
-    int64_t group_id;
-    uint32_t confidence_ppm;
-    uint32_t reserved;
-} WSAcousticGroup;
-
 #define WS_OPERATION_STATUS_VERSION 1u
 typedef struct {
     uint32_t struct_size;
@@ -247,7 +232,6 @@ typedef struct {
 typedef struct WSEngine WSEngine;
 WSEngine *ws_engine_create_v1(void);
 int ws_engine_open_v1(WSEngine *engine, const char *db_path);
-int ws_engine_close_v1(WSEngine *engine);
 void ws_engine_destroy_v1(WSEngine *engine);
 
 // Index a folder. folder_id is your integer identifier for this folder.
@@ -277,14 +261,6 @@ int ws_operation_status(WSOperationStatus *out);
 #define WS_REFINEMENT_QUEUE_WAVEFORM 1u
 #define WS_REFINEMENT_QUEUE_ACOUSTIC 2u
 #define WS_REFINEMENT_QUEUE_SEMANTIC 4u
-// Nonblocking, allocation-free 2:1:1 queue selection. Initialize *cursor to 0
-// and retain it across admitted steps. ready_mask combines the constants above;
-// return one ready queue or 0 if none are ready (unknown bits are ignored).
-// A continuously ready queue gets a turn within four selections. Hosts enforce
-// admission, backoff, cancellation/draining, and one-file step limits. This is
-// a step-count bound, not a wall-clock guarantee. Caller owns/synchronizes cursor.
-// Does not require an open engine; a null cursor returns 0.
-uint32_t ws_refinement_next_queue(uint32_t *cursor, uint32_t ready_mask);
 
 // WS_CAP_REFINEMENT_POLICY: portable admission policy, sliding-window ETA
 // estimator, and unified queue-status snapshot shared across all frontends.
@@ -393,9 +369,6 @@ int ws_integrity_check(uint32_t flags, WSIntegrityReport *out);
 // Online SQLite backup/recovery; safe with WAL and concurrent readers.
 int ws_backup_create(const char *destination);
 int ws_backup_restore(const char *source);
-// Create a checked 16 KiB-page copy at a NEW path. Does not rewrite the live DB.
-// Retain the original/backup before restoring this copy (temporary disk needed).
-int ws_backup_compact(const char *destination);
 
 // How many files are indexed for this folder.
 int  ws_folder_count(int folder_id);
@@ -429,13 +402,10 @@ int ws_search_needs_refinement(const char *query);
 int ws_search_v2(WSQueryRequest *request, const char *query, int folder_id,
                  WSResult *out, int max_results, uint32_t flags);
 // Live keyset pages (<=1000 rows): null/0 starts, last name/ID continues.
-// Uses the same NOCASE name + ID order as listing. Restart after catalog changes.
+// Ordered by case-insensitive name, then ID. Restart after catalog changes.
 int ws_list_folder_page_v2(WSQueryRequest *request, int folder_id,
                            const char *after_name, int after_id,
                            WSResult *out, int max_results);
-// The first max_results files of one folder (not -1), in that order.
-int ws_list_folder_v2(WSQueryRequest *request, int folder_id,
-                      WSResult *out, int max_results);
 // Find near-duplicates and semantic neighbors for a WAV example path.
 // Every out[i].struct_size must equal sizeof(WSExampleResult).
 int ws_search_by_example_v2(WSQueryRequest *request, const char *path, int folder_id,
@@ -466,21 +436,6 @@ uint64_t ws_refinement_generation(void);
 // max_files=0 means all pending files. Returns successful embeddings or -1.
 int ws_clap_index_pending_v2(int folder_id, int max_files,
                              uint64_t expected_generation);
-
-// Register (or select) a versioned external semantic model. model_key is the
-// provider-defined model-pack identity. Vectors use normalized f32le-l2-v1.
-int ws_semantic_model_set(const char *model_key, int dimension);
-
-// Store a normalized audio embedding for the active model. content_hash must
-// match the currently indexed file, preventing stale provider output.
-int ws_semantic_embedding_upsert(int file_id, int64_t content_hash,
-                                 const float *vector, int dimension);
-
-// Hybrid lexical/semantic search using a normalized text embedding supplied by
-// an external provider. If no model is active, this falls back to lexical-only.
-int ws_search_with_embedding(const char *query, const float *query_vector,
-                             int dimension, int folder_id, WSResult *out,
-                             int max_results);
 
 // Read active model identity, generation, embedded/pending/failed counts, and
 // whether the built-in CLAP provider is loaded. out->struct_size must be set.
@@ -532,10 +487,6 @@ int ws_acoustic_index_pending_v2(int folder_id, int max_files,
 
 // Read fingerprint indexing status. out->struct_size must be set.
 int ws_acoustic_status(WSAcousticStatus *out);
-
-// Resolve robust duplicate-family information for one indexed file.
-// out->struct_size must be initialized to sizeof(WSAcousticGroup).
-int ws_acoustic_group(int file_id, WSAcousticGroup *out);
 
 // Rebuild dirty duplicate-family groups even if offline folders still have
 // pending fingerprints. Returns 1 if rebuilt, 0 if already clean, -1 on error.
@@ -685,15 +636,8 @@ int ws_waveform_analyzer_finish_v1(WSWaveformAnalyzer *analyzer,
                                    WSWaveformResult **out_result);
 void ws_waveform_analyzer_destroy(WSWaveformAnalyzer *analyzer);
 
-// Create a canonical core result from one host-accelerated highest level.
-// peaks are channel-major and copied during the call. BACKEND_ACCELERATE is a
-// host-result identity; analyzer_create itself implements AUTO/PORTABLE only.
 // Result handles are immutable and may be read concurrently, but each handle
 // must be destroyed exactly once after all readers finish.
-int ws_waveform_result_create_v1(const WSWaveformResultInfo *info,
-                                 const WSWaveformPeak *peaks,
-                                 uint64_t peak_count,
-                                 WSWaveformResult **out_result);
 int ws_waveform_result_info_v1(const WSWaveformResult *result,
                                WSWaveformResultInfo *out_info);
 // For copy/serialize, a NULL output with capacity 0 is a successful size query
@@ -800,24 +744,16 @@ int ws_waveform_tier_touch(int file_id, uint32_t tier);
 int ws_waveform_work_claim_v2(WSWaveformWorkClaim *out);
 int ws_waveform_work_renew(int file_id, uint64_t claim_token);
 int ws_waveform_work_release(int file_id, uint64_t claim_token);
-int ws_waveform_work_pending(void);
 int ws_waveform_work_fail_v2(int file_id, int64_t content_hash,
                              int64_t file_size, int64_t mtime_ns,
                              uint64_t claim_token, int permanent,
                              const char *detail);
 int ws_waveform_cache_status(WSWaveformCacheStatus *out);
-int ws_waveform_cache_set_detailed_budget(int64_t bytes);
 // Delete all waveform tiers, legacy analyses/peaks, and failure state, and reset
 // pending work. Drain waveform producers first; clear host memory caches after.
 // Keeps indexed files, acoustic/semantic refinements, and the detailed budget.
 // Freed SQLite pages are reused; this does not vacuum the database.
 int ws_waveform_cache_clear(void);
-
-// Returns the count only for current full-hash identities whose complete bytes
-// verify equal. Provisional, sampled, historical/unknown or ambiguous groups
-// return 0; source/cancellation/DB failures return -1. Includes the source itself.
-// This may read whole files: call off the UI thread and drain before shutdown.
-int ws_duplicate_count(int64_t content_hash);
 
 #define WS_FILE_IDENTITY_VERSION 1u
 #define WS_IDENTITY_UNKNOWN 0u
@@ -835,34 +771,6 @@ typedef struct {
 // Indexed hash strength/algorithm; historical rows stay unknown until rescanned.
 // Full hashing is a candidate identity, not proof against a hash collision.
 int ws_file_identity_v1(int file_id, WSFileIdentity *out);
-
-#define WS_DUPLICATE_VERIFICATION_VERSION 1u
-typedef struct {
-    uint32_t struct_size, version;
-    int file_id;
-    uint32_t candidate_count, verified_count, reserved;
-    uint64_t source_bytes_read;
-} WSDuplicateVerification;
-// Request-local complete-byte verification of same hash/kind/algorithm/size
-// candidates, including fast/sampled identities. Includes the source itself.
-// No catalog mutation or cross-file analysis sharing. Constant scratch memory,
-// potentially large I/O; invoke off-main and drain before releasing file access.
-// Returns 0, -1 on failure, or WS_QUERY_CANCELLED; discard out on failure/cancel.
-int ws_duplicate_verify_v1(WSQueryRequest *request, int file_id,
-                            WSDuplicateVerification *out);
-
-#define WS_FINGERPRINT_STORAGE_RESULT_VERSION 1u
-typedef struct {
-    uint32_t struct_size, version, processed_count, reserved;
-    uint64_t bytes_before, bytes_after;
-} WSFingerprintStorageResult;
-// Explicit resumable lossless repack, max_files=1..1024, one row at a time.
-// Completed rows stay committed if a later row fails/cancels. No PCM decoding,
-// model/algorithm change, or posting/group rebuild. Freed pages remain reusable;
-// ws_backup_compact can create a smaller physical copy at a NEW path.
-// Returns 0, -1, or WS_QUERY_CANCELLED; discard out on failure/cancellation.
-int ws_fingerprint_storage_repack_v1(WSQueryRequest *request, int max_files,
-                                      WSFingerprintStorageResult *out);
 
 // Borrowed thread-local NUL-terminated diagnostic (never free). Copy immediately
 // on the failing worker: the next failure on that thread overwrites it; success

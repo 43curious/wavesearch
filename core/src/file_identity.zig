@@ -113,31 +113,6 @@ pub const Source = struct {
         verifyStatUnchanged(self.io, self.path, self.file, self.stat) catch return error.StaleContentIdentity;
         try query_cancel.check();
     }
-
-    /// Compare every byte before confirming equality, with fixed 128 KiB PCM-
-    /// independent scratch. Matching sampled or full hashes are only candidates.
-    pub fn equals(self: *Source, other: *Source) !bool {
-        if (self.stat.size != other.stat.size) return false;
-        var a: [FAST_HASH_BLOCK_SIZE]u8 = undefined;
-        var b: [FAST_HASH_BLOCK_SIZE]u8 = undefined;
-        var offset: u64 = 0;
-        var equal = true;
-        while (offset < self.stat.size) {
-            try query_cancel.check();
-            const wanted: usize = @intCast(@min(a.len, self.stat.size - offset));
-            const left: audio_file.Reader = .{ .handle = &self.file, .io = self.io, .size = self.stat.size };
-            const right: audio_file.Reader = .{ .handle = &other.file, .io = other.io, .size = other.stat.size };
-            if (try left.readAll(a[0..wanted], offset) != wanted or try right.readAll(b[0..wanted], offset) != wanted) return error.StaleContentIdentity;
-            if (!std.mem.eql(u8, a[0..wanted], b[0..wanted])) {
-                equal = false;
-                break;
-            }
-            offset += wanted;
-        }
-        try self.confirm();
-        try other.confirm();
-        return equal;
-    }
 };
 
 /// Fails unless both `path` and the already-open `file` still match `expected`.

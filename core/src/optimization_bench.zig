@@ -48,9 +48,7 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
     if (std.mem.eql(u8, mode, "fingerprint")) return fingerprintBench(io, count);
-    if (std.mem.eql(u8, mode, "duplicates")) return duplicateBench(io, path, count);
     if (std.mem.eql(u8, mode, "fingerprint-codec")) return fingerprintCodecBench(io, count);
-    if (std.mem.eql(u8, mode, "fingerprint-storage")) return fingerprintStorageBench(io, path, count);
     if (std.mem.eql(u8, mode, "trigram-detail")) return trigramDetailBench(path, count);
     if (std.mem.eql(u8, mode, "fingerprint-file")) return fingerprintFileBench(io, path, count);
     if (std.mem.eql(u8, mode, "clap-windows")) return clapWindowsBench(io, path, count);
@@ -285,21 +283,6 @@ fn clapWindowsBench(io: std.Io, path: []const u8, repeats: usize) !void {
     std.debug.print("repeats={d} windows={d} preprocessing_ms={d:.3} window_digest={x} peak_rss_bytes={d}\n", .{ repeats, windows, perf.milliseconds(elapsed(io, start)), digest.final(), perf.peakRssBytes() });
 }
 
-// Caller-owned PATH.audio fixture; no source is modified or deleted.
-fn duplicateBench(io: std.Io, path: []const u8, count: usize) !void {
-    const directory = try std.fmt.allocPrint(allocator, "{s}.audio", .{path});
-    defer allocator.free(directory);
-    var start = std.Io.Clock.awake.now(io);
-    try search.indexFolder(allocator, 1, directory);
-    const index_ns = elapsed(io, start);
-    if (try db.countForFolder(1) != count) return error.UnexpectedFixture;
-    const info = (try db.inspectFile("a.wav")) orelse return error.FileNotFound;
-    start = std.Io.Clock.awake.now(io);
-    const result = try db.verifyDuplicates(@intCast(info.id));
-    const duration = elapsed(io, start);
-    std.debug.print("files={d} index_ms={d:.3} verify_ms={d:.3} candidate_count={d} verified_count={d} source_read_bytes={d} peak_rss_bytes={d}\n", .{ count, perf.milliseconds(index_ns), perf.milliseconds(duration), result.candidate_count, result.verified_count, result.bytes_read, perf.peakRssBytes() });
-}
-
 fn fingerprintCodecBench(io: std.Io, seconds: usize) !void {
     if (seconds > 60) return error.InvalidArguments;
     const samples = try allocator.alloc(f32, seconds * 16000);
@@ -349,43 +332,6 @@ fn benchScalar(h: *db.c.sqlite3, sql: [*:0]const u8) !i64 {
     defer _ = db.c.sqlite3_finalize(stmt);
     if (db.c.sqlite3_step(stmt) != db.c.SQLITE_ROW) return error.StepFailed;
     return db.c.sqlite3_column_int64(stmt, 0);
-}
-
-fn fingerprintStorageBench(io: std.Io, path: []const u8, count: usize) !void {
-    try db.insertSyntheticBenchmarkFiles(count);
-    const algorithm = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
-    var landmarks: [200]fingerprint.Landmark = undefined;
-    for (&landmarks, 0..) |*landmark, i| landmark.* = .{ .hash = @intCast(i / 25), .frame = @intCast((i % 25) * 32) };
-    const raw = try fingerprint.serializeRaw(allocator, &landmarks);
-    defer allocator.free(raw);
-    const selected = try fingerprint.selectors(allocator, &landmarks);
-    defer allocator.free(selected);
-    for (0..count) |i| try db.fingerprints.upsertFingerprint(algorithm, @intCast(i + 1), @intCast(i + 1), raw, selected);
-    try db.fingerprints.rebuildAcousticGroups(allocator, algorithm);
-    const h = try benchHandle(path);
-    defer _ = db.c.sqlite3_close_v2(h);
-    if (db.c.sqlite3_exec(h, "UPDATE file_fingerprints SET storage_version=0;", null, null, null) != db.c.SQLITE_OK) return error.ExecFailed;
-    const before = try benchScalar(h, "SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()");
-    const start = std.Io.Clock.awake.now(io);
-    var bytes_before: u64 = 0;
-    var bytes_after: u64 = 0;
-    var processed: usize = 0;
-    while (true) {
-        const result = try db.repackFingerprints(allocator, 16);
-        bytes_before += result.bytes_before;
-        bytes_after += result.bytes_after;
-        processed += result.processed_count;
-        if (result.processed_count == 0) break;
-    }
-    const duration = elapsed(io, start);
-    if (processed != count or (try db.backup.integrityCheck(true)).errors_found != 0) return error.StorageRegression;
-    const after = try benchScalar(h, "SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()");
-    const copy = try std.fmt.allocPrint(allocator, "{s}.compact", .{path});
-    defer allocator.free(copy);
-    defer std.Io.Dir.cwd().deleteFile(io, copy) catch {};
-    try db.backup.compactTo(copy);
-    const stat = try std.Io.Dir.cwd().statFile(io, copy, .{});
-    std.debug.print("files={d} payload_before={d} payload_after={d} allocated_before={d} allocated_after={d} compact_db_bytes={d} repack_ms={d:.3} peak_rss_bytes={d}\n", .{ count, bytes_before, bytes_after, before, after, stat.size, perf.milliseconds(duration), perf.peakRssBytes() });
 }
 
 fn trigramDetailBench(path: []const u8, count: usize) !void {

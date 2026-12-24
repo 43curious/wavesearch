@@ -10,7 +10,7 @@ steps so that queue selection and foreground admission happen between files.
 ## Fair background scheduling
 
 `core/src/refinement_schedule.zig` owns a small allocation-free weighted
-selector, exported as the additive `ws_refinement_next_queue` C API. Hosts keep
+selector, exported through `ws_refinement_schedule_next_v1`. Hosts keep
 a cursor initialized to zero, supply a ready-queue bitmask, and execute the
 selected step after applying foreground/system admission rules. The sequence
 weights waveforms twice as much as acoustic or semantic work (2:1:1), skips

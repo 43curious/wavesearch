@@ -7,7 +7,7 @@ include schema-12 storage/counters, bounded retrieval/staging, pagination,
 metadata caching and graded ranking. The original inventory below remains
 historical; this follow-up does not claim every unchecked portability item done.
 
-Schema 14 adds [bounded fingerprint extraction, lossless repacking, and explicit
+Schema 14 adds [bounded fingerprint extraction, lossless storage, and explicit
 source identity verification](INDEXING_STORAGE_IDENTITIES.md), with canonical v3
 output retained. Reduced-detail trigrams and on-demand universal waveforms remain
 experiments rather than assumed storage improvements.

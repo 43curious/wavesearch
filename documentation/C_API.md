@@ -33,9 +33,8 @@ the process, and allow unknown bits to be ignored. They do not describe catalog
 contents or runtime readiness. `WS_CAP_CLAP` means the verified provider APIs
 exist; it does not imply installed models, a compatible runtime, a loaded
 provider or any embeddings. Use `ws_semantic_status` after initialization for
-runtime state. The other bits cover external semantic embeddings, query-local
-cancellation, streaming waveform v1, exact duplicate verification and fingerprint
-storage repacking, as named in the header. `WS_CAP_FILE_LOOKUP` adds committed
+runtime state. The other bits cover query-local cancellation and streaming
+waveform v1, as named in the header. `WS_CAP_FILE_LOOKUP` adds committed
 row lookup by stable ID or exact path; it does not imply filesystem existence.
 `WS_CAP_FILE_METADATA` adds versioned technical metadata lookup without opening
 source files. `WS_CAP_SUBTREE_SCAN` adds `ws_index_subtrees_v1`, which rescans
@@ -56,8 +55,7 @@ internal volumes on Apple silicon. `WS_CAP_LONG_PATHS` adds `ws_file_path_v1`,
 which copies a file's full UTF-8 path without the 1024-byte `WSResult.path`
 limit (call with `out_buf = NULL, capacity = 0` to query the required length).
 `WS_CAP_ENGINE_HANDLE` adds the opaque `WSEngine` lifecycle handle
-(`ws_engine_create_v1`, `ws_engine_open_v1`, `ws_engine_close_v1`,
-`ws_engine_destroy_v1`). Only one handle can hold an open catalog at a time.
+(`ws_engine_create_v1`, `ws_engine_open_v1`, `ws_engine_destroy_v1`). Only one handle can hold an open catalog at a time.
 
 Additive functions and capability bits retain the ABI version. Existing function
 signatures, struct layouts, capability-bit assignments and ownership semantics
@@ -85,29 +83,31 @@ signatures and struct layouts are unchanged from ABI 1.
 
 | Removed | Use instead |
 | --- | --- |
-| `ws_init`, `ws_deinit` | `ws_engine_create_v1`/`open_v1`, `ws_engine_close_v1`/`destroy_v1` |
+| `ws_init`, `ws_deinit` | `ws_engine_create_v1`/`open_v1`/`destroy_v1` |
 | `ws_index_folder` | `ws_index_folder_ex` |
 | `ws_search` | `ws_search_v2` |
-| `ws_list_folder` | `ws_list_folder_page_v2` or `ws_list_folder_v2` |
+| `ws_list_folder` | `ws_list_folder_page_v2` |
 | `ws_search_by_example`, `ws_search_by_example_pcm` | The `_v2` forms, with request cancellation |
 | `ws_acoustic_index_pending`, `ws_clap_index_pending` | The `_v2` forms, with the refinement generation |
 | `ws_waveform_work_claim`, `ws_waveform_work_fail`, `WSWaveformWorkItem` | The `_v2` forms, with a claim token |
 | `ws_waveform` | `ws_waveform_analyzer_*`: extrema tiers and loudness instead of RMS values |
 | `ws_waveform_cache_size`, `ws_waveform_cache_load`, `ws_waveform_cache_store` | `ws_waveform_tier_size`, `ws_waveform_tier_load`, `ws_waveform_tiers_store` |
+| `ws_list_folder_v2` | `ws_list_folder_page_v2`, up to 1,000 rows per call |
+| `ws_engine_close_v1` | `ws_engine_destroy_v1`, which closes the catalog |
+| `ws_refinement_next_queue` | `ws_refinement_schedule_next_v1` |
+| `ws_waveform_work_pending` | `waveform_work_pending` in `ws_refinement_status_v1` |
+| `ws_file_category_v1` | `ws_category_list_v1` and the `cat:` search filter |
+| `ws_waveform_result_create_v1` | `ws_waveform_analyzer_*` |
+| `ws_semantic_model_set`, `ws_semantic_embedding_upsert`, `ws_search_with_embedding` | None: embeddings come from the built-in CLAP provider |
+| `ws_acoustic_group`, `ws_duplicate_count`, `ws_duplicate_verify_v1` | None: `ws_search_by_example_v2` results carry `acoustic_group_id` |
+| `ws_backup_compact`, `ws_fingerprint_storage_repack_v1`, `ws_waveform_cache_set_detailed_budget` | None |
 
-Catalog and provider state is still process-wide: `WSEngine` controls the lifecycle,
-and the other calls use whichever engine is open. Opening several catalogs at once
-would need the handle in every catalog call, and so another ABI version.
+Catalog and provider state is process-wide: `WSEngine` controls the lifecycle, and
+the other calls use whichever engine is open. One open catalog per process is the
+supported design.
 
-Other exports the macOS app does not call are kept deliberately for other
-hosts and tools: `ws_abi_version`/`ws_capabilities` (negotiation for dynamic
-loaders), the external-embedding family
-(`ws_semantic_model_set`, `ws_semantic_embedding_upsert`,
-`ws_search_with_embedding`), duplicate and identity lookups
-(`ws_duplicate_count`, `ws_duplicate_verify_v1`, `ws_file_identity_v1`,
-`ws_file_category_v1`, `ws_acoustic_group`), and maintenance
-(`ws_backup_compact`, `ws_fingerprint_storage_repack_v1`,
-`ws_waveform_cache_set_detailed_budget`).
+Every export has a caller in the macOS or Qt app except `ws_capabilities`, which
+hosts use for negotiation. Add an entry point only together with its first caller.
 
 ## Buffers, strings and errors
 
@@ -171,11 +171,10 @@ host admission, a UI-latency guarantee, or lifecycle isolation between calls.
 | --- | --- | --- |
 | ABI/capabilities; refinement queue selection | No catalog needed. Caller owns the queue cursor. | Queries are constant; synchronize each cursor in the host. |
 | `ws_engine_open_v1`/`close_v1`/`destroy_v1`, `ws_backup_restore` | Exclusive host lifecycle transition. Open creates or opens one SQLite catalog; it can migrate schema and unloads the provider. Restore also unloads the provider. | Stop admission and drain all catalog/provider calls before entering. Internal mutation/database locks are not a whole-host drain. |
-| Scan, remove, backup-create, CLAP load/unload, model-set, acoustic/semantic refinement, cache-clear | Require the catalog. Retain source permissions until calls finish. Drain waveform producers before cache-clear and clear host memory caches afterward. | These mutations share a core mutation mutex. A scan holds it through walking/staging/publication; old snapshots remain searchable. Host should admit bounded work instead of queueing many blocked calls. |
-| Search/list, semantic embeddings/status, acoustic groups/status, file identity, waveform cache/tier/work operations, integrity, backup-compact, fingerprint repack | Require the catalog. Cache/work/source identities must match current rows; work claims are leases, not owning memory handles. | Main SQLite connection has a mutex; semantic retrieval has a serialized reusable reader. Index staging/publication uses a separate connection. Multi-call sequences are not transactions. Compaction and repacking can perform substantial work without the outer mutation mutex. |
-| Query handles and request-aware search/list/duplicate/repack | Create/destroy do not require a catalog. Data operations require it. One fresh handle per logical request; sequential lexical/hybrid reuse is allowed. | One operation at a time per handle, with concurrent `ws_query_cancel`. Different handles are independent; catalog/provider locks can still serialize work. Cancellation is sticky. Join calls and cancellers before destroy. NULL cancel/destroy are harmless. |
+| Scan, remove, backup-create, CLAP load/unload, acoustic/semantic refinement, cache-clear | Require the catalog. Retain source permissions until calls finish. Drain waveform producers before cache-clear and clear host memory caches afterward. | These mutations share a core mutation mutex. A scan holds it through walking/staging/publication; old snapshots remain searchable. Host should admit bounded work instead of queueing many blocked calls. |
+| Search/list, semantic status, acoustic status, file identity, waveform cache/tier/work operations, integrity | Require the catalog. Cache/work/source identities must match current rows; work claims are leases, not owning memory handles. | Main SQLite connection has a mutex; semantic retrieval has a serialized reusable reader. Index staging/publication uses a separate connection. Multi-call sequences are not transactions. |
+| Query handles and request-aware search/list | Create/destroy do not require a catalog. Data operations require it. One fresh handle per logical request; sequential lexical/hybrid reuse is allowed. | One operation at a time per handle, with concurrent `ws_query_cancel`. Different handles are independent; catalog/provider locks can still serialize work. Cancellation is sticky. Join calls and cancellers before destroy. NULL cancel/destroy are harmless. |
 | Scan/refinement cancellation, operation status, refinement generation | No catalog needed. Generation and operation counters are process-global. | Atomic status/cancel calls do not acquire the mutation mutex. `ws_cancel_indexing` requests cancellation of scans and derived work; `ws_cancel_refinement` affects derived work only. Status snapshots are informational, not admission/drain barriers. |
-| Exact duplicate verification/count | Require catalog and readable source files; no source ownership transfers. | May read complete files. Request-aware verification supports local cancellation; the legacy count has no query handle. Keep file access until return. Hash equality alone is not byte identity. |
 | Streaming waveform analyzer | No catalog needed. `create` returns an owned analyzer; `finish` returns a separately owned immutable result. Destroy both exactly once. | Sequential create/push/finish on each analyzer; finish at most once. Concurrent cancel is allowed. Join push/finish and cancellers before destroy. PCM and plane arrays are borrowed only during push. |
 | Host-decoded refinement (`ws_host_audio_*`) | Requires the catalog. `begin` returns an owned session; `finish` or `cancel` frees it exactly once. `set_enabled` is process-global. | Sequential push/finish per session; push does no catalog I/O. Next/fail/finish take the mutation mutex, and finish may run inference. Finish observes refinement cancellation through its expected generation. |
 | Waveform results | No catalog needed. Create/deserialize copy input into a library-owned handle. Results outlive their analyzer and can survive catalog shutdown. | Immutable handles allow concurrent info/copy/serialize calls with separate output buffers. Join all readers before result-destroy. NULL analyzer/result destroy is harmless. |
@@ -256,13 +255,11 @@ The focused C contract can also be run with
 
 ## UCS category facets
 
-`WS_CAP_UCS_CATEGORIES` adds `ws_category_list_v1` and `ws_file_category_v1`.
-Both perform catalog I/O only and use `WSCategory` version 1 (176 bytes).
+`WS_CAP_UCS_CATEGORIES` adds `ws_category_list_v1`.
+It performs catalog I/O only and uses `WSCategory` version 1 (176 bytes).
 The list accepts folder `-1` for all libraries and at most 753 entries;
 initialize every array element with exact struct_size. Return is count or -1;
-discard partial arrays on errors. Per-file lookup accepts a struct_size at
-least 176, preserves larger tails, and returns 1 known, 0 unknown/missing or -1
-error, leaving output unchanged on 0/-1. Empty lists may use NULL/zero capacity.
+discard partial arrays on errors. Empty lists may use NULL/zero capacity.
 
 Outputs include the bundled taxonomy version, exact CatID, English category,
 subcategory and catalog count. Index numbers are private to that taxonomy;

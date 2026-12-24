@@ -47,7 +47,7 @@ pub fn main(init: std.process.Init) !void {
         _ = try search.search(allocator, "impaxt", null, results.ptr, results.len);
         typo[run] = @intCast(start.durationTo(clock.now(io)).toNanoseconds());
         start = clock.now(io);
-        _ = try search.listFolder(allocator, @intCast(run % 1000), results.ptr, results.len);
+        _ = try search.listFolderPage(allocator, @intCast(run % 1000), null, 0, results.ptr, results.len);
         folder[run] = @intCast(start.durationTo(clock.now(io)).toNanoseconds());
     }
     std.mem.sort(u64, &exact, {}, std.sort.asc(u64));

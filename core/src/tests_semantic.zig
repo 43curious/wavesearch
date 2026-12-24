@@ -365,26 +365,21 @@ test "additive semantic C ABI layout pointer validation and behavior" {
     try std.testing.expectEqual(@as(usize, 192), @sizeOf(main_c.WSSemanticStatus));
     try std.testing.expectEqual(@sizeOf(abi_c.WSAcousticStatus), @sizeOf(main_c.WSAcousticStatus));
     try std.testing.expectEqual(@sizeOf(abi_c.WSExampleResult), @sizeOf(main_c.WSExampleResult));
-    try std.testing.expectEqual(@sizeOf(abi_c.WSAcousticGroup), @sizeOf(main_c.WSAcousticGroup));
     try std.testing.expectEqual(@as(usize, 32), @sizeOf(main_c.WSAcousticStatus));
     try std.testing.expectEqual(@as(usize, 1344), @sizeOf(main_c.WSExampleResult));
-    try std.testing.expectEqual(@as(usize, 32), @sizeOf(main_c.WSAcousticGroup));
     try std.testing.expectEqual(@sizeOf(abi_c.WSOperationStatus), @sizeOf(main_c.WSOperationStatus));
     try std.testing.expectEqual(@sizeOf(abi_c.WSIntegrityReport), @sizeOf(main_c.WSIntegrityReport));
     try std.testing.expectEqual(@as(usize, 56), @sizeOf(main_c.WSOperationStatus));
     try std.testing.expectEqual(@as(usize, 24), @sizeOf(main_c.WSIntegrityReport));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_clap_load(null, null, 0));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_clap_index_pending_v2(-2, -1, main_c.ws_refinement_generation()));
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_semantic_model_set(null, 2));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_semantic_status(null));
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_search_with_embedding(null, null, 0, -2, null, -1));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_acoustic_index_pending_v2(-2, 0, main_c.ws_refinement_generation()));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_acoustic_status(null));
     const request = main_c.ws_query_create().?;
     defer main_c.ws_query_destroy(request);
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_search_by_example_v2(request, null, -1, null, 1));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_search_by_example_pcm_v2(request, null, 1, 1, 48_000, -1, null, 1));
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_acoustic_group(0, null));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_operation_status(null));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_integrity_check(0, null));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_backup_create(null));
@@ -405,9 +400,8 @@ test "additive semantic C ABI layout pointer validation and behavior" {
     }};
     try db.applyFolderIndex(1, &files);
     const id: i32 = @intCast((try db.inspectFile("Semantic.wav")).?.id);
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_semantic_model_set("abi/model@1", 2));
-    const values = [_]f32{ 1, 0 };
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_semantic_embedding_upsert(id, 77, &values, values.len));
+    _ = try db.embeddings.setSemanticModel("abi/model@1", 2);
+    try db.embeddings.upsertSemanticEmbedding(allocator, id, 77, &.{ 1, 0 });
     var status = std.mem.zeroes(main_c.WSSemanticStatus);
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_semantic_status(&status));
     status.struct_size = @sizeOf(main_c.WSSemanticStatus);
@@ -438,13 +432,8 @@ test "additive semantic C ABI layout pointer validation and behavior" {
     try std.testing.expectEqual(@as(i64, 1), unified.waveform_pending);
     try std.testing.expectEqual(waveform_status.universal_count, unified.waveform_ready);
     try std.testing.expectEqual(waveform_status.failed_count, unified.waveform_failed);
-    try std.testing.expectEqual(@as(u32, @intCast(main_c.ws_waveform_work_pending())), unified.waveform_work_pending);
+    try std.testing.expectEqual(@as(u32, 1), unified.waveform_work_pending);
     try std.testing.expectEqual(@as(u32, 0), unified.semantic_available);
-
-    var out: [2]main_c.WSResult = undefined;
-    try std.testing.expectEqual(@as(c_int, 1), main_c.ws_search_with_embedding("concept", &values, values.len, -1, &out, out.len));
-    try std.testing.expectEqualStrings("Semantic.wav", resultName(&out[0]));
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_semantic_embedding_upsert(id, 77, null, 2));
 }
 
 test "opt-in real CLAP provider text and generated 48k WAV integration" {

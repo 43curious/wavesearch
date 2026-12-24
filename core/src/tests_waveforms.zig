@@ -114,30 +114,10 @@ test "portable streaming waveform analyzer is chunk and layout invariant" {
 }
 
 test "portable waveform WVT3 codec round trips and rejects corruption" {
-    const peaks = [_]main_c.WSWaveformPeak{
-        .{ .minimum = -1, .maximum = 0.5 },
-        .{ .minimum = -0.25, .maximum = 0.75 },
-        .{ .minimum = -0.5, .maximum = 1 },
-        .{ .minimum = 0, .maximum = 0 },
-    };
-    var info = std.mem.zeroes(main_c.WSWaveformResultInfo);
-    info.struct_size = @sizeOf(main_c.WSWaveformResultInfo);
-    info.version = waveform.types.WS_WAVEFORM_RESULT_INFO_VERSION;
-    info.purpose = waveform.PURPOSE_DETAILED;
-    info.resolved_backend = waveform.BACKEND_PORTABLE;
-    info.flags = waveform.RESULT_LOUDNESS_COMPLETE | waveform.RESULT_LUFS_VALID | waveform.RESULT_SAMPLE_PEAK_VALID;
-    info.level_count = 1;
-    info.level_bucket_counts[0] = 2;
-    info.sample_rate = 48_000;
-    info.frame_count = 2;
-    info.source_channel_count = 2;
-    info.rendered_channel_count = 2;
-    info.source_file_size = 100;
-    info.source_mtime_ns = 200;
-    info.source_content_hash = 300;
-    info.integrated_lufs = -18.25;
-    info.sample_peak_dbfs = -1;
-    const result = try waveform.resultFromHost(allocator, info, &peaks);
+    // Channel-major: two buckets of the left channel, then two of the right.
+    const minima = [_]f32{ -1, -0.25, -0.5, 0 };
+    const maxima = [_]f32{ 0.5, 0.75, 1, 0 };
+    const result = try waveform.resultFromFloatBase(allocator, waveform.PURPOSE_DETAILED, waveform.BACKEND_PORTABLE, 48_000, 2, 2, 2, 100, 200, 300, true, -18.25, -1, &minima, &maxima, 2);
     defer result.deinit();
     const size = try waveform.serializedSize(result, waveform.TIER_DETAILED);
     const bytes = try allocator.alloc(u8, size);
@@ -157,13 +137,6 @@ test "portable waveform WVT3 codec round trips and rejects corruption" {
     _ = try waveform.serialize(result, waveform.TIER_DETAILED, bytes);
     bytes[24] ^= 1;
     try std.testing.expectError(error.CorruptWvt3, waveform.deserialize(allocator, bytes));
-
-    var invalid_info = info;
-    invalid_info.frame_count = std.math.maxInt(u64);
-    try std.testing.expectError(error.InvalidArgument, waveform.resultFromHost(allocator, invalid_info, &peaks));
-    invalid_info = info;
-    invalid_info.sample_rate = 7_999;
-    try std.testing.expectError(error.InvalidArgument, waveform.resultFromHost(allocator, invalid_info, &peaks));
 }
 
 test "streaming waveform analyzer validates lifecycle and cancellation" {
@@ -291,11 +264,6 @@ test "schema v10 waveform tiers store atomically enforce identity and evict deta
     try std.testing.expectEqual(@as(i64, 1), status.detailed_count);
     try std.testing.expectEqual(@as(i64, 0), status.failed_count);
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_claim_v2(&busy));
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_work_pending());
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_waveform_cache_set_detailed_budget(512 * 1024 * 1024 + 1));
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_waveform_cache_set_detailed_budget(0));
-    try std.testing.expectEqual(@as(i64, 0), main_c.ws_waveform_tier_size(file_id, main_c.WS_WAVEFORM_TIER_DETAILED));
-    try std.testing.expectEqual(@as(i64, universal.len), main_c.ws_waveform_tier_size(file_id, main_c.WS_WAVEFORM_TIER_UNIVERSAL));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_waveform_tiers_store(file_id, 999, 19, 23, 3, universal.ptr, universal.len, null, 0));
     try std.testing.expectError(error.StaleWaveformIdentity, db.waveforms.recordWaveformFailure(file_id, 17, 999, 23, null, false, "stale"));
 }
@@ -306,7 +274,9 @@ test "waveform eviction batches more than 256 details while preserving universal
     try openFixture(&fixture);
     try db.insertSyntheticBenchmarkFiles(520);
     for (0..520) |i| try db.waveforms.storeWaveformTiers(@intCast(i + 1), @intCast(i + 1), @intCast(1000 + i % 1000000), @intCast(i), 3, "u", "dddd");
-    try db.waveforms.setWaveformDetailedBudget(0);
+    // Storing any detail evicts every other one past the budget.
+    try rawExec(fixture.db_path, "UPDATE waveform_cache_state SET detailed_budget_bytes=0;");
+    try db.waveforms.storeWaveformTiers(1, 1, 1000, 0, 3, "u", "dddd");
     const status = try db.waveforms.waveformCacheStatus();
     try std.testing.expectEqual(@as(i64, 520), status.universal_count);
     try std.testing.expectEqual(@as(i64, 0), status.detailed_count);

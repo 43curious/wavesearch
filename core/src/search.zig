@@ -1109,13 +1109,6 @@ pub fn listFolderPage(allocator: std.mem.Allocator, folder_id: i32, after_name: 
     return copyResults(rows, out, max);
 }
 
-pub fn listFolder(allocator: std.mem.Allocator, folder_id: i32, out: [*]types.WSResult, max: usize) !usize {
-    if (max == 0) return 0;
-    const rows = try db.listFolder(allocator, folder_id, max);
-    defer allocator.free(rows);
-    return copyResults(rows, out, max);
-}
-
 fn copyResults(rows: []const db.Candidate, out: [*]types.WSResult, max: usize) usize {
     const count = @min(rows.len, max);
     for (rows[0..count], 0..) |*row, i| copyResult(row, &out[i]);

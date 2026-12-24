@@ -411,9 +411,7 @@ test "compressed metadata skips large artwork and indexes Unicode duplicate and 
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_category_list_v1(2, &categories, categories.len));
     std.debug.print("compressed fixture catalog_bytes={d} files=4 (synthetic, analysis excluded)\n", .{try rawScalar(fixture.db_path, "SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()")});
     const known = (try db.inspectFile("AIRBlow_opaque.mp3")).?;
-    try std.testing.expectEqual(@as(c_int, 1), main_c.ws_file_category_v1(@intCast(known.id), &categories[0]));
     const unknown = (try db.inspectFile("unknown.flac")).?;
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_file_category_v1(@intCast(unknown.id), &categories[0]));
     // Both vector and lexical retrieval must apply facets before top-k cutoff.
     _ = try db.embeddings.setSemanticModel("test/ucs", 2);
     try db.embeddings.upsertSemanticEmbedding(allocator, @intCast(known.id), known.content_hash, &.{ 1, 0 });

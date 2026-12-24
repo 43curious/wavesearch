@@ -136,8 +136,7 @@ int main(void) {
     // A host can negotiate before opening any catalog or installing a model.
     if (ws_abi_version() != WS_ABI_VERSION) return 30;
     const uint64_t required_caps = WS_CAP_QUERY_CANCELLATION | WS_CAP_WAVEFORM_V1 |
-        WS_CAP_EXTERNAL_SEMANTIC | WS_CAP_CLAP | WS_CAP_EXACT_DUPLICATES |
-        WS_CAP_FINGERPRINT_REPACK | WS_CAP_FILE_METADATA;
+        WS_CAP_CLAP | WS_CAP_FILE_METADATA;
     if ((ws_capabilities() & required_caps) != required_caps) return 31;
     float spectrum_pcm[1024] = {0};
     const float *spectrum_planes[] = {spectrum_pcm};
@@ -174,14 +173,11 @@ int main(void) {
     ws_query_cancel(request);
     if (ws_search_v2(request, "hit", -1, NULL, 0, WS_SEARCH_LEXICAL_ONLY) != WS_QUERY_CANCELLED) return 21;
     if (ws_search_v2(request, "hit", -1, NULL, 0, WS_SEARCH_HYBRID) != WS_QUERY_CANCELLED) return 22;
-    if (ws_list_folder_v2(request, 1, NULL, 0) != WS_QUERY_CANCELLED) return 23;
     if (ws_search_by_example_v2(request, "/missing.wav", -1, NULL, 0) != WS_QUERY_CANCELLED) return 24;
     if (ws_search_by_example_pcm_v2(request, NULL, 0, 0, 0, -1, NULL, 0) != WS_QUERY_CANCELLED) return 25;
     // Cancellation is checked before argument validation on every request-aware call.
     if (ws_list_folder_page_v2(request, 1, NULL, 0, NULL, 0) != WS_QUERY_CANCELLED ||
-        ws_selects_list_v1(request, WS_SELECTS_FAVOURITE, NULL, -1, 0, NULL, 0) != WS_QUERY_CANCELLED ||
-        ws_duplicate_verify_v1(request, 1, NULL) != WS_QUERY_CANCELLED ||
-        ws_fingerprint_storage_repack_v1(request, 1, NULL) != WS_QUERY_CANCELLED) return 26;
+        ws_selects_list_v1(request, WS_SELECTS_FAVOURITE, NULL, -1, 0, NULL, 0) != WS_QUERY_CANCELLED) return 26;
     if (strcmp(ws_last_error_message(), "Cancelled") != 0) return 27;
     ws_query_destroy(request);
     if (ws_search_v2(NULL, "hit", -1, NULL, 0, WS_SEARCH_LEXICAL_ONLY) != -1 ||
@@ -246,7 +242,6 @@ int main(void) {
 
     WSEngine *engine = ws_engine_create_v1();
     if (!engine) return 10;
-    if (ws_engine_close_v1(engine) != 0) return 11;
     ws_engine_destroy_v1(engine);
     ws_engine_destroy_v1(NULL);
 

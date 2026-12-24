@@ -49,7 +49,7 @@ explicitly assigned. Entries describe changes, not planned features.
   `ws_refinement_schedule_reset_v1`) using monotonic millisecond timestamps
   (#39).
 - Opaque engine lifecycle handle C API (`WS_CAP_ENGINE_HANDLE`:
-  `ws_engine_create_v1`, `ws_engine_open_v1`, `ws_engine_close_v1`,
+  `ws_engine_create_v1`, `ws_engine_open_v1`,
   `ws_engine_destroy_v1`) with single-active-handle exclusivity while
   preserving ABI-1 compatibility (#39).
 - Non-truncating length-bearing path lookup C API (`WS_CAP_LONG_PATHS`:
@@ -879,8 +879,10 @@ changelog/agent documentation added afterward.
 
 - C API entry points that no maintained host called, with `WS_ABI_VERSION` now 2:
   `ws_init`/`ws_deinit`, the superseded search, listing, indexing and waveform-work
-  forms, `ws_waveform` and the path-keyed waveform cache. Remaining signatures and
-  layouts are unchanged; see [the replacements](documentation/C_API.md#changes-in-abi-2) (#44).
+  forms, `ws_waveform`, the path-keyed waveform cache, external embeddings,
+  exact-duplicate verification, fingerprint repacking and backup compaction.
+  Remaining signatures and layouts are unchanged; see
+  [the replacements](documentation/C_API.md#changes-in-abi-2) (#44).
 - Native **Show Tab Bar** and **Show All Tabs** commands by disabling automatic
   window tabbing. WaveSearch's library tabs remain available.
 - Repeated library/count summaries beside search and above the results.

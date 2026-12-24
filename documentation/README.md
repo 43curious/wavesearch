@@ -31,7 +31,7 @@ current WaveSearch application.
   and the distinction between window coverage and real retrieval acceptance.
 
 - [Streaming fingerprints, storage, and identity](INDEXING_STORAGE_IDENTITIES.md)
-  — bounded extraction, lossless repacking, exact duplicates, migration, and measurements.
+  — bounded extraction, lossless storage, source identity, migration, and measurements.
 - [Durable refinement queues](REFINEMENT_QUEUES.md) — indexed semantic/acoustic
   work, publication, retries, migration, recovery, and discovery measurements.
 - [Performance and portability plan](PERFORMANCE_AND_PORTABILITY_PLAN.md) — review findings linked to the GitHub issues that own them, responsiveness and resource recommendations, portable `libwavesearch` architecture, implementation status, and validation checklist.

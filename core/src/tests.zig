@@ -367,7 +367,7 @@ fn searchWorker(failed: *std.atomic.Value(bool)) void {
 fn listWorker(failed: *std.atomic.Value(bool)) void {
     var out: [4]main_c.WSResult = undefined;
     for (0..30) |_| {
-        const count = search.listFolder(std.heap.c_allocator, 4, &out, out.len) catch {
+        const count = search.listFolderPage(std.heap.c_allocator, 4, null, 0, &out, out.len) catch {
             failed.store(true, .release);
             return;
         };
@@ -437,13 +437,13 @@ test "query cancellation is sticky and isolated from legacy calls and refinement
     // Cancel after the lexical stage, before hybrid dispatch. No lexical fallback.
     try std.testing.expectEqual(@as(c_int, -2), main_c.ws_search_v2(request, "click", -1, &out, 2, 0));
     try std.testing.expectEqualStrings("Cancelled", std.mem.span(main_c.ws_last_error_message()));
-    try std.testing.expectEqual(@as(c_int, -2), main_c.ws_list_folder_v2(request, 1, &out, 2));
+    try std.testing.expectEqual(@as(c_int, -2), main_c.ws_list_folder_page_v2(request, 1, null, 0, &out, 2));
     try std.testing.expectEqual(@as(c_int, -2), main_c.ws_search_by_example_v2(request, "/missing.wav", -1, null, 0));
     try std.testing.expectEqual(@as(c_int, -2), main_c.ws_search_by_example_pcm_v2(request, null, 0, 0, 0, -1, null, 0));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_search_v2(other, "click", -1, &out, 2, 0));
     try std.testing.expectEqual(refinement_generation, main_c.ws_refinement_generation());
     _ = main_c.ws_cancel_indexing();
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_list_folder_v2(other, 1, &out, 2));
+    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_list_folder_page_v2(other, 1, null, 0, &out, 2));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_search_v2(null, "click", -1, &out, 2, 0));
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_search_v2(other, "click", -1, &out, 2, 99));
 
@@ -745,7 +745,6 @@ test "fast index mode uses deterministic bounded sample regions and rejects conf
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_index_folder_ex(61, root_z.ptr, main_c.WS_INDEX_FAST));
     const fast_file = (try db.inspectFile("instant-impact.wav")).?;
     try std.testing.expect(fast_file.content_hash < 0);
-    try std.testing.expectEqual(@as(c_int, 0), try db.duplicateCount(fast_file.content_hash));
     const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     try std.testing.expectEqual(@as(i64, 1), (try db.fingerprints.fingerprintStatus(algorithm_id)).pending);
     var lexical = [_]main_c.WSResult{std.mem.zeroes(main_c.WSResult)};
@@ -1029,7 +1028,7 @@ test "keyset browse preserves NOCASE ties without missing or duplicating rows" {
     var rows: [names.len]db.ScannedFile = undefined;
     for (names, &rows, 0..) |name, *row, i| row.* = .{ .path = name, .relative_path = name, .name = name, .search_text = name, .duration_ms = 10, .content_hash = @intCast(i + 1), .file_size = 1, .mtime_ns = 1 };
     try db.applyFolderIndex(1, &rows);
-    const all = try db.listFolder(allocator, 1, 100);
+    const all = try db.listFolderPage(allocator, 1, null, 0, 100);
     defer allocator.free(all);
     const request = main_c.ws_query_create().?;
     defer main_c.ws_query_destroy(request);
@@ -1083,19 +1082,16 @@ test "derived counters survive rollback source changes and checked compaction wi
     try std.testing.expectEqual(@as(i64, 0), (try db.fingerprints.fingerprintStatus(algorithm)).pending);
     try rawExec(fixture.db_path, "PRAGMA foreign_keys=ON; BEGIN; DELETE FROM file_embeddings; DELETE FROM file_fingerprints; UPDATE waveform_tiers SET detailed_blob=NULL,detailed_bytes=0; ROLLBACK;");
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
-    const compact = try fixture.path("compact.db");
-    defer allocator.free(compact);
-    try db.backup.compactTo(compact);
-    try std.testing.expectEqual(@as(i64, 4096), try rawScalar(fixture.db_path, "PRAGMA page_size;"));
-    try std.testing.expectEqual(@as(i64, 16384), try rawScalar(compact, "PRAGMA page_size;"));
-    try std.testing.expectError(error.PathAlreadyExists, db.backup.compactTo(compact));
+    const backup = try fixture.path("backup.db");
+    defer allocator.free(backup);
+    try db.backup.backupTo(backup);
     try rawExec(fixture.db_path, "PRAGMA foreign_keys=ON; UPDATE files SET content_hash=99,file_size=2,mtime_ns=2 WHERE relative_path='one.wav';");
     try std.testing.expectEqual(@as(i64, 1), (try db.waveforms.waveformCacheStatus()).pending_count);
     try std.testing.expectEqual(@as(i64, 1), (try db.embeddings.semanticStatus()).pending_count);
     try std.testing.expectEqual(@as(i64, 1), (try db.fingerprints.fingerprintStatus(algorithm)).pending);
     try db.fingerprints.rebuildAcousticGroups(allocator, algorithm);
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
-    try db.backup.restoreFrom(compact);
+    try db.backup.restoreFrom(backup);
     try std.testing.expectEqual(@as(i64, 1), (try db.embeddings.semanticStatus()).embedded_count);
     try rawExec(fixture.db_path, "UPDATE catalog_stats SET universal_bytes=universal_bytes+1000;");
     try std.testing.expect((try db.backup.integrityCheck(true)).errors_found > 0);
@@ -1142,9 +1138,8 @@ test "WSResult C ABI layout remains stable and negative counts are rejected" {
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_search_v2(request, "x", -1, &out, -1, 0));
 }
 
-test "sampled identities verify complete bytes instead of confirming different middle content" {
+test "a deep scan separates sampled files that differ only in the middle" {
     const identity = @import("file_identity.zig");
-    const reader_module = @import("audio_file.zig");
     var fixture = try Fixture.init();
     defer fixture.deinit();
     const payload_bytes = 18 * 1024 * 1024;
@@ -1178,77 +1173,18 @@ test "sampled identities verify complete bytes instead of confirming different m
     try std.testing.expectEqual(a.content_hash, c_file.content_hash);
     try std.testing.expect(a.content_hash < 0);
     try std.testing.expectEqual(identity.Kind.sampled, a.identity_kind);
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_duplicate_count(a.content_hash));
     var info = std.mem.zeroes(main_c.WSFileIdentity);
     info.struct_size = @sizeOf(main_c.WSFileIdentity);
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_file_identity_v1(@intCast(a.id), &info));
     try std.testing.expectEqual(@as(u32, 2), info.kind);
     try std.testing.expectEqual(@as(u32, 1), info.algorithm);
     try std.testing.expectEqual(@sizeOf(abi_c.WSFileIdentity), @sizeOf(main_c.WSFileIdentity));
-    try std.testing.expectEqual(@sizeOf(abi_c.WSDuplicateVerification), @sizeOf(main_c.WSDuplicateVerification));
-    try std.testing.expectEqual(@sizeOf(abi_c.WSFingerprintStorageResult), @sizeOf(main_c.WSFingerprintStorageResult));
-    const request = main_c.ws_query_create().?;
-    defer main_c.ws_query_destroy(request);
-    var verified = std.mem.zeroes(main_c.WSDuplicateVerification);
-    verified.struct_size = @sizeOf(main_c.WSDuplicateVerification);
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_duplicate_verify_v1(request, @intCast(a.id), &verified));
-    try std.testing.expectEqual(@as(u32, 3), verified.candidate_count);
-    try std.testing.expectEqual(@as(u32, 2), verified.verified_count);
-    try std.testing.expect(verified.source_bytes_read > bytes.len * 2);
-
-    // Interrupt after actual file I/O, before any result can be published.
-    const Hooks = struct {
-        var active_request: ?*@import("query.zig").Request = null;
-        var limit: u64 = 0;
-        fn cancelAfterReads() void {
-            if (reader_module.bytes_read.?.* >= limit) active_request.?.cancel();
-        }
-        var dir: std.Io.Dir = undefined;
-        var failure: ?anyerror = null;
-        var replaced = false;
-        fn replaceAfterReads() void {
-            if (!replaced and reader_module.bytes_read.?.* >= limit) {
-                replaced = true;
-                dir.rename("sounds/replacement.wav", dir, "sounds/a.wav", io) catch |err| {
-                    failure = err;
-                };
-            }
-        }
-    };
-    Hooks.active_request = request;
-    Hooks.limit = 20 * 1024 * 1024;
-    reader_module.Testing.after_read = Hooks.cancelAfterReads;
-    defer reader_module.Testing.after_read = null;
-    verified.verified_count = 99;
-    try std.testing.expectEqual(@as(c_int, -2), main_c.ws_duplicate_verify_v1(request, @intCast(a.id), &verified));
-    try std.testing.expectEqual(@as(u32, 99), verified.verified_count);
-    reader_module.Testing.after_read = null;
-
-    // Replacing the path with equal bytes/size/mtime must still invalidate the
-    // active descriptor's confirmation; an inode change is not a relocation.
-    bytes[9 * 1024 * 1024 + 12345] = 0;
-    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "sounds/replacement.wav", .data = bytes });
-    {
-        const replacement = try fixture.tmp.dir.openFile(io, "sounds/replacement.wav", .{ .mode = .read_write });
-        defer replacement.close(io);
-        try replacement.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = a.mtime_ns } } });
-    }
-    const fresh = main_c.ws_query_create().?;
-    defer main_c.ws_query_destroy(fresh);
-    Hooks.dir = fixture.tmp.dir;
-    reader_module.Testing.after_read = Hooks.replaceAfterReads;
-    try std.testing.expectEqual(@as(c_int, -1), main_c.ws_duplicate_verify_v1(fresh, @intCast(a.id), &verified));
-    try std.testing.expect(Hooks.replaced);
-    try std.testing.expect(Hooks.failure == null);
-    try std.testing.expectEqual(@as(u32, 99), verified.verified_count);
-    reader_module.Testing.after_read = null;
     try search.indexFolderWithOptions(allocator, 81, root, .{ .deep = true });
     const deep_a = (try db.inspectFile("a.wav")).?;
     const deep_b = (try db.inspectFile("b.wav")).?;
     try std.testing.expectEqual(a.id, deep_a.id);
     try std.testing.expectEqual(identity.Kind.full, deep_a.identity_kind);
     try std.testing.expect(deep_a.content_hash > 0 and deep_a.content_hash != deep_b.content_hash);
-    try std.testing.expectEqual(@as(c_int, 2), main_c.ws_duplicate_count(deep_a.content_hash));
     // Metadata-only changes are byte changes; identical PCM is not exact identity.
     bytes[9 * 1024 * 1024 + 12345] = 7;
     const metadata_bytes = try allocator.alloc(u8, bytes.len + 24);
@@ -1763,7 +1699,7 @@ test "ws_file_path_v1 returns full paths over 1024 bytes without truncation (#39
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_file_path_v1(row_id, buf.ptr, buf.len, null));
 }
 
-test "WSEngine opaque handle manages open/close lifecycle and exclusivity (#39)" {
+test "WSEngine opaque handle manages open/destroy lifecycle and exclusivity (#39)" {
     var fixture = try Fixture.init();
     defer fixture.deinit();
     const db_z = try allocator.dupeSentinel(u8, fixture.db_path, 0);
@@ -1772,7 +1708,6 @@ test "WSEngine opaque handle manages open/close lifecycle and exclusivity (#39)"
     try std.testing.expect((main_c.ws_capabilities() & abi_c.WS_CAP_ENGINE_HANDLE) != 0);
 
     const e1 = main_c.ws_engine_create_v1() orelse return error.OutOfMemory;
-    defer main_c.ws_engine_destroy_v1(e1);
     const e2 = main_c.ws_engine_create_v1() orelse return error.OutOfMemory;
     defer main_c.ws_engine_destroy_v1(e2);
 
@@ -1785,9 +1720,8 @@ test "WSEngine opaque handle manages open/close lifecycle and exclusivity (#39)"
     try std.testing.expectEqual(@as(c_int, -1), main_c.ws_engine_open_v1(e2, db_z.ptr));
     try std.testing.expectEqualStrings("EngineAlreadyOpen", std.mem.span(main_c.ws_last_error_message()));
 
-    // Closing e1 is idempotent and releases ownership so e2 can open.
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_engine_close_v1(e1));
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_engine_close_v1(e1));
+    // Destroying e1 closes it and releases ownership so e2 can open.
+    main_c.ws_engine_destroy_v1(e1);
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_engine_open_v1(e2, db_z.ptr));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_folder_count(1));
 

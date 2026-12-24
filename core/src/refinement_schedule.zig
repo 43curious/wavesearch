@@ -161,7 +161,7 @@ pub const Scheduler = struct {
 
 /// Select one admitted step, skipping unavailable queues without losing fairness.
 /// A continuously ready queue is selected within four completed selections.
-pub fn next(cursor: *u32, ready_mask: u32) u32 {
+fn next(cursor: *u32, ready_mask: u32) u32 {
     for (slots) |_| {
         const index = cursor.* % slots.len;
         cursor.* = @intCast((index + 1) % slots.len);

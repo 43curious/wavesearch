@@ -32,9 +32,7 @@ pub const applyFolderIndexCancellable = index_stage.applyFolderIndexCancellable;
 pub extern fn ws_sqlite_transient() c.sqlite3_destructor_type;
 
 pub const SCHEMA_VERSION: i32 = 21;
-pub const Testing = if (builtin.is_test) struct {
-    pub threadlocal var before_fingerprint_repack_publish: ?*const fn () void = null;
-} else struct {};
+pub const Testing = if (builtin.is_test) struct {} else struct {};
 const file_identity = @import("file_identity.zig");
 const selects = @import("selects.zig");
 const ucs = @import("ucs.zig");
@@ -130,7 +128,6 @@ pub const HotStmt = enum {
     lookup_file_by_id,
     lookup_file_by_path,
     file_path_by_id,
-    file_category_by_id,
     file_metadata_by_id,
     file_identity_by_id,
     waveform_tier_size_detailed,
@@ -756,16 +753,6 @@ pub fn durationCandidates(allocator: std.mem.Allocator, filter: vector.Filter, l
     return collectFilteredCandidates(allocator, stmt, filter.text, limit);
 }
 
-pub fn listFolder(allocator: std.mem.Allocator, folder_id: i32, limit: usize) ![]Candidate {
-    lock();
-    defer mutex.unlock();
-    const stmt = try prepareLocked("SELECT id,folder_id,path,name,duration_ms,content_hash,search_text,0.0 FROM files WHERE folder_id=? ORDER BY name COLLATE NOCASE,id LIMIT ?");
-    defer _ = c.sqlite3_finalize(stmt);
-    try bindInt(stmt, 1, folder_id);
-    try bindInt(stmt, 2, @intCast(@min(limit, @as(usize, std.math.maxInt(i32)))));
-    return collectCandidates(allocator, stmt, limit);
-}
-
 pub fn listFolderPage(allocator: std.mem.Allocator, folder_id: i32, after_name: ?[]const u8, after_id: i32, limit: usize) ![]Candidate {
     lock();
     defer mutex.unlock();
@@ -847,35 +834,6 @@ pub fn removeFolder(folder_id: i32) !void {
     // files_ad maintains both FTS tables; foreign-key cascades remove semantic
     // vectors and terminal failures in the same transaction.
     try execLocked("COMMIT;");
-}
-
-pub fn duplicateCount(content_hash: i64) !c_int {
-    if (content_hash <= 0) return 0;
-    const group = blk: {
-        lock();
-        defer mutex.unlock();
-        const revision = try catalogRevisionLocked();
-        const stmt = try prepareLocked("SELECT id,identity_kind,hash_algorithm FROM files WHERE content_hash=? ORDER BY id");
-        defer _ = c.sqlite3_finalize(stmt);
-        try bindInt64(stmt, 1, content_hash);
-        var count: u32 = 0;
-        var first_id: i32 = 0;
-        while (true) {
-            try query_cancel.check();
-            const rc = c.sqlite3_step(stmt);
-            if (rc == c.SQLITE_DONE) break;
-            if (rc != c.SQLITE_ROW) return error.StepFailed;
-            if (c.sqlite3_column_int(stmt, 1) != @backingInt(file_identity.Kind.full) or c.sqlite3_column_int(stmt, 2) != @backingInt(file_identity.Algorithm.wyhash_size_le64_v1)) return 0;
-            if (count == 0) first_id = c.sqlite3_column_int(stmt, 0);
-            count += 1;
-        }
-        break :blk .{ .id = first_id, .count = count, .revision = revision };
-    };
-    if (group.count == 0) return 0;
-    const verified = try verifyDuplicates(group.id);
-    if (!std.meta.eql(group.revision, verified.revision)) return error.ConcurrentCatalogChange;
-    if (verified.verified_count != group.count) return 0;
-    return @intCast(verified.verified_count);
 }
 
 pub fn lookupFile(id: i32, path: ?[]const u8) !?Candidate {
@@ -1037,18 +995,6 @@ pub fn categoryList(folder: ?i32, out: []@import("types.zig").WSCategory) !usize
     return count;
 }
 
-pub fn fileCategory(file_id: i32) !?@import("types.zig").WSCategory {
-    lock();
-    defer mutex.unlock();
-    const stmt = try cachedStmtLocked(.file_category_by_id, "SELECT ucs_id FROM files WHERE id=? AND ucs_id IS NOT NULL");
-    defer releaseCachedStmt(stmt);
-    try bindInt(stmt, 1, file_id);
-    const rc = c.sqlite3_step(stmt);
-    if (rc == c.SQLITE_DONE) return null;
-    if (rc != c.SQLITE_ROW) return error.StepFailed;
-    return try categoryValue(@intCast(c.sqlite3_column_int64(stmt, 0)), 1);
-}
-
 pub fn fileMetadata(file_id: i32) !?@import("types.zig").WSFileMetadata {
     lock();
     defer mutex.unlock();
@@ -1096,159 +1042,6 @@ fn columnIdentity(stmt: *c.sqlite3_stmt, start: c_int) !file_identity.Recorded {
         .kind = std.enums.fromInt(file_identity.Kind, c.sqlite3_column_int(stmt, start + 3)) orelse return error.InvalidStoredIdentity,
         .algorithm = std.enums.fromInt(file_identity.Algorithm, c.sqlite3_column_int(stmt, start + 4)) orelse return error.InvalidStoredIdentity,
     };
-}
-
-// Independent read-only WAL snapshot. A final catalog revision check rejects
-// close/reopen or publication during filesystem I/O; no live DB mutex is held.
-const VerificationConnection = struct {
-    handle: *c.sqlite3,
-    serial: u64,
-
-    fn init() !VerificationConnection {
-        const identity = blk: {
-            lock();
-            defer mutex.unlock();
-            _ = try handleLocked();
-            break :blk .{ .path = try std.heap.c_allocator.dupeSentinel(u8, db_path_owned.?, 0), .serial = connection_serial };
-        };
-        defer std.heap.c_allocator.free(identity.path);
-        const h = try openSecondaryConnection(
-            identity.path,
-            c.SQLITE_OPEN_READONLY,
-            "PRAGMA query_only=ON; PRAGMA cache_size=-2048; BEGIN DEFERRED;",
-            true,
-        );
-        return .{ .handle = h, .serial = identity.serial };
-    }
-
-    fn deinit(self: VerificationConnection) void {
-        c.sqlite3_progress_handler(self.handle, 0, null, null);
-        _ = c.sqlite3_exec(self.handle, "ROLLBACK;", null, null, null);
-        _ = c.sqlite3_close_v2(self.handle);
-    }
-};
-
-pub const DuplicateVerification = struct {
-    candidate_count: u32 = 0,
-    verified_count: u32 = 0,
-    bytes_read: u64 = 0,
-    revision: [2]u64 = @splat(0),
-};
-
-pub fn verifyDuplicates(file_id: i32) !DuplicateVerification {
-    try query_cancel.check();
-    const connection = try VerificationConnection.init();
-    defer connection.deinit();
-    var result = DuplicateVerification{ .revision = try catalogRevisionOn(connection.handle, connection.serial) };
-    const previous_counter = @import("audio_file.zig").bytes_read;
-    @import("audio_file.zig").bytes_read = &result.bytes_read;
-    defer {
-        @import("audio_file.zig").bytes_read = previous_counter;
-        if (previous_counter) |counter| counter.* += result.bytes_read;
-    }
-    const io = sync.blockingIo();
-    const anchor_stmt = try prepareOn(connection.handle, "SELECT path,content_hash,file_size,mtime_ns,identity_kind,hash_algorithm FROM files WHERE id=?");
-    defer _ = c.sqlite3_finalize(anchor_stmt);
-    try bindInt(anchor_stmt, 1, file_id);
-    const rc = c.sqlite3_step(anchor_stmt);
-    if (rc == c.SQLITE_DONE) return error.FileNotFound;
-    if (rc != c.SQLITE_ROW) {
-        try query_cancel.check();
-        return error.StepFailed;
-    }
-    const recorded = try columnIdentity(anchor_stmt, 1);
-    var anchor = try file_identity.Source.init(io, columnSlice(anchor_stmt, 0), recorded);
-    defer anchor.deinit();
-    try anchor.validateHash();
-    const candidates = try prepareOn(connection.handle, "SELECT id,path,content_hash,file_size,mtime_ns,identity_kind,hash_algorithm FROM files WHERE content_hash=?1 AND identity_kind=?2 AND hash_algorithm=?3 AND file_size=?4 ORDER BY id");
-    defer _ = c.sqlite3_finalize(candidates);
-    try bindInt64(candidates, 1, recorded.hash);
-    try bindInt(candidates, 2, @intCast(@backingInt(recorded.kind)));
-    try bindInt(candidates, 3, @intCast(@backingInt(recorded.algorithm)));
-    try bindInt64(candidates, 4, recorded.size);
-    while (true) {
-        try query_cancel.check();
-        const step = c.sqlite3_step(candidates);
-        if (step == c.SQLITE_DONE) break;
-        if (step != c.SQLITE_ROW) {
-            try query_cancel.check();
-            return error.StepFailed;
-        }
-        result.candidate_count += 1;
-        if (c.sqlite3_column_int(candidates, 0) == file_id) {
-            result.verified_count += 1;
-            continue;
-        }
-        var source = try file_identity.Source.init(io, columnSlice(candidates, 1), try columnIdentity(candidates, 2));
-        defer source.deinit();
-        if (try anchor.equals(&source)) result.verified_count += 1;
-    }
-    try anchor.confirm();
-    try query_cancel.check();
-    lock();
-    defer mutex.unlock();
-    if (!std.meta.eql(result.revision, try catalogRevisionLocked())) return error.ConcurrentCatalogChange;
-    return result;
-}
-
-pub const FingerprintStorageResult = struct { processed_count: u32 = 0, bytes_before: u64 = 0, bytes_after: u64 = 0 };
-
-/// Repack outside the mutation mutex; publication guards the captured source,
-/// original bytes, storage revision and connection. A single SQL update is atomic.
-pub fn repackFingerprints(allocator: std.mem.Allocator, max_files: usize) !FingerprintStorageResult {
-    if (max_files == 0 or max_files > 1024) return error.InvalidBatchSize;
-    var result = FingerprintStorageResult{};
-    for (0..max_files) |_| {
-        try query_cancel.check();
-        const row = blk: {
-            lock();
-            defer mutex.unlock();
-            const stmt = try prepareLocked("SELECT algorithm_id,file_id,source_content_hash,token_count,landmarks FROM file_fingerprints INDEXED BY idx_fingerprint_storage_pending WHERE storage_version=0 ORDER BY algorithm_id,file_id LIMIT 1");
-            defer _ = c.sqlite3_finalize(stmt);
-            const rc = c.sqlite3_step(stmt);
-            if (rc == c.SQLITE_DONE) break;
-            if (rc != c.SQLITE_ROW) {
-                try query_cancel.check();
-                return error.StepFailed;
-            }
-            const ptr = c.sqlite3_column_blob(stmt, 4) orelse return error.InvalidFingerprintBlob;
-            const len: usize = @intCast(c.sqlite3_column_bytes(stmt, 4));
-            if (len == 0 or len > fingerprint.MAX_LANDMARKS * 11 + 32) return error.InvalidFingerprintBlob;
-            break :blk .{ .serial = connection_serial, .algorithm_id = c.sqlite3_column_int64(stmt, 0), .file_id = c.sqlite3_column_int(stmt, 1), .source_hash = c.sqlite3_column_int64(stmt, 2), .count = c.sqlite3_column_int64(stmt, 3), .bytes = try allocator.dupe(u8, @as([*]const u8, @ptrCast(ptr))[0..len]) };
-        };
-        defer allocator.free(row.bytes);
-        const landmarks = try fingerprint.deserialize(allocator, row.bytes);
-        defer allocator.free(landmarks);
-        if (landmarks.len != row.count) return error.InvalidFingerprintBlob;
-        const compact = try fingerprint.serialize(allocator, landmarks);
-        defer allocator.free(compact);
-        if (comptime builtin.is_test) if (Testing.before_fingerprint_repack_publish) |hook| hook();
-        try query_cancel.check();
-        {
-            lock();
-            defer mutex.unlock();
-            try query_cancel.check();
-            if (row.serial != connection_serial) return error.IndexSnapshotChanged;
-            const update = try prepareLocked("UPDATE file_fingerprints SET landmarks=?1,storage_version=1 WHERE algorithm_id=?2 AND file_id=?3 AND source_content_hash=?4 AND storage_version=0 AND landmarks=?5 AND token_count=?6 AND EXISTS(SELECT 1 FROM files WHERE id=?3 AND content_hash=?4)");
-            defer _ = c.sqlite3_finalize(update);
-            if (c.sqlite3_bind_blob(update, 1, compact.ptr, @intCast(compact.len), ws_sqlite_transient()) != c.SQLITE_OK) return error.BindFailed;
-            try bindInt64(update, 2, row.algorithm_id);
-            try bindInt(update, 3, row.file_id);
-            try bindInt64(update, 4, row.source_hash);
-            if (c.sqlite3_bind_blob(update, 5, row.bytes.ptr, @intCast(row.bytes.len), ws_sqlite_transient()) != c.SQLITE_OK) return error.BindFailed;
-            try bindInt64(update, 6, row.count);
-            if (c.sqlite3_step(update) != c.SQLITE_DONE) {
-                try query_cancel.check();
-                return error.UpdateFailed;
-            }
-            if (c.sqlite3_changes(try handleLocked()) != 1) return error.StaleContentHash;
-        }
-        result.processed_count += 1;
-        result.bytes_before += row.bytes.len;
-        result.bytes_after += compact.len;
-    }
-    try query_cancel.check();
-    return result;
 }
 
 fn scalarCount(sql: [*:0]const u8, value: i32) !c_int {

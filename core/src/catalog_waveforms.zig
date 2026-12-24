@@ -193,20 +193,6 @@ pub fn touchDetailedWaveform(file_id: i32) !void {
     if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.StepFailed;
 }
 
-pub fn setWaveformDetailedBudget(bytes: i64) !void {
-    if (bytes < 0 or bytes > 512 * 1024 * 1024) return error.InvalidWaveformCacheBudget;
-    db.lock();
-    defer db.mutex.unlock();
-    try db.execLocked("BEGIN IMMEDIATE;");
-    errdefer db.execLocked("ROLLBACK;") catch {};
-    const stmt = try db.prepareLocked("UPDATE waveform_cache_state SET detailed_budget_bytes=? WHERE singleton=1");
-    defer _ = c.sqlite3_finalize(stmt);
-    try db.bindInt64(stmt, 1, bytes);
-    if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.StepFailed;
-    try evictDetailedWaveformsLocked(-1);
-    try db.execLocked("COMMIT;");
-}
-
 pub fn nextWaveformWork(allocator: std.mem.Allocator) !?WaveformWorkItem {
     db.lock();
     defer db.mutex.unlock();
@@ -363,12 +349,6 @@ pub fn recordWaveformFailure(file_id: i32, expected_hash: i64, expected_size: i6
     if (claim_token) |token| try db.bindInt64(clear_claim, 2, @bitCast(token));
     if (c.sqlite3_step(clear_claim) != c.SQLITE_DONE) return error.StepFailed;
     try db.execLocked("COMMIT;");
-}
-
-pub fn waveformWorkPending() !bool {
-    db.lock();
-    defer db.mutex.unlock();
-    return waveformWorkPendingLocked();
 }
 
 /// Caller holds `db.mutex`.

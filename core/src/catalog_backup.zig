@@ -272,41 +272,6 @@ fn migrateRestoredLocked() !void {
     try db.execLocked("UPDATE waveform_cache_state SET waveform_claimed_file_id=0,waveform_claim_token=0,waveform_claim_until_ns=0 WHERE singleton=1;");
 }
 
-// Explicit offline upgrade: preserve the live database and require a NEW path.
-// The caller can retain its original/backup and restore this verified copy.
-pub fn compactTo(path: []const u8) !void {
-    const io = sync.blockingIo();
-    const reserved = try std.Io.Dir.cwd().createFile(io, path, .{ .exclusive = true });
-    reserved.close(io);
-    errdefer std.Io.Dir.cwd().deleteFile(io, path) catch {};
-    try backupTo(path);
-    const path_z = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
-    defer std.heap.c_allocator.free(path_z);
-    var copy: ?*c.sqlite3 = null;
-    defer {
-        if (copy) |handle| {
-            _ = c.sqlite3_close_v2(handle);
-        }
-    }
-    if (c.sqlite3_open_v2(path_z, &copy, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_NOMUTEX, null) != c.SQLITE_OK) return error.OpenFailed;
-    const handle = copy.?;
-    try db.registerVectorFunctions(handle);
-    if (c.sqlite3_exec(handle, "PRAGMA journal_mode=DELETE; PRAGMA page_size=16384; PRAGMA cache_size=-16384; VACUUM; PRAGMA foreign_keys=ON; INSERT INTO files_fts(files_fts,rank) VALUES('integrity-check',1); INSERT INTO files_trigram(files_trigram,rank) VALUES('integrity-check',1);", null, null, null) != c.SQLITE_OK) return error.CompactFailed;
-    if (!try checkPragmaOk(handle, "PRAGMA integrity_check")) return error.CompactFailed;
-    const foreign_keys = try db.prepareOn(handle, "PRAGMA foreign_key_check");
-    defer _ = c.sqlite3_finalize(foreign_keys);
-    if (c.sqlite3_step(foreign_keys) != c.SQLITE_DONE) return error.CompactFailed;
-    try db.validateRestoreSchema(handle, db.SCHEMA_VERSION, false);
-    try validateStoredFingerprintsOn(handle);
-    try validateIdentityRowsOn(handle);
-    const stats = try db.prepareOn(handle, optimization_schema.check);
-    defer _ = c.sqlite3_finalize(stats);
-    if (c.sqlite3_step(stats) != c.SQLITE_ROW or c.sqlite3_column_int(stats, 0) != 0) return error.DerivedStatsMismatch;
-    const queues = try db.prepareOn(handle, refinement_schema.check);
-    defer _ = c.sqlite3_finalize(queues);
-    if (c.sqlite3_step(queues) != c.SQLITE_ROW or c.sqlite3_column_int(queues, 0) != 0) return error.RefinementQueueMismatch;
-}
-
 pub fn restoreFrom(path: []const u8) !void {
     db.index_connection_mutex.lock();
     defer db.index_connection_mutex.unlock();

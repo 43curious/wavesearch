@@ -151,9 +151,8 @@ canonical data during restore, preserving existing analysis and unfinished work.
 
 Schema 14 preserves old fingerprints and labels historical hash strength/algorithm
 unknown. Successful rescans upgrade metadata; changed sampled-hash signs invalidate
-affected analysis normally. Explicit fingerprint repacking resumes per row, and
-restore/compaction validate both blob formats before publishing. Legacy duplicate
-counts may read whole files: keep them off-main. See
+affected analysis normally. Restore validates both fingerprint blob formats before
+publishing. See
 [storage/identity contracts and costs](INDEXING_STORAGE_IDENTITIES.md).
 
 Schema 15 adds optional complete-byte move proofs. Migration retains analysis
@@ -188,7 +187,7 @@ The mode never gates selected-file waveform or loudness analysis.
 - **Complete** drains every currently available queue with the same bounded
   one-file steps without requiring idle time or AC power.
 
-The portable `ws_refinement_next_queue` helper selects admitted queue turns;
+The portable `ws_refinement_schedule_*` scheduler selects admitted queue turns;
 native hosts supply readiness and own OS admission/backoff. Each continuously
 ready producer receives a turn within four selections. Acoustic and semantic
 producers rotate folders independently, so interleaving cannot partition

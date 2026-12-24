@@ -751,7 +751,7 @@ fn buildDetailedLevels(allocator: std.mem.Allocator, base: Level) ![]Level {
     return levels;
 }
 
-fn resultFromFloatBase(
+pub fn resultFromFloatBase(
     allocator: std.mem.Allocator,
     purpose: u32,
     backend: u32,
@@ -810,43 +810,6 @@ fn resultFromFloatBase(
         .levels = levels,
     };
     return result;
-}
-
-pub fn resultFromHost(allocator: std.mem.Allocator, info: types.WSWaveformResultInfo, peaks: []const types.WSWaveformPeak) !*Result {
-    if (info.struct_size != @sizeOf(types.WSWaveformResultInfo) or info.version != types.WS_WAVEFORM_RESULT_INFO_VERSION) return error.UnsupportedVersion;
-    if (info.purpose != PURPOSE_DETAILED and info.purpose != PURPOSE_UNIVERSAL) return error.InvalidArgument;
-    if (!std.math.isFinite(info.sample_rate) or info.sample_rate < 1 or info.sample_rate > 768_000 or info.frame_count == 0 or info.frame_count > std.math.maxInt(i64) or info.source_channel_count == 0 or info.source_channel_count > MAX_CHANNELS or info.rendered_channel_count == 0 or info.rendered_channel_count > 2 or info.rendered_channel_count > info.source_channel_count or info.level_count == 0 or info.level_count > MAX_LEVELS or info.source_file_size < 0 or info.source_mtime_ns < 0) return error.InvalidArgument;
-    if ((info.flags & RESULT_LOUDNESS_COMPLETE) != 0 and info.sample_rate < MIN_LOUDNESS_SAMPLE_RATE) return error.InvalidArgument;
-    const bucket_count: usize = info.level_bucket_counts[info.level_count - 1];
-    if (bucket_count == 0 or bucket_count > MAX_BUCKETS or peaks.len != bucket_count * info.rendered_channel_count) return error.InvalidArgument;
-    const minima = try allocator.alloc(f32, peaks.len);
-    defer allocator.free(minima);
-    const maxima = try allocator.alloc(f32, peaks.len);
-    defer allocator.free(maxima);
-    for (peaks, 0..) |peak, index| {
-        const low = if (std.math.isFinite(peak.minimum)) peak.minimum else 0;
-        const high = if (std.math.isFinite(peak.maximum)) peak.maximum else 0;
-        minima[index] = @min(low, high);
-        maxima[index] = @max(low, high);
-    }
-    return resultFromFloatBase(
-        allocator,
-        info.purpose,
-        if (info.resolved_backend == BACKEND_ACCELERATE) BACKEND_ACCELERATE else BACKEND_PORTABLE,
-        info.sample_rate,
-        info.frame_count,
-        info.source_channel_count,
-        info.rendered_channel_count,
-        info.source_file_size,
-        info.source_mtime_ns,
-        info.source_content_hash,
-        (info.flags & RESULT_LOUDNESS_COMPLETE) != 0,
-        if ((info.flags & RESULT_LUFS_VALID) != 0 and std.math.isFinite(info.integrated_lufs)) info.integrated_lufs else null,
-        if ((info.flags & RESULT_SAMPLE_PEAK_VALID) != 0 and std.math.isFinite(info.sample_peak_dbfs)) info.sample_peak_dbfs else null,
-        minima,
-        maxima,
-        bucket_count,
-    );
 }
 
 fn tierLevel(result: *const Result, tier: u32) !Level {

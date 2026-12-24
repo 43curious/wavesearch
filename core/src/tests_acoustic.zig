@@ -341,10 +341,6 @@ test "fingerprint indexing identifies resampled level-shifted and trimmed WAV va
     }.run, .{ pcm, &abi_results, &abi_count });
     pcm_worker.join();
     try std.testing.expect(abi_count >= 4);
-    var abi_group = std.mem.zeroes(main_c.WSAcousticGroup);
-    abi_group.struct_size = @sizeOf(main_c.WSAcousticGroup);
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_acoustic_group(source_id, &abi_group));
-    try std.testing.expectEqual(@as(u32, 4), abi_group.member_count);
 }
 
 test "schema v10 fingerprints retrieve trimmed source families and group robust duplicates" {
@@ -551,7 +547,7 @@ test "five-minute fingerprint input uses bounded PCM memory and rejects duration
     try std.testing.expect(reads < 1024);
 }
 
-test "legacy fingerprint repacking resumes across migration cancellation reopen and backup restore" {
+test "legacy raw fingerprints survive migration and backup restore" {
     var fixture = try Fixture.init();
     defer fixture.deinit();
     try openFixture(&fixture);
@@ -579,65 +575,33 @@ test "legacy fingerprint repacking resumes across migration cancellation reopen 
     try openFixture(&fixture);
     try std.testing.expectEqual(db.SCHEMA_VERSION, try db.schemaVersion());
     try std.testing.expectEqual(@as(i64, 2), try rawScalar(fixture.db_path, "SELECT COUNT(*) FROM file_fingerprints WHERE storage_version=0"));
-    const first = try db.repackFingerprints(allocator, 1);
-    try std.testing.expectEqual(@as(u32, 1), first.processed_count);
-    try std.testing.expect(first.bytes_after < first.bytes_before);
     try std.testing.expectEqual(@as(u32, 2), (try db.fingerprints.acousticGroupInfo(algorithm_id, ids[0])).?.member_count);
     try std.testing.expectEqual(@as(i64, 0), (try db.fingerprints.fingerprintStatus(algorithm_id)).pending);
-    const request = main_c.ws_query_create().?;
-    defer main_c.ws_query_destroy(request);
-    main_c.ws_query_cancel(request);
-    var outcome = std.mem.zeroes(main_c.WSFingerprintStorageResult);
-    outcome.struct_size = @sizeOf(main_c.WSFingerprintStorageResult);
-    try std.testing.expectEqual(@as(c_int, -2), main_c.ws_fingerprint_storage_repack_v1(request, 16, &outcome));
-    try std.testing.expectEqual(@as(i64, 1), try rawScalar(fixture.db_path, "SELECT COUNT(*) FROM file_fingerprints WHERE storage_version=0"));
+    // Reanalysis stores the compressed form, so catalogs hold both.
+    const compact = try fingerprint.serialize(allocator, &landmarks);
+    defer allocator.free(compact);
+    try std.testing.expect(compact.len < raw.len);
+    try db.fingerprints.upsertFingerprint(algorithm_id, ids[0], files[0].content_hash, compact, selectors);
+    try db.fingerprints.replaceAcousticEdges(algorithm_id, ids[0], &.{.{ .other_file_id = ids[1], .score_ppm = 900000, .aligned = 32 }});
+    try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
     const backup = try fixture.path("mixed.sqlite");
     defer allocator.free(backup);
     try db.backup.backupTo(backup);
-    db.close();
-    try openFixture(&fixture);
-    const fresh = main_c.ws_query_create().?;
-    defer main_c.ws_query_destroy(fresh);
-    try std.testing.expectEqual(@as(c_int, 0), main_c.ws_fingerprint_storage_repack_v1(fresh, 16, &outcome));
-    try std.testing.expectEqual(@as(u32, 1), outcome.processed_count);
     try db.backup.restoreFrom(backup);
-    try std.testing.expectEqual(@as(i64, 1), try rawScalar(fixture.db_path, "SELECT COUNT(*) FROM file_fingerprints WHERE storage_version=0"));
-    _ = try db.repackFingerprints(allocator, 16);
     const stored = (try db.fingerprints.loadFingerprint(allocator, algorithm_id, ids[1])).?;
     defer allocator.free(stored.landmarks);
     const decoded = try fingerprint.deserialize(allocator, stored.landmarks);
     defer allocator.free(decoded);
     try std.testing.expectEqualSlices(fingerprint.Landmark, &landmarks, decoded);
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
-    try rawExec(fixture.db_path, "UPDATE file_fingerprints SET landmarks=zeroblob(length(landmarks)),storage_version=0 WHERE file_id=1;");
+    try rawExec(fixture.db_path, "UPDATE file_fingerprints SET landmarks=zeroblob(length(landmarks)) WHERE file_id=1;");
     try std.testing.expect((try db.backup.integrityCheck(false)).errors_found > 0);
-    try std.testing.expectError(error.InvalidFingerprintBlob, db.repackFingerprints(allocator, 1));
     const corrupt = try fixture.path("corrupt-codec.sqlite");
     defer allocator.free(corrupt);
     try db.backup.backupTo(corrupt);
     try std.testing.expectError(error.InvalidFingerprintBlob, db.backup.restoreFrom(corrupt));
     try db.backup.restoreFrom(backup);
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
-    const Hooks = struct {
-        var changed: [2]db.ScannedFile = undefined;
-        var failure: ?anyerror = null;
-        fn changeSource() void {
-            db.Testing.before_fingerprint_repack_publish = null;
-            db.applyFolderIndex(82, &changed) catch |err| {
-                failure = err;
-            };
-        }
-    };
-    Hooks.changed = files;
-    Hooks.changed[1].content_hash = 103;
-    Hooks.changed[1].file_size = 2;
-    Hooks.changed[1].mtime_ns = 2;
-    db.Testing.before_fingerprint_repack_publish = Hooks.changeSource;
-    defer db.Testing.before_fingerprint_repack_publish = null;
-    try std.testing.expectError(error.StaleContentHash, db.repackFingerprints(allocator, 1));
-    try std.testing.expect(Hooks.failure == null);
-    try std.testing.expect((try db.fingerprints.loadFingerprint(allocator, algorithm_id, ids[1])) == null);
-    try std.testing.expectEqual(@as(i64, 1), (try db.fingerprints.fingerprintStatus(algorithm_id)).pending);
 }
 
 test "host-decoded compressed files publish the same fingerprint and join duplicate groups" {

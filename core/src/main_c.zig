@@ -22,12 +22,9 @@ const selects = @import("selects.zig");
 pub const WSCategory = types.WSCategory;
 pub const WSFileMetadata = types.WSFileMetadata;
 pub const WSFileIdentity = types.WSFileIdentity;
-pub const WSDuplicateVerification = types.WSDuplicateVerification;
-pub const WSFingerprintStorageResult = types.WSFingerprintStorageResult;
 pub const WSSemanticStatus = types.WSSemanticStatus;
 pub const WSAcousticStatus = types.WSAcousticStatus;
 pub const WSExampleResult = types.WSExampleResult;
-pub const WSAcousticGroup = types.WSAcousticGroup;
 pub const WSOperationStatus = types.WSOperationStatus;
 pub const WSIntegrityReport = types.WSIntegrityReport;
 pub const WSWaveformWorkClaim = types.WSWaveformWorkClaim;
@@ -51,8 +48,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_EXTERNAL_SEMANTIC | c.WS_CAP_CLAP |
-        c.WS_CAP_EXACT_DUPLICATES | c.WS_CAP_FINGERPRINT_REPACK | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -172,28 +168,18 @@ pub export fn ws_engine_open_v1(engine: ?*Engine, db_path: ?[*:0]const u8) c_int
     return 0;
 }
 
-pub export fn ws_engine_close_v1(engine: ?*Engine) c_int {
-    const eng = engine orelse return fail("NullEngine");
-    lockMutations();
-    defer mutation_mutex.unlock();
-    if (!eng.open) return 0;
-    // Provider references can outlive their initiating API call while ONNX is
-    // running; detach and drain them before closing SQLite.
-    clap_provider.unload();
-    db.close();
-    eng.open = false;
-    if (active_engine == eng) active_engine = null;
-    return 0;
-}
-
 pub export fn ws_engine_destroy_v1(engine: ?*Engine) void {
     const eng = engine orelse return;
-    _ = ws_engine_close_v1(eng);
+    lockMutations();
+    defer mutation_mutex.unlock();
+    if (eng.open) {
+        // Provider references can outlive their initiating API call while ONNX is
+        // running; detach and drain them before closing SQLite.
+        clap_provider.unload();
+        db.close();
+        if (active_engine == eng) active_engine = null;
+    }
     allocator.destroy(eng);
-}
-
-pub export fn ws_refinement_next_queue(cursor: ?*u32, ready_mask: u32) u32 {
-    return refinement_schedule.next(cursor orelse return 0, ready_mask);
 }
 
 pub export fn ws_refinement_policy_evaluate_v1(input: ?*const @import("c").WSRefinementPolicyInput, out: ?*@import("c").WSRefinementPolicyDecision) c_int {
@@ -403,12 +389,6 @@ pub export fn ws_backup_create(destination: ?[*:0]const u8) c_int {
     return cStatus(db.backup.backupTo(std.mem.span(path)));
 }
 
-pub export fn ws_backup_compact(destination: ?[*:0]const u8) c_int {
-    query_cancel.current = null;
-    const path = destination orelse return fail("NullBackupPath");
-    return cStatus(db.backup.compactTo(std.mem.span(path)));
-}
-
 pub export fn ws_backup_restore(source: ?[*:0]const u8) c_int {
     const path = source orelse return fail("NullBackupPath");
     lockMutations();
@@ -429,10 +409,6 @@ pub export fn ws_remove_folder(folder_id: c_int) c_int {
     acoustic.rebuildGroups(allocator) catch |err| setLastError(err);
     packSemanticBlocks();
     return 0;
-}
-
-pub export fn ws_duplicate_count(content_hash: i64) c_int {
-    return db.duplicateCount(content_hash) catch |err| return failErr(err);
 }
 
 /// Copy one committed result without running a search. No borrowed buffers escape.
@@ -532,14 +508,6 @@ pub export fn ws_category_list_v1(folder_id: c_int, out: ?[*]WSCategory, max_cat
     return @intCast(db.categoryList(folderFilter(folder_id), values) catch |err| return failErr(err));
 }
 
-pub export fn ws_file_category_v1(file_id: c_int, out: ?*WSCategory) c_int {
-    if (file_id <= 0) return fail("InvalidCategoryArguments");
-    const dst = validateOutStruct(WSCategory, out, "InvalidCategoryArguments", "InvalidCategoryArguments") orelse return -1;
-    const result = (db.fileCategory(file_id) catch |err| return failErr(err)) orelse return 0;
-    dst.* = result;
-    return 1;
-}
-
 pub export fn ws_file_metadata_v1(file_id: c_int, out: ?*WSFileMetadata) c_int {
     const result = validateOutStruct(WSFileMetadata, out, "NullMetadataOutput", "InvalidMetadataArguments") orelse return -1;
     if (file_id <= 0) return fail("InvalidMetadataArguments");
@@ -553,30 +521,6 @@ pub export fn ws_file_identity_v1(file_id: c_int, out: ?*WSFileIdentity) c_int {
     if (file_id <= 0) return fail("InvalidIdentityArguments");
     const identity = db.fileIdentity(file_id) catch |err| return failErr(err);
     result.* = .{ .struct_size = @sizeOf(WSFileIdentity), .version = 1, .file_id = file_id, .kind = @backingInt(identity.kind), .algorithm = @backingInt(identity.algorithm), .reserved = 0, .content_hash = identity.hash, .file_size = identity.size, .mtime_ns = identity.mtime_ns };
-    return 0;
-}
-
-pub export fn ws_duplicate_verify_v1(request: ?*query_cancel.Request, file_id: c_int, out: ?*WSDuplicateVerification) c_int {
-    return withQuery(request, duplicateVerify, .{ file_id, out });
-}
-
-fn duplicateVerify(file_id: c_int, out: ?*WSDuplicateVerification) c_int {
-    const result = validateOutStruct(WSDuplicateVerification, out, "NullVerificationOutput", "InvalidVerificationArguments") orelse return -1;
-    if (file_id <= 0) return fail("InvalidVerificationArguments");
-    const verified = db.verifyDuplicates(file_id) catch |err| return failErr(err);
-    result.* = .{ .struct_size = @sizeOf(WSDuplicateVerification), .version = 1, .file_id = file_id, .candidate_count = verified.candidate_count, .verified_count = verified.verified_count, .reserved = 0, .source_bytes_read = verified.bytes_read };
-    return 0;
-}
-
-pub export fn ws_fingerprint_storage_repack_v1(request: ?*query_cancel.Request, max_files: c_int, out: ?*WSFingerprintStorageResult) c_int {
-    return withQuery(request, fingerprintStorageRepack, .{ max_files, out });
-}
-
-fn fingerprintStorageRepack(max_files: c_int, out: ?*WSFingerprintStorageResult) c_int {
-    const result = validateOutStruct(WSFingerprintStorageResult, out, "NullStorageOutput", "InvalidStorageArguments") orelse return -1;
-    if (max_files <= 0 or max_files > 1024) return fail("InvalidStorageArguments");
-    const stored = db.repackFingerprints(allocator, @intCast(max_files)) catch |err| return failErr(err);
-    result.* = .{ .struct_size = @sizeOf(WSFingerprintStorageResult), .version = 1, .processed_count = stored.processed_count, .reserved = 0, .bytes_before = stored.bytes_before, .bytes_after = stored.bytes_after };
     return 0;
 }
 
@@ -616,10 +560,6 @@ fn searchV2(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_resu
     if (max_results == 0) return 0;
     const count = search.search(allocator, std.mem.span(text), folderFilter(folder_id), out.?, @intCast(max_results)) catch |err| return failErr(err);
     return @intCast(count);
-}
-
-pub export fn ws_list_folder_v2(request: ?*query_cancel.Request, folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
-    return withQuery(request, listFolder, .{ folder_id, out, max_results });
 }
 
 pub export fn ws_list_folder_page_v2(request: ?*query_cancel.Request, folder_id: c_int, after_name: ?[*:0]const u8, after_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
@@ -711,46 +651,6 @@ pub export fn ws_clap_index_pending_v2(folder_id: c_int, max_files: c_int, expec
     return @intCast(value.successful);
 }
 
-pub export fn ws_semantic_model_set(model_key: ?[*:0]const u8, dimension: c_int) c_int {
-    const key_ptr = model_key orelse return fail("NullModelKey");
-    if (dimension <= 0 or dimension > vector.MAX_DIMENSION) return fail("InvalidDimension");
-    lockMutations();
-    defer mutation_mutex.unlock();
-    if (clap_provider.isLoaded()) return fail("ProviderLoaded");
-    _ = db.embeddings.setSemanticModel(std.mem.span(key_ptr), @intCast(dimension)) catch |err| return failErr(err);
-    return 0;
-}
-
-pub export fn ws_semantic_embedding_upsert(file_id: c_int, content_hash: i64, values: ?[*]const f32, dimension: c_int) c_int {
-    const vector_ptr = values orelse return fail("NullVector");
-    if (file_id <= 0 or dimension <= 0 or dimension > vector.MAX_DIMENSION) return fail("InvalidDimensionOrFileId");
-    return cStatus(db.embeddings.upsertSemanticEmbedding(allocator, file_id, content_hash, vector_ptr[0..@intCast(dimension)]));
-}
-
-pub export fn ws_search_with_embedding(
-    query: ?[*:0]const u8,
-    query_vector: ?[*]const f32,
-    dimension: c_int,
-    folder_id: c_int,
-    out: ?[*]WSResult,
-    max_results: c_int,
-) c_int {
-    const query_ptr = query orelse return fail("NullQuery");
-    const vector_ptr = query_vector orelse return fail("NullVector");
-    if (dimension <= 0 or dimension > vector.MAX_DIMENSION or max_results < 0 or folder_id < -1) return fail("InvalidSearchArguments");
-    if (max_results == 0) return 0;
-    const out_ptr = out orelse return fail("NullResults");
-    const n = search.searchWithEmbedding(
-        allocator,
-        std.mem.span(query_ptr),
-        vector_ptr[0..@intCast(dimension)],
-        folderFilter(folder_id),
-        out_ptr,
-        @intCast(max_results),
-    ) catch |err| return failErr(err);
-    return @intCast(n);
-}
-
 pub export fn ws_semantic_status(out: ?*WSSemanticStatus) c_int {
     const result = validateOutStruct(WSSemanticStatus, out, "NullStatus", "SemanticStatusBufferTooSmall") orelse return -1;
     const status = db.embeddings.semanticStatus() catch |err| return failErr(err);
@@ -768,13 +668,6 @@ pub export fn ws_semantic_status(out: ?*WSSemanticStatus) c_int {
         .provider_loaded = if (clap_provider.isLoaded()) 1 else 0,
     };
     return 0;
-}
-
-fn listFolder(folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
-    if (max_results < 0 or folder_id < 0) return fail("InvalidListArguments");
-    if (max_results == 0) return 0;
-    const out_ptr = out orelse return fail("NullResults");
-    return @intCast(search.listFolder(allocator, folder_id, out_ptr, @intCast(max_results)) catch |err| return failErr(err));
 }
 
 pub export fn ws_acoustic_index_pending_v2(folder_id: c_int, max_files: c_int, expected_generation: u64) c_int {
@@ -874,22 +767,6 @@ pub export fn ws_search_by_example_id_v1(request: ?*query_cancel.Request, file_i
     return @intCast(count);
 }
 
-pub export fn ws_acoustic_group(file_id: c_int, out: ?*WSAcousticGroup) c_int {
-    const result = validateOutStruct(WSAcousticGroup, out, "NullGroup", "InvalidGroupArguments") orelse return -1;
-    if (file_id <= 0) return fail("InvalidGroupArguments");
-    const info = (acoustic.groupInfo(allocator, file_id) catch |err| return failErr(err)) orelse return fail("FingerprintNotFound");
-    result.* = .{
-        .struct_size = @sizeOf(WSAcousticGroup),
-        .version = types.WS_ACOUSTIC_GROUP_VERSION,
-        .file_id = file_id,
-        .member_count = info.member_count,
-        .group_id = info.group_id,
-        .confidence_ppm = info.confidence_ppm,
-        .reserved = 0,
-    };
-    return 0;
-}
-
 pub export fn ws_acoustic_flush_groups_v1() c_int {
     const rebuilt = acoustic.rebuildGroupsIfDirty(allocator) catch |err| return failErr(err);
     return if (rebuilt) 1 else 0;
@@ -963,19 +840,6 @@ pub export fn ws_waveform_analyzer_finish_v1(handle: ?*anyopaque, out_result: ?*
 
 pub export fn ws_waveform_analyzer_destroy(handle: ?*anyopaque) void {
     if (handle) |value| waveformAnalyzer(value).deinit();
-}
-
-pub export fn ws_waveform_result_create_v1(info: ?*const WSWaveformResultInfo, peaks: ?[*]const WSWaveformPeak, peak_count: u64, out_result: ?*?*anyopaque) c_int {
-    const output = out_result orelse return waveformStatus(error.InvalidArgument);
-    output.* = null;
-    if (peak_count > std.math.maxInt(usize)) return waveformStatus(error.InvalidArgument);
-    const values = if (peak_count == 0)
-        &[_]WSWaveformPeak{}
-    else
-        (peaks orelse return waveformStatus(error.InvalidArgument))[0..@intCast(peak_count)];
-    const result = waveform.resultFromHost(allocator, (info orelse return waveformStatus(error.InvalidArgument)).*, values) catch |err| return waveformStatus(err);
-    output.* = @ptrCast(result);
-    return 0;
 }
 
 pub export fn ws_waveform_result_info_v1(handle: ?*const anyopaque, out_info: ?*WSWaveformResultInfo) c_int {
@@ -1208,10 +1072,6 @@ pub export fn ws_waveform_work_release(file_id: c_int, claim_token: u64) c_int {
     return cStatus(db.waveforms.releaseWaveformWork(file_id, claim_token));
 }
 
-pub export fn ws_waveform_work_pending() c_int {
-    return if (db.waveforms.waveformWorkPending() catch |err| return failErr(err)) 1 else 0;
-}
-
 pub export fn ws_waveform_work_fail_v2(file_id: c_int, content_hash: i64, file_size: i64, mtime_ns: i64, claim_token: u64, permanent: c_int, detail: ?[*:0]const u8) c_int {
     const detail_ptr = detail orelse return fail("NullWaveformFailureDetail");
     if (file_id <= 0 or claim_token == 0) return fail("InvalidWaveformWorkClaim");
@@ -1233,10 +1093,6 @@ pub export fn ws_waveform_cache_status(out: ?*WSWaveformCacheStatus) c_int {
         .detailed_budget_bytes = status.detailed_budget_bytes,
     };
     return 0;
-}
-
-pub export fn ws_waveform_cache_set_detailed_budget(bytes: i64) c_int {
-    return cStatus(db.waveforms.setWaveformDetailedBudget(bytes));
 }
 
 pub export fn ws_waveform_cache_clear() c_int {

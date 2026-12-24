@@ -60,17 +60,8 @@ checked padding. Raw pairs remain readable and are used when smaller. Counts,
 varints, ordering, checksum, padding, and truncation are validated. Decoded
 landmarks, comparisons, selectors, postings, and family edges remain identical.
 
-Migration preserves raw blobs. `ws_fingerprint_storage_repack_v1` explicitly
-processes 1–1,024 rows per call, one at a time, from the indexed
-`storage_version=0` work set. CPU work runs outside the mutation mutex;
-publication guards connection, source, original bytes, and stored count. Each
-row commits atomically. Cancellation/reopen resumes remaining rows, retaining
-completed conversions. No decoding, inference, or posting/family rebuild is
-required. This is a maintenance C API; the macOS UI does not invoke it automatically.
-Integrity, restore, and compaction validate both raw and compressed payloads.
-
-Freed pages stay allocated/reusable. `ws_backup_compact` creates a smaller
-checked copy at a **new** path without rewriting the original.
+Migration preserves raw blobs, which stay readable; reanalysis stores the compressed
+form. Integrity checks and restore validate both raw and compressed payloads.
 
 Full trigram detail is retained: the vendored SQLite experiment on 10,000 rows
 found 1,250 matches for `MATCH 'impact'` in the current index; the
@@ -101,19 +92,9 @@ The next successful scan refreshes metadata; subsequent unchanged scans retain
 it compactly. Matching fast hashes preserve analysis during metadata upgrade;
 old positive normal sampled hashes change sign and invalidate/re-enqueue analysis.
 
-`ws_duplicate_verify_v1` uses request-local cancellation and a read snapshot to
-compare complete bytes for matching hash/kind/algorithm/size candidates. Anchor
-hash, source stats, path replacement, and final catalog revision are checked.
-The source counts as one member; additional equal members constitute duplicates.
-Scratch is 128 KiB plus a bounded 2 MiB reader cache; I/O can be substantial.
-Call off-main and drain before closing the core or releasing access. Failures
-and cancellation publish no result. Normal size/mtime reuse remains a heuristic:
-deep-scan sources whose changes might preserve those fields.
-
-Legacy `ws_duplicate_count` confirms only known full-hash groups whose complete
-bytes verify equal. Sampled, unknown, or ambiguous groups return zero. It is now
-a potentially blocking filesystem call. Acoustic families continue to mean
-similarity rather than byte equality. Analysis is not shared between separate
+Matching hashes are candidates, not proof of equal bytes, and acoustic families mean
+similarity. Normal size/mtime reuse remains a heuristic: deep-scan sources whose
+changes might preserve those fields. Analysis is not shared between separate
 files, avoiding new cross-model/source lifetime risks; sharing saves **zero**
 analysis time/disk here and remains a separate design choice.
 
@@ -143,7 +124,8 @@ become 63,785 (64.4% smaller), preserving canonical digest `4077abbfe9e0262d`.
 Across 30 codec runs, encoding p50/p95 was 0.171/0.218 ms and decoding
 0.153/0.211 ms, excluding audio decoding and search.
 
-A 1,000-asset synthetic catalog with 200 landmarks per file repacked in 33.843 ms:
+Measured with the repacking and compaction calls that [ABI 2](C_API.md#changes-in-abi-2)
+removed: a 1,000-asset synthetic catalog with 200 landmarks per file repacked in 33.843 ms,
 payload 1,600,000 → 241,000 bytes (84.9% smaller). Allocated catalog space stayed
 3,620,864 bytes; explicit compaction produced a 2,048,000-byte copy (43.4% smaller).
 Peak RSS was 18,530,304 bytes. This includes metadata, FTS, postings, families,
@@ -172,11 +154,9 @@ Linux compilation does not establish native Linux runtime behavior.
 ```sh
 cd core
 zig build optimization-bench -Doptimize=safe -- fingerprint-codec /tmp/ws-codec.sqlite 30
-zig build optimization-bench -Doptimize=safe -- fingerprint-storage /tmp/ws-storage.sqlite 1000
 zig build optimization-bench -Doptimize=safe -- trigram-detail /tmp/ws-trigram.sqlite 10000
 ```
 
 DB paths must be new/disposable. `fingerprint-file PATH SECONDS` also reads a
-caller-supplied `PATH.wav`; `duplicates PATH COUNT` reads caller-supplied
-`PATH.audio` containing `a.wav`. Those sources are never modified or deleted by
-the modes; only their protected disposable catalogs are cleaned up.
+caller-supplied `PATH.wav`, which is never modified or deleted; only the
+protected disposable catalogs are cleaned up.

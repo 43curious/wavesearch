@@ -12,8 +12,7 @@ components provide transitive family IDs; dirty components are rebuilt once at
 the end of an indexing operation rather than after every file batch.
 
 Extraction streams bounded canonical PCM into the same v3 algorithm. Schema 14
-adds lossless grouped storage and resumable legacy repacking, plus explicit
-source strength and complete-byte duplicate verification. See
+adds lossless grouped storage and explicit source strength. See
 [contracts, measurements, and compatibility](INDEXING_STORAGE_IDENTITIES.md).
 
 ## Behavior
@@ -25,13 +24,9 @@ source strength and complete-byte duplicate verification. See
   one transaction.
 - `ws_search_by_example` uses versioned integer confidence calibration to weight
   high-confidence fingerprint families ahead of CLAP audio-embedding neighbors and remains useful when CLAP is unavailable.
-- `ws_acoustic_group` returns persisted transitive family identity/count and a
-  conservative weakest-edge component confidence. Dirty components are hidden
-  until deterministic union-find reconstruction completes.
-- Legacy `ws_duplicate_count(content_hash)` remains ABI-compatible and verifies
-  complete bytes for known full-hash groups. Unknown/sampled/ambiguous groups
-  return zero; `ws_duplicate_verify_v1` verifies candidates by file ID. Acoustic
-  families remain the UI's primary similarity signal.
+- Results carry `acoustic_group_id`, the persisted transitive family identity.
+  Dirty components are hidden until deterministic union-find reconstruction
+  completes. Families mean similarity, not byte equality.
 - Built-in acoustic decoding supports WAV and uncompressed AIFF/AIFC. The
   `ws_search_by_example_pcm` ABI supports finite host-decoded PCM from optional
   MP3/FLAC/AAC decoders without making codecs core dependencies. The macOS app
