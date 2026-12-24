@@ -22,7 +22,7 @@ bool deliver(const float *samples, qint64 frames, const PcmInfo &info, const Pcm
 }
 } // namespace
 
-DecodeResult decodePcm(const QString &path, const PcmSink &sink, const PcmCancelled &cancelled)
+DecodeResult decodePcm(const QString &path, const PcmSink &sink, const PcmCancelled &cancelled, const PcmInfo *convertTo)
 {
     DecodeResult result;
     if (!QFileInfo(path).isFile()) {
@@ -80,6 +80,13 @@ DecodeResult decodePcm(const QString &path, const PcmSink &sink, const PcmCancel
     });
     poll.start(50);
 
+    if (convertTo) {
+        QAudioFormat format;
+        format.setSampleRate(convertTo->sampleRate);
+        format.setChannelCount(convertTo->channels);
+        format.setSampleFormat(QAudioFormat::Float);
+        decoder.setAudioFormat(format);
+    }
     decoder.setSource(QUrl::fromLocalFile(path));
     decoder.start();
     if (!finished) loop.exec();

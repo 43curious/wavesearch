@@ -28,6 +28,7 @@ struct MainView: View {
             }
         }
         .background(SelectsSheetPresenter(store: store, selects: store.selects))
+        .background(ExportSheetPresenter())
         .background(RefinementPauseAnnouncer(settings: store.settings))
         .background(ScanAnnouncer(store: store))
         .background(AppTheme.panel)
@@ -312,6 +313,18 @@ private struct SelectsSheetPresenter: View {
             .sheet(isPresented: $selects.showsSelects) {
                 SelectsView(selects: selects, search: store.search).environmentObject(store)
             }
+    }
+}
+
+private struct ExportSheetPresenter: View {
+    @ObservedObject private var exporter = AudioExporter.shared
+
+    var body: some View {
+        Color.clear
+            .sheet(isPresented: Binding(get: { !exporter.choosing.isEmpty }, set: { if !$0 { exporter.choosing = [] } })) {
+                ExportView(files: exporter.choosing)
+            }
+            .onChange(of: exporter.isExporting) { _, _ in announceAccessibility(exporter.status) }
     }
 }
 

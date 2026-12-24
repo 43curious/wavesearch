@@ -81,7 +81,9 @@ requires a new `WS_ABI_VERSION`. In ABI 2, `ws_search_page_v1` supersedes
 searches, folders and saved lists, with sorting, offsets and the total count.
 `ws_selects_edit_v2` supersedes `ws_selects_edit_v1`: it changes many files in one
 transaction. `ws_timeline_script_v1` (`WS_CAP_TIMELINE_SCRIPT`) returns the script
-that places sounds in a running editor.
+that places sounds in a running editor. `ws_export_create_v1`, `ws_export_write_v1`,
+`ws_export_finish_v1` and `ws_export_destroy` (`WS_CAP_WAV_EXPORT`) write
+host-rendered PCM as a WAV with its source's metadata.
 
 ### Changes in ABI 2
 

@@ -22,6 +22,8 @@ pub const WSResult = types.WSResult;
 pub const WSSelectsImportReport = types.WSSelectsImportReport;
 const selects = @import("selects.zig");
 const timeline_script = @import("timeline_script.zig");
+const wav_export = @import("wav_export.zig");
+const WSExportOptions = @import("c").WSExportOptions;
 const WSTimelineClip = @import("c").WSTimelineClip;
 pub const WSCategory = types.WSCategory;
 pub const WSFileMetadata = types.WSFileMetadata;
@@ -54,7 +56,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT | c.WS_CAP_WAV_EXPORT;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -505,6 +507,41 @@ fn timelineScript(editor: u32, clips: ?[*]const WSTimelineClip, count: u32) ![:0
         .stop = clip.end_seconds,
     };
     return timeline_script.write(allocator, target, items[0..count]);
+}
+fn exportWriter(handle: *anyopaque) *wav_export.Writer {
+    return @ptrCast(@alignCast(handle));
+}
+pub export fn ws_export_create_v1(destination: ?[*:0]const u8, options: ?*const WSExportOptions, out: ?*?*anyopaque) c_int {
+    const output = out orelse return fail("NullExportWriter");
+    output.* = null;
+    const value = options orelse return fail("InvalidExportOptions");
+    if (value.struct_size < @sizeOf(WSExportOptions)) return fail("InvalidExportOptions");
+    const writer = wav_export.Writer.create(allocator, sync.blockingIo(), std.mem.span(destination orelse return fail("InvalidExportOptions")), .{
+        .sample_rate = value.sample_rate,
+        .channels = std.math.cast(u16, value.channels) orelse 0,
+        .bits = std.math.cast(u16, value.bits) orelse 0,
+        .fade_in = value.fade_in_seconds,
+        .fade_out = value.fade_out_seconds,
+        .source = if (value.source_path) |path| std.mem.span(path) else null,
+        .source_start = value.source_start_seconds,
+    }) catch |err| return failErr(err);
+    output.* = writer;
+    return 0;
+}
+pub export fn ws_export_write_v1(handle: ?*anyopaque, interleaved: ?[*]const f32, frames: u64) c_int {
+    const writer = exportWriter(handle orelse return fail("NullExportWriter"));
+    const samples = std.math.mul(usize, std.math.cast(usize, frames) orelse return fail("InvalidExportState"), writer.options.channels) catch return fail("InvalidExportState");
+    if (samples == 0) return 0;
+    return cStatus(writer.write((interleaved orelse return fail("InvalidExportState"))[0..samples]));
+}
+pub export fn ws_export_finish_v1(handle: ?*anyopaque, clipped: ?*u64) c_int {
+    const writer = exportWriter(handle orelse return fail("NullExportWriter"));
+    writer.finish() catch |err| return failErr(err);
+    if (clipped) |out| out.* = writer.clipped;
+    return 0;
+}
+pub export fn ws_export_destroy(handle: ?*anyopaque) void {
+    if (handle) |value| exportWriter(value).destroy();
 }
 fn selectsInput(json: ?[*]const u8, length: u64) ![]const u8 {
     if (json == null or length == 0 or length > selects.MAX_JSON) return error.InvalidSelectsJSON;

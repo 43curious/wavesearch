@@ -51,6 +51,8 @@ test "module tests are included" {
     _ = @import("tests_search_page.zig");
     _ = @import("scan_issues.zig");
     _ = @import("timeline_script.zig");
+    _ = @import("ixml.zig");
+    _ = @import("tests_wav_export.zig");
 }
 
 test "FTS query building quotes tokens and duration parsing is bounded" {

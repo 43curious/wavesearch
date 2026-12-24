@@ -114,6 +114,7 @@ struct PlayerPanel: View {
     @ObservedObject private var player = PlayerController.shared
     @StateObject private var clipboard = AudioImportClipboard()
     @ObservedObject private var inserter = TimelineInserter.shared
+    @ObservedObject private var exporter = AudioExporter.shared
     @State private var showsSpectrum = false
 
     private var isCurrent: Bool { player.currentFile == file }
@@ -155,7 +156,7 @@ struct PlayerPanel: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: showsSpectrum ? 400 : 290)
         .background(AppTheme.panelSunken)
-        .onChange(of: file) { _, _ in clipboard.cancel(); inserter.clearStatus(); refreshSpectrum() }
+        .onChange(of: file) { _, _ in clipboard.cancel(); inserter.clearStatus(); exporter.clearStatus(); refreshSpectrum() }
         .onChange(of: player.selection) { _, _ in refreshSpectrum() }
         .onChange(of: showsSpectrum) { _, _ in refreshSpectrum() }
         .onAppear { refreshSpectrum() }
@@ -166,6 +167,12 @@ struct PlayerPanel: View {
         .onChange(of: inserter.status) { _, status in
             if !status.isEmpty { announceAccessibility(status) }
         }
+    }
+
+    private func clearStatus() {
+        clipboard.cancel()
+        inserter.clearStatus()
+        exporter.clearStatus()
     }
 
     private var controls: some View {
@@ -231,22 +238,29 @@ struct PlayerPanel: View {
 
             Spacer(minLength: 0)
 
-            Button {
-                inserter.clearStatus()
-                clipboard.copy(files: store.search.targets(of: file), range: selectionCount > 1 ? nil : player.selection) {
-                    store.canUseLibrary && store.selectedFile == file
+            HStack(spacing: 6) {
+                Button {
+                    clearStatus()
+                    clipboard.copy(files: store.search.targets(of: file), range: selectionCount > 1 ? nil : player.selection) {
+                        store.canUseLibrary && store.selectedFile == file
+                    }
+                } label: {
+                    Text(selectionCount > 1 ? "Copy \(selectionCount.formatted()) for Editor" : "Copy for Editor").frame(maxWidth: .infinity)
                 }
-            } label: {
-                Label(selectionCount > 1 ? "Copy \(selectionCount.formatted()) for Editor" : "Copy for Editor", systemImage: "doc.on.clipboard")
-                    .frame(maxWidth: .infinity)
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!isCurrent || clipboard.isCopying)
+                .help("Copy a file URL using your editor import preference; selected ranges are trimmed only in Copy files to Exports mode")
+                Button("Export…") {
+                    clearStatus()
+                    exporter.choosing = store.search.targets(of: file)
+                }
+                .disabled(exporter.isExporting)
+                .help("Write what you hear to a new WAV")
             }
-            .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(!isCurrent || clipboard.isCopying)
-            .help("Copy a file URL using your editor import preference; selected ranges are trimmed only in Copy files to Exports mode")
 
             ForEach(TimelineEditor.installed) { editor in
                 Button {
-                    clipboard.cancel()
+                    clearStatus()
                     inserter.insert(store.search.targets(of: file), range: selectionCount > 1 ? nil : player.selection,
                                     duration: player.duration, in: editor)
                 } label: {
@@ -257,6 +271,17 @@ struct PlayerPanel: View {
                 .help("Insert the selection at the playhead of \(editor.name)")
             }
 
+            if !exporter.status.isEmpty {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(exporter.status).font(.caption).lineLimit(3)
+                    if exporter.isExporting {
+                        Button("Cancel") { exporter.cancel() }
+                    } else if !exporter.exported.isEmpty {
+                        Button("Show") { NSWorkspace.shared.activateFileViewerSelecting(exporter.exported) }
+                            .help("Show the exported files in Finder")
+                    }
+                }
+            }
             if !clipboard.status.isEmpty {
                 Text(clipboard.status)
                     .font(.caption)
@@ -366,6 +391,6 @@ private struct TimelineAccessibilityValue: ViewModifier {
     }
 }
 
-private func timeString(_ value: Double) -> String {
+func timeString(_ value: Double) -> String {
     LocalizedText.position(value)
 }

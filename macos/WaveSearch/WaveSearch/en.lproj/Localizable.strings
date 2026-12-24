@@ -14,6 +14,8 @@
 "%@ · %@ skipped" = "%@ · %@ skipped";
 "%@ · %u" = "%@ · %u";
 "%@ – %@" = "%@ – %@";
+"%@, %@ to %@" = "%@, %@ to %@";
+"%@. Some peaks were too loud and clipped; 32-bit float keeps them." = "%@. Some peaks were too loud and clipped; 32-bit float keeps them.";
 "%lld percent" = "%lld percent";
 "%lld points" = "%lld points";
 "? or ⌘?" = "? or ⌘?";
@@ -37,6 +39,7 @@
 "Analyzing waveform…" = "Analyzing waveform…";
 "App appearance" = "App appearance";
 "Appearance" = "Appearance";
+"Apply the preview's rate (%@) and pitch (%@ st)" = "Apply the preview's rate (%@) and pitch (%@ st)";
 "Artifact exceeds its pinned size limit: %@" = "Artifact exceeds its pinned size limit: %@";
 "Ascending" = "Ascending";
 "Audio copy canceled" = "Audio copy canceled";
@@ -85,6 +88,7 @@
 "Choose an audio file, or drop one onto this search bar, to find similar sounds" = "Choose an audio file, or drop one onto this search bar, to find similar sounds";
 "Choose the new root of %@. WaveSearch will re-scan this folder and replace its indexed file list; files absent from this root will leave the index." = "Choose the new root of %@. WaveSearch will re-scan this folder and replace its indexed file list; files absent from this root will leave the index.";
 "Choose where to save a new WaveSearch backup folder. It includes the index, library locations, and favourites. Original audio and exports are stored separately." = "Choose where to save a new WaveSearch backup folder. It includes the index, library locations, and favourites. Original audio and exports are stored separately.";
+"Choose…" = "Choose…";
 "Clear Range" = "Clear Range";
 "Clear Search" = "Clear Search";
 "Clear search and cancel pending matches" = "Clear search and cancel pending matches";
@@ -142,12 +146,19 @@
 "Duration" = "Duration";
 "Duration unknown" = "Duration unknown";
 "Editor copy status" = "Editor copy status";
+"Export" = "Export";
 "Export JSON…" = "Export JSON…";
 "Export tags, collections, saved ranges and favourites. Source audio stays in place." = "Export tags, collections, saved ranges and favourites. Source audio stays in place.";
+"Export what you hear" = "Export what you hear";
+"Exported %@ of %@" = "Exported %@ of %@";
 "Exported audio copied for editor" = "Exported audio copied for editor";
 "Exported clips" = "Exported clips";
 "Exported to %@." = "Exported to %@.";
+"Exporting %@ of %@…" = "Exporting %@ of %@…";
 "Exports are persistent media that editing projects may reference." = "Exports are persistent media that editing projects may reference.";
+"Export…" = "Export…";
+"Fade in" = "Fade in";
+"Fade out" = "Fade out";
 "Failed to read library count" = "Failed to read library count";
 "Failed to remove indexed folder" = "Failed to remove indexed folder";
 "Fast metadata and lexical search are ready. Selected sounds are still analyzed on demand." = "Fast metadata and lexical search are ready. Selected sounds are still analyzed on demand.";
@@ -167,7 +178,9 @@
 "Finishing background work…" = "Finishing background work…";
 "First / last sound" = "First / last sound";
 "Focus search" = "Focus search";
+"Folder" = "Folder";
 "Folder unavailable" = "Folder unavailable";
+"Format" = "Format";
 "Fully refined" = "Fully refined";
 "General" = "General";
 "Global search shortcut" = "Global search shortcut";
@@ -259,6 +272,7 @@
 "Paused for search" = "Paused for search";
 "Paused for selected waveform analysis" = "Paused for selected waveform analysis";
 "Pick a sound" = "Pick a sound";
+"Pitch processing is not available on this Mac" = "Pitch processing is not available on this Mac";
 "Play / pause" = "Play / pause";
 "Play Preview" = "Play Preview";
 "Play from the in point" = "Play from the in point";
@@ -320,6 +334,8 @@
 "Reveal in Finder" = "Reveal in Finder";
 "Reveal selected sound in Finder" = "Reveal selected sound in Finder";
 "Review the model card and licensing terms before continuing. WaveSearch does not relicense model weights or their source datasets." = "Review the model card and licensing terms before continuing. WaveSearch does not relicense model weights or their source datasets.";
+"Same as the file" = "Same as the file";
+"Sample rate" = "Sample rate";
 "Save Backup Here" = "Save Backup Here";
 "Saved in the catalog." = "Saved in the catalog.";
 "Saved in your catalog. JSON export includes missing references and ranges; audio files stay in place." = "Saved in your catalog. JSON export includes missing references and ranges; audio files stay in place.";
@@ -346,6 +362,7 @@
 "Set in / out point at the playhead" = "Set in / out point at the playhead";
 "Set in point" = "Set in point";
 "Set out point" = "Set out point";
+"Show" = "Show";
 "Show %@ in Finder" = "Show %@ in Finder";
 "Show / hide sidebar" = "Show / hide sidebar";
 "Show Exports in Finder" = "Show Exports in Finder";
@@ -356,6 +373,7 @@
 "Show installation in Finder" = "Show installation in Finder";
 "Show keyboard shortcuts" = "Show keyboard shortcuts";
 "Show sidebar" = "Show sidebar";
+"Show the exported files in Finder" = "Show the exported files in Finder";
 "Showing the first %@ of %@" = "Showing the first %@ of %@";
 "Shuttle backward / forward; repeat to accelerate" = "Shuttle backward / forward; repeat to accelerate";
 "Sidebar width" = "Sidebar width";
@@ -365,6 +383,7 @@
 "Some files could not be read. Show them." = "Some files could not be read. Show them.";
 "Sorts the results" = "Sorts the results";
 "Space" = "Space";
+"Speed and pitch changes support mono and stereo sounds" = "Speed and pitch changes support mono and stereo sounds";
 "Start playback once the newest selected sound is ready. Off by default." = "Start playback once the newest selected sound is ready. Off by default.";
 "Storage" = "Storage";
 "Storage & Recovery" = "Storage & Recovery";
@@ -378,6 +397,7 @@
 "The audio ended before its declared length." = "The audio ended before its declared length.";
 "The catalog is opening…" = "The catalog is opening…";
 "The decoded example exceeds the 64 MiB limit. Choose a shorter clip." = "The decoded example exceeds the 64 MiB limit. Choose a shorter clip.";
+"The preview plays at its original rate and pitch" = "The preview plays at its original rate and pitch";
 "The selected library folder is unavailable." = "The selected library folder is unavailable.";
 "The source changed while it was being decoded. Try again." = "The source changed while it was being decoded. Try again.";
 "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable." = "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable.";
@@ -408,6 +428,9 @@
 "Verify or repair installation…" = "Verify or repair installation…";
 "Verifying " = "Verifying ";
 "Verifying existing installation…" = "Verifying existing installation…";
+"WAV, 16-bit" = "WAV, 16-bit";
+"WAV, 24-bit" = "WAV, 24-bit";
+"WAV, 32-bit float" = "WAV, 32-bit float";
 "Waiting for Low Power Mode to turn off" = "Waiting for Low Power Mode to turn off";
 "Waiting for a library drive" = "Waiting for a library drive";
 "Waiting for about %llds of idle time" = "Waiting for about %llds of idle time";
@@ -429,12 +452,14 @@
 "Waveforms" = "Waveforms";
 "Waveforms are cached inside the index database. Deleting the cache keeps your indexed sounds, favourites, and exports." = "Waveforms are cached inside the index database. Deleting the cache keeps your indexed sounds, favourites, and exports.";
 "Whole file" = "Whole file";
+"Write what you hear to a new WAV" = "Write what you hear to a new WAV";
 "about %@ hr" = "about %@ hr";
 "about %lld min" = "about %lld min";
 "acoustic fingerprints" = "acoustic fingerprints";
 "family" = "family";
 "gg or u / Shift–G" = "gg or u / Shift–G";
 "less than 1 min" = "less than 1 min";
+"seconds" = "seconds";
 "semantic embeddings" = "semantic embeddings";
 "waveforms" = "waveforms";
 "↓ / ↑ or j / k" = "↓ / ↑ or j / k";

@@ -19,6 +19,7 @@ removes its sounds from the catalog. Libraries cannot overlap.
 | `Space` / `Return` | Play or pause / play from the start of the range |
 | `i` / `o` | Set the preview range at the playhead, or drag on the waveform |
 | `b` | Show the file in the file manager |
+| `Ctrl+E` | Export the selected sounds or range with the preview's speed and pitch, fades and another format |
 | `Ctrl+Shift+T` | Insert the sound or range at the playhead of DaVinci Resolve Studio or REAPER |
 
 Drag a result into an editor to import the original file. **Speed** keeps the

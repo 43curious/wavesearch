@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioExporter.hpp"
 #include "LibraryMonitor.hpp"
 #include "LibraryWorker.hpp"
 #include "ModelInstaller.hpp"
@@ -67,6 +68,7 @@ private:
     void openSelectsDialog();
     void selectRow(int row, bool autoplay = false);
     void toggleFavourite();
+    void exportSelection();
     void insertInTimeline(const TimelineEditor& editor);
     /// The selected rows in list order, or the sound in the player.
     std::vector<SoundFile> selection() const;
@@ -91,6 +93,8 @@ private:
     ModelInstaller* installer_ = nullptr;
     PreviewPlayer* player_ = nullptr;
     TimelineInserter* inserter_ = nullptr;
+    AudioExporter* exporter_ = nullptr;
+    QAction* exportAction_ = nullptr;
     QList<QAction*> insertActions_; // One for each installed editor.
     ResultsModel* resultsModel_ = nullptr;
 

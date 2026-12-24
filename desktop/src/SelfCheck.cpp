@@ -1,5 +1,8 @@
 #include "SelfCheck.hpp"
 
+#include "AudioExporter.hpp"
+#include "Pcm.hpp"
+
 #include "MainWindow.hpp"
 
 #include <QApplication>
@@ -224,6 +227,28 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         window.resultsView_->selectRow(model.rowOf(rain.fileId));
         window.toggleFavourite();
 
+        {   // Exports render the speed, range and format, and never replace a file.
+            RenderSettings settings;
+            settings.speed = 2.0;
+            settings.semitones = 5.0;
+            settings.fadeOutSeconds = 0.1;
+            settings.sampleRate = 44'100;
+            settings.bits = 16;
+            const RenderJob job{QString::fromStdString(model.fileAt(0)->path), QStringLiteral("Exportación"), 0.5, 1.5};
+            const QString first = scratch.path() + QStringLiteral("/Exportación.wav");
+            for (const QString& path : {first, scratch.path() + QStringLiteral("/Exportación 2.wav")}) {
+                const auto result = renderAudio(job, settings, scratch.path(), [] { return false; });
+                check(result.path == path, "export written", result.path + result.error);
+            }
+            const auto written = decodePcm(first, [](const float*, qint64, const PcmInfo&) { return true; }, [] { return false; });
+            check(written.info.sampleRate == 44'100 && std::abs(written.info.frames - 22'050) <= 1, "export has the chosen format and length",
+                  QString::number(written.info.frames));
+            bool finished = false;
+            AudioExporter exporter;
+            QObject::connect(&exporter, &AudioExporter::finished, &window, [&](int exported, int total) { finished = exported == 2 && total == 3; });
+            exporter.start({{job.source, QStringLiteral("a")}, {QStringLiteral("/missing"), QStringLiteral("b")}, {job.source, QStringLiteral("c")}}, {}, scratch.path());
+            check(waitFor([&] { return finished; }, 10'000), "one failure does not stop a batch export");
+        }
 #ifndef Q_OS_WIN
         {   // A stand-in for Resolve's interpreter keeps the script it was given.
             const QString interpreter = scratch.path() + QStringLiteral("/fake editor.sh");

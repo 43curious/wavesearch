@@ -46,6 +46,7 @@ public:
     bool isAnalyzing() const { return analyzing_; }
     qint64 durationMs() const;
     double pitch() const { return semitones_; }
+    double playbackRate() const { return player_.playbackRate(); }
 
 signals:
     void playheadChanged(double fraction, qint64 positionMs, qint64 durationMs);

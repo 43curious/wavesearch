@@ -1,5 +1,7 @@
 #include "MainWindow.hpp"
 
+#include "ExportDialog.hpp"
+
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -66,6 +68,16 @@ MainWindow::MainWindow(const QString& dataDir, QWidget* parent)
     refinement_ = new Refinement(ClapPaths::find(dataDir_), this);
     inserter_ = new TimelineInserter(this);
     connect(inserter_, &TimelineInserter::finished, this, [this](const QString& message) { statusLabel_->setText(message); });
+    exporter_ = new AudioExporter(this);
+    connect(exporter_, &AudioExporter::progressed, this,
+            [this](int current, int total) { statusLabel_->setText(tr("Exporting %1 of %2…").arg(current).arg(total)); });
+    connect(exporter_, &AudioExporter::finished, this, [this](int exported, int total, const QString& error, quint64 clipped) {
+        QString message = tr("Exported %1 of %2 to %3").arg(exported).arg(total).arg(settings_.value(QStringLiteral("exportFolder")).toString());
+        if (!error.isEmpty()) message = tr("%1. %2").arg(message, error);
+        else if (clipped > 0) message = tr("%1. Some peaks were too loud and clipped; 32-bit float keeps them.").arg(message);
+        statusLabel_->setText(message);
+        exportAction_->setText(tr("Export…"));
+    });
     installer_ = new ModelInstaller(dataDir_, ModelPlan::pinned(), this);
 
     buildUi();
@@ -233,6 +245,7 @@ void MainWindow::buildMenus() {
     menu->addAction(tr("Remove Selected Library"), this, &MainWindow::removeSelectedLibrary);
     menu->addSeparator();
     menu->addAction(tr("Tags, Collections && Selects…"), this, &MainWindow::openSelectsDialog);
+    exportAction_ = menu->addAction(tr("Export…"), QKeySequence(Qt::CTRL | Qt::Key_E), this, &MainWindow::exportSelection);
     for (const auto& editor : TimelineEditor::installed()) {
         auto* action = menu->addAction(tr("Insert at the Playhead of %1").arg(editor.name), this, [this, editor] { insertInTimeline(editor); });
         if (insertActions_.isEmpty()) action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
@@ -370,6 +383,7 @@ QWidget* MainWindow::buildWorkspace() {
         menu.addAction(tr("Find Similar Sounds"), this, &MainWindow::triggerSimilarSearch);
         menu.addAction(favouriteButton_->isChecked() ? tr("Remove from Favourites") : tr("Add to Favourites"), this, &MainWindow::toggleFavourite);
         menu.addAction(tr("Tags and Collections…"), this, &MainWindow::openSelectsDialog);
+        menu.addAction(exportAction_);
         menu.addActions(insertActions_);
         menu.addAction(tr("Reveal in File Manager"), this, &MainWindow::revealSelectedFile);
         menu.exec(resultsView_->viewport()->mapToGlobal(position));
@@ -755,6 +769,34 @@ void MainWindow::toggleFavourite() {
     // Marks every sound unless all of them already are.
     const bool enabled = !std::ranges::all_of(ids, [this](int id) { return selects_.favourites.contains(id); });
     onWorker([=](LibraryWorker& w) { w.setFavourite(ids, enabled); });
+}
+
+void MainWindow::exportSelection() {
+    if (exporter_->isRunning()) {
+        exporter_->cancel();
+        return;
+    }
+    const auto sounds = selection();
+    if (sounds.empty()) {
+        statusLabel_->setText(tr("Select a sound first"));
+        return;
+    }
+    std::vector<RenderJob> jobs;
+    for (const auto& sound : sounds) {
+        const QString path = QString::fromStdString(sound.path);
+        jobs.push_back({path, QFileInfo(path).completeBaseName()});
+    }
+    QString summary = sounds.size() == 1 ? jobs.front().name : soundCount(static_cast<int>(sounds.size()));
+    const double duration = static_cast<double>(player_->durationMs()) / 1000.0;
+    if (const auto marked = waveform_->selection(); marked && duration > 0 && sounds.size() == 1) {
+        jobs.front().startSeconds = marked->first * duration;
+        jobs.front().endSeconds = marked->second * duration;
+        summary = tr("%1, from %2 to %3 s").arg(summary, QLocale().toString(jobs.front().startSeconds, 'f', 2), QLocale().toString(jobs.front().endSeconds, 'f', 2));
+    }
+    ExportDialog dialog(summary, player_->playbackRate(), player_->pitch(), settings_, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    exportAction_->setText(tr("Cancel Export"));
+    exporter_->start(std::move(jobs), dialog.renderSettings(), dialog.folder());
 }
 
 void MainWindow::insertInTimeline(const TimelineEditor& editor) {

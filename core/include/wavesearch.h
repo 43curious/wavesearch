@@ -34,6 +34,7 @@ extern "C" {
 #define WS_CAP_SEARCH_PAGES      (UINT64_C(1) << 21)
 #define WS_CAP_SELECTS_BATCH     (UINT64_C(1) << 22)
 #define WS_CAP_TIMELINE_SCRIPT   (UINT64_C(1) << 23)
+#define WS_CAP_WAV_EXPORT        (UINT64_C(1) << 24)
 // Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -137,6 +138,26 @@ typedef struct {
     double end_seconds; // 0 plays the whole file.
 } WSTimelineClip;
 char *ws_timeline_script_v1(uint32_t editor, const WSTimelineClip *clips, uint32_t count);
+
+// WS_CAP_WAV_EXPORT: writes host-rendered PCM as a WAV, or RF64 beyond 4 GiB.
+// One writer belongs to one thread at a time; different writers are independent.
+typedef struct {
+    uint32_t struct_size;
+    uint32_t sample_rate;
+    uint32_t channels;   // 1...64
+    uint32_t bits;       // 16 (dithered) and 24 are integers, 32 is IEEE float.
+    double fade_in_seconds;  // 0...30, raised cosine.
+    double fade_out_seconds;
+    const char *source_path; // Its bext, iXML, XMP, ID3 and INFO are kept, or NULL.
+    double source_start_seconds; // Where the export begins, for the time reference.
+} WSExportOptions;
+// Fails when `destination` exists. `writer` is NULL on failure.
+int ws_export_create_v1(const char *destination, const WSExportOptions *options, void **writer);
+int ws_export_write_v1(void *writer, const float *interleaved, uint64_t frames);
+// Completes the file. `clipped` counts samples an integer format could not hold.
+int ws_export_finish_v1(void *writer, uint64_t *clipped);
+// Always required after create; deletes the file unless finish succeeded.
+void ws_export_destroy(void *writer);
 // Merge only: union tags/ranges/favourites, retain unresolved/conflicting refs.
 // Input length excludes NUL. Unknown versions/fields or invalid input abort all.
 int ws_selects_import_v1(const char *json, uint64_t length, WSSelectsImportReport *out);

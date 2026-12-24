@@ -1,5 +1,4 @@
 import Foundation
-@preconcurrency import AVFoundation
 import AppKit
 
 nonisolated enum AudioImportBehavior: String, CaseIterable, Identifiable {
@@ -109,6 +108,7 @@ nonisolated private func copyAudioForImport(_ file: SoundFile) throws -> URL {
     }
 }
 
+/// A PCM24 WAV at the file's own sample rate, with its descriptive metadata.
 nonisolated func renderPCMSelection(
     file: SoundFile,
     startFraction: Double,
@@ -116,21 +116,9 @@ nonisolated func renderPCMSelection(
     outputURL requestedOutputURL: URL? = nil
 ) throws -> URL {
     try Task.checkCancellation()
-    let input = try AVAudioFile(
-        forReading: file.url,
-        commonFormat: .pcmFormatFloat32,
-        interleaved: false
-    )
-    let format = input.processingFormat
-    guard input.length > 0, startFraction.isFinite, endFraction.isFinite,
-          startFraction >= 0, startFraction < endFraction, endFraction <= 1 else {
+    guard startFraction.isFinite, endFraction.isFinite, startFraction >= 0, startFraction < endFraction, endFraction <= 1 else {
         throw CocoaError(.fileReadCorruptFile)
     }
-    let totalFrames = input.length
-    let startFrame = min(totalFrames - 1, max(0, AVAudioFramePosition(Double(totalFrames) * startFraction)))
-    let endFrame = min(totalFrames, max(startFrame + 1, AVAudioFramePosition(ceil(Double(totalFrames) * endFraction))))
-    input.framePosition = startFrame
-
     let outputURL: URL
     if let requestedOutputURL {
         outputURL = requestedOutputURL
@@ -142,40 +130,6 @@ nonisolated func renderPCMSelection(
         // A Resolve project can reference this media; never prune it as a cache.
         outputURL = directory.appendingPathComponent("\(baseName)-selection-\(UUID().uuidString).wav")
     }
-    let settings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatLinearPCM,
-        AVSampleRateKey: format.sampleRate,
-        AVNumberOfChannelsKey: Int(format.channelCount),
-        AVLinearPCMBitDepthKey: 24,
-        AVLinearPCMIsFloatKey: false,
-        AVLinearPCMIsBigEndianKey: false,
-        AVLinearPCMIsNonInterleaved: false,
-    ]
-    do {
-        let output = try AVAudioFile(
-            forWriting: outputURL,
-            settings: settings,
-            commonFormat: .pcmFormatFloat32,
-            interleaved: false
-        )
-        let chunkFrames: AVAudioFrameCount = 32_768
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkFrames) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        var remaining = endFrame - startFrame
-        while remaining > 0 {
-            try Task.checkCancellation()
-            buffer.frameLength = 0
-            let requested = AVAudioFrameCount(min(AVAudioFramePosition(chunkFrames), remaining))
-            try input.read(into: buffer, frameCount: requested)
-            guard buffer.frameLength > 0 else { break }
-            try output.write(from: buffer)
-            remaining -= AVAudioFramePosition(buffer.frameLength)
-        }
-        guard remaining == 0 else { throw CocoaError(.fileReadCorruptFile) }
-        return outputURL
-    } catch {
-        try? FileManager.default.removeItem(at: outputURL)
-        throw error
-    }
+    _ = try renderAudio(file.url, range: startFraction...endFraction, settings: RenderSettings(), to: outputURL)
+    return outputURL
 }

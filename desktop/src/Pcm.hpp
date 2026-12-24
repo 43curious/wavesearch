@@ -24,7 +24,8 @@ using PcmCancelled = std::function<bool()>;
 // Interleaved Float32. Return false to stop early, which reports Cancelled.
 using PcmSink = std::function<bool(const float *samples, qint64 frames, const PcmInfo &info)>;
 
-DecodeResult decodePcm(const QString &path, const PcmSink &sink, const PcmCancelled &cancelled);
+// `convertTo` asks the decoder for another sample rate; its channels must match the file's.
+DecodeResult decodePcm(const QString &path, const PcmSink &sink, const PcmCancelled &cancelled, const PcmInfo *convertTo = nullptr);
 
 // The core wants exact frame counts up front, but compressed headers only
 // estimate them. PcmClip decodes once to count, keeps short audio in memory and

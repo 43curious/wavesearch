@@ -55,6 +55,15 @@ int main() {
             WS_CHECK(std::abs(shifted[i] + shifted[i + 1]) < 1e-4f); // Still antiphase.
         }
     }
+    for (const double speed : {0.5, 0.75, 1.5, 2.0}) {
+        for (const double semitones : {0.0, 7.0}) {
+            const auto source = stereoTone(1000.0, 1.0, 1.0f);
+            const auto changed = ws::changeSpeedAndPitch(source, 2, speed, semitones);
+            WS_CHECK(changed.size() == 2 * static_cast<size_t>(std::llround(kRate / speed)));
+            const double heard = level(changed, 0, 1000.0 * std::pow(2.0, semitones / 12.0));
+            WS_CHECK(heard > 0.42 && heard < 0.55);
+        }
+    }
     // Content that would pass Nyquist disappears instead of folding back.
     const auto high = ws::shiftPitch(stereoTone(15000.0, 1.0, 1.0f), 2, 12.0);
     WS_CHECK(level(high, 0, 18000.0) < 0.02);

@@ -109,6 +109,9 @@ The `xcframework` build step requires a macOS host. Linux and Windows share a
    is installed and places the sound at its playhead, on a free track. Resolve
    needs the Studio edition with **Preferences → System → General → External
    scripting** set to **Local**.
+   **Export…** writes what you hear to new WAV files: the range, rate and pitch,
+   optional fades, 16-bit, 24-bit or 32-bit float, and another sample rate if you
+   want one. It works on several sounds at once and never replaces a file.
 5. Open **Settings → General** to choose how editor imports handle files:
    **Keep the files in place** passes the full original file, including when
    dragging a selected range; trimming and any editor-managed copies happen in
@@ -181,6 +184,7 @@ hidden while blocked or paused; Balanced mode cannot promise a finish time.
 | **i / o** | Set in / out points |
 | **b** | Reveal the selected file in Finder |
 | **⌘⇧C** | Copy the selected sound/range for an editor, using the import preference |
+| **⌘E** | Export the selected sounds or range as you hear them |
 | **⌘⇧T** | Insert the selected sound/range at the playhead of DaVinci Resolve or REAPER |
 | **⌘⇧O** | Add a library |
 | **?** or **⌘?** | Open keyboard shortcut help |

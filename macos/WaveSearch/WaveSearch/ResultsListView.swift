@@ -252,6 +252,7 @@ private struct ResultRow: View {
             if !store.search.selectedIDs.contains(file.id) { store.selectFile(file) }
             store.showsSelects = true
         }
+        Button("Export…") { AudioExporter.shared.choosing = store.search.targets(of: file) }
         ForEach(TimelineEditor.installed) { editor in
             Button("Insert in \(editor.name)") {
                 TimelineInserter.shared.insert(store.search.targets(of: file), range: nil, duration: 0, in: editor)

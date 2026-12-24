@@ -20,6 +20,9 @@ struct WaveSearchCommands: Commands {
                 .disabled(!store.canUseLibrary)
             Button("Browse Favourites") { store.browseSelects(kind: UInt32(WS_SELECTS_FAVOURITE)) }
                 .disabled(!store.canUseLibrary)
+            Button("Export…") { AudioExporter.shared.choosing = search.selectedFiles }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(!store.canUseLibrary || search.selectedFile == nil)
             Divider()
             Button("Add Library…") { store.addFolder() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
@@ -56,6 +59,7 @@ struct KeyboardShortcutsView: View {
                 shortcut("i / o", String(localized: "Set in / out point at the playhead"))
                 shortcut("b", String(localized: "Reveal selected sound in Finder"))
                 shortcut("⌘⇧C", String(localized: "Copy sound or range for your editor"))
+                shortcut("⌘E", String(localized: "Export what you hear"))
                 shortcut("⌘⇧T", String(localized: "Insert at the playhead of DaVinci Resolve or REAPER"))
                 shortcut("⌃⌘S", String(localized: "Show / hide sidebar"))
                 shortcut("⌘⇧O", String(localized: "Add a library"))

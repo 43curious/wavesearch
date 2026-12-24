@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- **Export…** writes the selected sounds or range as you hear them, with the
+  preview's speed and pitch, fades, and a chosen bit depth and sample rate. WAV
+  metadata such as the BWF description, time reference and iXML is kept
+  (`WS_CAP_WAV_EXPORT`), also in trimmed copies for editors.
 - **Insert in DaVinci Resolve** and **Insert in REAPER** place the selected
   sounds or range at the playhead, on a free track. The editor keeps a reference
   to the original with the range as its in and out points. Resolve needs the

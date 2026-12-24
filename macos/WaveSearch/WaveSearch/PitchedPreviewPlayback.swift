@@ -69,14 +69,18 @@ nonisolated final class PitchedPreviewPlayback: PreviewPlayback, @unchecked Send
         engine.connect(pitchUnit, to: limiter, format: file.processingFormat)
         engine.connect(limiter, to: engine.mainMixerNode, format: file.processingFormat)
 
-        if file.processingFormat.channelCount == 2 {
-            // Apple's peak locking can leave opposite-phase stereo unshifted.
-            // Use non-coherent processing for stereo; mono retains its default.
-            let status = AudioUnitSetParameter(pitchUnit.audioUnit, kNewTimePitchParam_EnableSpectralCoherence,
-                                               kAudioUnitScope_Global, 0, 0, 0)
-            guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
-        }
+        try Self.configure(pitchUnit, channels: file.processingFormat.channelCount)
         engine.prepare()
+    }
+
+    /// Exports use the same setting, so they sound like the preview.
+    static func configure(_ pitchUnit: AVAudioUnitTimePitch, channels: AVAudioChannelCount) throws {
+        guard channels == 2 else { return }
+        // Apple's peak locking can leave opposite-phase stereo unshifted.
+        // Use non-coherent processing for stereo; mono retains its default.
+        let status = AudioUnitSetParameter(pitchUnit.audioUnit, kNewTimePitchParam_EnableSpectralCoherence,
+                                           kAudioUnitScope_Global, 0, 0, 0)
+        guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
     var duration: TimeInterval { Double(file.length) / file.processingFormat.sampleRate }

@@ -61,6 +61,20 @@ exported URL as a drag, including selected-range trimming only in Copy mode.
 It rejects publication after selection replacement or a library-generation
 change. See [accessibility workflows and acceptance limits](ACCESSIBILITY.md).
 
+**Export…** (**Command–E**, **Ctrl+E**) renders with each host's preview engine
+and writes through the core's WAV writer (`ws_export_*_v1`,
+`core/src/wav_export.zig`). The Mac renders offline through the preview's pitch
+unit, trims its latency and converts sample rates with Apple's mastering
+converter; speed and pitch need mono or stereo. The desktop app uses its own
+WSOLA stretch and limits speed or pitch changes to about 23 minutes of 48 kHz
+stereo. The writer adds fades (raised cosine, up to 30 s), dithers 16-bit output,
+switches to RF64 beyond 4 GiB, counts clipped samples and refuses to replace a
+file. It copies `bext`, `iXML`, XMP, ID3 and `LIST INFO` from RIFF and RF64
+sources, moves the time reference to the exported start and new sample rate,
+clears the UMID and measured loudness, and leaves out markers and loops. Other
+source formats export without metadata. The Mac's loudness levelling and the
+volume slider affect only the preview.
+
 **Insert in DaVinci Resolve / REAPER** (**Command–Shift–T**, **Ctrl+Shift+T** on
 Linux and Windows) runs the script from `ws_timeline_script_v1` with the editor's
 own interpreter. Resolve's is `fuscript`, which reaches Resolve Studio over the

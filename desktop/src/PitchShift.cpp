@@ -125,16 +125,22 @@ std::vector<float> resample(const std::vector<float>& audio, std::ptrdiff_t outF
 
 } // namespace
 
+std::vector<float> changeSpeedAndPitch(const std::vector<float>& interleaved, int channels, double speed, double semitones,
+                                       const std::function<bool()>& cancelled) {
+    if (channels <= 0 || interleaved.empty() || interleaved.size() % static_cast<size_t>(channels) != 0 ||
+        !(std::abs(semitones) <= 24.0) || !(speed >= 0.5 && speed <= 2.0)) return {};
+    if (semitones == 0.0 && speed == 1.0) return interleaved;
+    const auto frames = static_cast<std::ptrdiff_t>(interleaved.size()) / channels;
+    const auto outFrames = std::max<std::ptrdiff_t>(1, std::llround(static_cast<double>(frames) / speed));
+    const double ratio = std::pow(2.0, semitones / 12.0);
+    const auto stretched = stretch(interleaved, frames, channels, ratio / speed, cancelled);
+    if (stretched.empty()) return {};
+    return resample(stretched, outFrames, channels, ratio, cancelled);
+}
+
 std::vector<float> shiftPitch(const std::vector<float>& interleaved, int channels, double semitones,
                               const std::function<bool()>& cancelled) {
-    if (channels <= 0 || interleaved.empty() || interleaved.size() % static_cast<size_t>(channels) != 0 ||
-        !(std::abs(semitones) <= 24.0)) return {};
-    if (semitones == 0.0) return interleaved;
-    const auto frames = static_cast<std::ptrdiff_t>(interleaved.size()) / channels;
-    const double ratio = std::pow(2.0, semitones / 12.0);
-    const auto stretched = stretch(interleaved, frames, channels, ratio, cancelled);
-    if (stretched.empty()) return {};
-    return resample(stretched, frames, channels, ratio, cancelled);
+    return changeSpeedAndPitch(interleaved, channels, 1.0, semitones, cancelled);
 }
 
 } // namespace ws

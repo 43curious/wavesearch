@@ -91,6 +91,20 @@ struct PreviewInspectionCheck {
         precondition(after == original, "Preview inspection changed source audio")
         print("PASS: spectrum range isolation, antiphase stereo, raster bounds, newest-request replacement and shutdown drain")
 
+        // Exports trim, convert and keep every sample when nothing changes the sound.
+        let exported = root.appendingPathComponent("Exportación.wav")
+        try await Task.detached {
+            var settings = RenderSettings()
+            settings.sampleRate = 96_000
+            _ = try renderAudio(url, range: 0.25...0.75, settings: settings, to: exported)
+            let source = try AVAudioFile(forReading: url), output = try AVAudioFile(forReading: exported)
+            let expected = Double(source.length) / 2 * 96_000 / source.processingFormat.sampleRate
+            precondition(output.fileFormat.sampleRate == 96_000 && abs(Double(output.length) - expected) <= 64, "\(output.length) of \(expected)")
+            do { _ = try renderAudio(url, settings: settings, to: exported); preconditionFailure("An export replaced a file") }
+            catch let error as CocoaError { precondition(error.code == .fileWriteFileExists) }
+        }.value
+        print("PASS: export range, sample rate and existing files")
+
         guard PitchedPreviewPlayback.isAvailable else {
             // Also verify the product constructor fails before AVFAudio can
             // raise an uncaught Objective-C exception for missing components.
