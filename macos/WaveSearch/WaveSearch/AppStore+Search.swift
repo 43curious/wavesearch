@@ -154,6 +154,10 @@ extension AppStore {
         } else {
             submitSearch(trimmed.isEmpty ? .browse : .text(trimmed))
         }
+        searches.settle(trimmed) { [weak self] in
+            guard let self else { return false }
+            return query == q && !isSearching && search.total > 0
+        }
     }
 
     func loadMore() {

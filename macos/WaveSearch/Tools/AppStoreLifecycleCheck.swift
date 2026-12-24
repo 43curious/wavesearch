@@ -72,6 +72,7 @@ struct AppStoreLifecycleCheck {
         try savedPreferencesRemainCompatible()
         await stateSliceIsolationChecks()
         try await appearancePreferencesPersistAndRefresh()
+        await searchMemoryPersists()
         await registryDrainsUncooperativeWork()
         await startupIsAsyncAndIdempotent()
         await shutdownWaitsForOpening()
@@ -193,6 +194,34 @@ struct AppStoreLifecycleCheck {
         precondition(decoded[0].isMissing, "Unprobed availability must be conservative")
         let saved = String(decoding: try JSONEncoder().encode([folder]), as: UTF8.self)
         precondition(!saved.contains("isMissing"), "Availability is not persisted")
+    }
+
+    @MainActor private static func searchMemoryPersists() async {
+        let suite = "wavesearch-searches-\(UUID().uuidString)"
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let memory = SearchMemory(preferences: preferences)
+        func remember(_ query: String, useful: Bool = true) async {
+            memory.settle(query, after: .zero) { useful }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        memory.settle("superseded", after: .seconds(60)) { true }
+        await remember("rai")
+        await remember("rain")
+        await remember("nothing matches", useful: false)
+        precondition(memory.recent == ["rain"], "A pause while typing leaves one entry")
+        for index in 0..<20 { await remember("query \(index)!") }
+        await remember("query 10!")
+        precondition(memory.recent.count == SearchMemory.recentLimit && memory.recent.prefix(2) == ["query 10!", "query 19!"])
+        let saved = SavedSearch(query: "door -metal", folderId: 3)
+        memory.toggle(saved)
+        memory.toggle(SavedSearch(query: "door", folderId: nil))
+        memory.toggle(SavedSearch(query: "door", folderId: nil))
+        let reopened = SearchMemory(preferences: preferences)
+        precondition(reopened.saved == [saved] && reopened.recent == memory.recent)
+        reopened.clearRecent()
+        precondition(SearchMemory(preferences: preferences).recent.isEmpty)
+        print("PASS: saved and recent searches")
     }
 
     private static func registryDrainsUncooperativeWork() async {

@@ -96,6 +96,7 @@
 "Choose where to save a new WaveSearch backup folder. It includes the index, library locations, and favourites. Original audio and exports are stored separately." = "Choose where to save a new WaveSearch backup folder. It includes the index, library locations, and favourites. Original audio and exports are stored separately.";
 "Choose…" = "Choose…";
 "Clear Range" = "Clear Range";
+"Clear Recent Searches" = "Clear Recent Searches";
 "Clear Search" = "Clear Search";
 "Clear search and cancel pending matches" = "Clear search and cancel pending matches";
 "Close" = "Close";
@@ -260,6 +261,7 @@
 "New name" = "New name";
 "New tag" = "New tag";
 "Next / previous sound" = "Next / previous sound";
+"No Searches Yet" = "No Searches Yet";
 "No libraries connected." = "No libraries connected.";
 "No permission to read it" = "No permission to read it";
 "No recognized UCS categories. Re-index to refresh metadata." = "No recognized UCS categories. Re-index to refresh metadata.";
@@ -310,6 +312,7 @@
 "Re-index" = "Re-index";
 "Re-indexing %@…" = "Re-indexing %@…";
 "Ready for instant prefix search" = "Ready for instant prefix search";
+"Recent Searches" = "Recent Searches";
 "Reconnect" = "Reconnect";
 "Reconnect Library…" = "Reconnect Library…";
 "Reconnect failed; the previous index was preserved" = "Reconnect failed; the previous index was preserved";
@@ -329,6 +332,7 @@
 "Remove Tag" = "Remove Tag";
 "Remove from Collection" = "Remove from Collection";
 "Remove from Favourites" = "Remove from Favourites";
+"Remove from Saved Searches" = "Remove from Saved Searches";
 "Rename %@ across all saved references. If the new name exists, entries are combined and all saved ranges are retained." = "Rename %@ across all saved references. If the new name exists, entries are combined and all saved ranges are retained.";
 "Rename Collection" = "Rename Collection";
 "Rename Tag" = "Rename Tag";
@@ -357,6 +361,10 @@
 "Same as the file" = "Same as the file";
 "Sample rate" = "Sample rate";
 "Save Backup Here" = "Save Backup Here";
+"Save This Search" = "Save This Search";
+"Saved Searches" = "Saved Searches";
+"Saved and Recent Searches" = "Saved and Recent Searches";
+"Saved and recent searches" = "Saved and recent searches";
 "Saved in the catalog." = "Saved in the catalog.";
 "Saved in your catalog. JSON export includes missing references and ranges; audio files stay in place." = "Saved in your catalog. JSON export includes missing references and ranges; audio files stay in place.";
 "Scanning library" = "Scanning library";

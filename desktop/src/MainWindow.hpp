@@ -7,6 +7,7 @@
 #include "PreviewPlayer.hpp"
 #include "Refinement.hpp"
 #include "ResultsModel.hpp"
+#include "SearchMemory.hpp"
 #include "SelectsDialog.hpp"
 #include "TimelineInserter.hpp"
 #include "WaveformWidget.hpp"
@@ -65,6 +66,8 @@ private:
     void showSortIndicator();
     void triggerSearch();
     void triggerSimilarSearch();
+    void fillSearchMenu(QMenu* menu);
+    void runSearch(const SavedSearch& search);
     void openSelectsDialog();
     void selectRow(int row, bool autoplay = false);
     void toggleFavourite();
@@ -98,6 +101,7 @@ private:
     TimelineInserter* inserter_ = nullptr;
     AudioExporter* exporter_ = nullptr;
     QAction* exportAction_ = nullptr;
+    SearchMemory* searches_ = nullptr;
     QAction* metadataAction_ = nullptr;
     std::vector<SoundFile> metadataSounds_; // Waiting for their stored fields.
     QList<QAction*> insertActions_; // One for each installed editor.

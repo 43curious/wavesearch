@@ -252,6 +252,9 @@ private struct SearchHeader: View {
                 .help("Filter by a recognized UCS category; combine with text or duration")
                 .task(id: search.selectedFolderId) { await store.refreshCategories() }
 
+            SearchMemoryMenu(store: store, search: search, memory: store.searches)
+                .disabled(!store.canUseLibrary)
+
             Button {
                 store.chooseSearchExample()
             } label: {

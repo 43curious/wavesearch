@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QHeaderView>
 #include <QJsonDocument>
+#include <QMenu>
 #include <QMimeData>
 #include <QProcess>
 #include <QSslSocket>
@@ -180,6 +181,22 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         check(finds(QStringLiteral("door"), QStringLiteral("Metal Door Slam.wav")), "text search");
         check(finds(QStringLiteral("path:weather >2s"), QStringLiteral("Heavy Rain.wav")), "path and duration operators");
         if (model.rowCount() == 0) return 1;
+        {   // Pausing leaves one entry for a query, not one for each letter.
+            window.searches_->settle(QStringLiteral("rai"), [] { return true; }, 0);
+            waitFor([&] { return !window.searches_->recent().isEmpty(); }, 2'000);
+            window.searches_->settle(QStringLiteral("rain"), [] { return true; }, 0);
+            check(waitFor([&] { return window.searches_->recent() == QStringList{QStringLiteral("rain")}; }, 2'000), "recent searches",
+                  window.searches_->recent().join(u'|'));
+            const SavedSearch saved{QStringLiteral("rain & >2s"), window.libraries_.first().id};
+            window.searches_->toggle(saved);
+            QMenu menu;
+            window.fillSearchMenu(&menu);
+            check(SearchMemory(window.settings_).saved() == QList{saved} && menu.actions().size() == 7, "saved searches persist", QString::number(menu.actions().size()));
+            window.runSearch({QStringLiteral("rain >2s"), saved.folderId});
+            check(waitFor([&] { return settled() && model.rowCount() == 1 && window.selectedFolderId_ == saved.folderId; }, 5'000), "a saved search returns to its library", status());
+            window.runSearch({QStringLiteral("path:weather >2s"), -1});
+            check(waitFor([&] { return settled() && model.rowCount() == 1 && window.selectedFolderId_ == -1; }, 5'000), "a search across libraries", status());
+        }
         const SoundFile rain = *model.fileAt(0);
         const QString rainPath = QString::fromStdString(rain.path);
         check(QFile::exists(rainPath), "result path opens", rainPath);

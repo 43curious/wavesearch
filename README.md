@@ -103,6 +103,7 @@ The `xcframework` build step requires a macOS host. Linux and Windows share a
    from its in point and stops at its out point. The column beside the waveform
    holds **Loop**, **Spectrogram**, **Rate** (0.5×–2×), **Pitch**, the range,
    loudness and **Copy for Editor**. Click outside a range to clear it.
+   The clock menu beside the search field keeps saved and recent searches.
 4. Drag a result into your editor. To drag a waveform range, select it first,
    release the mouse, then drag from inside the selection.
    **Insert in DaVinci Resolve** or **Insert in REAPER** appears when the editor

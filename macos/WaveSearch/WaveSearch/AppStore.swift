@@ -52,6 +52,7 @@ final class AppStore: ObservableObject {
     /// unrelated mutations never invalidate the results list or player views.
     /// Sidebar visibility, libraries and lifecycle flags stay on `AppStore`.
     let search = SearchState()
+    let searches: SearchMemory
     let progress = IndexingProgress()
     let selects = SelectsState()
     let recovery = RecoveryState()
@@ -158,6 +159,7 @@ final class AppStore: ObservableObject {
         self.searchRefinementWait = searchRefinementWait
         self.backend = backend
         self.preferences = preferences
+        searches = SearchMemory(preferences: preferences)
         self.startsRefinement = startsRefinement
         self.watchesLibraries = watchesLibraries
         self.watchSource = watchSource ?? .live

@@ -8,6 +8,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Saved searches, with their library, and the latest 15 searches that found
+  something, in a menu beside the search field.
 - **Edit Metadata…** writes the description, FX name, UCS category, keywords,
   notes, library, creator and source into WAV files, one or many, and can rename
   them with their UCS names. The audio is not touched, and favourites, tags and

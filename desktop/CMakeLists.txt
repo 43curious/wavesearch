@@ -90,6 +90,7 @@ if(WAVESEARCH_BUILD_UI)
         src/DirectoryWatcher.cpp src/DirectoryWatcher.hpp
         src/ExportDialog.cpp src/ExportDialog.hpp
         src/MetadataDialog.cpp src/MetadataDialog.hpp
+        src/SearchMemory.cpp src/SearchMemory.hpp
         src/LibraryMonitor.cpp src/LibraryMonitor.hpp
         src/LibraryWorker.cpp src/LibraryWorker.hpp
         src/MainWindow.cpp src/MainWindow.hpp

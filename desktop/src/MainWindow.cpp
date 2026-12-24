@@ -82,6 +82,7 @@ MainWindow::MainWindow(const QString& dataDir, QWidget* parent)
         exportAction_->setText(tr("Export…"));
     });
     installer_ = new ModelInstaller(dataDir_, ModelPlan::pinned(), this);
+    searches_ = new SearchMemory(settings_, this);
 
     buildUi();
     connectWorker();
@@ -361,7 +362,13 @@ QWidget* MainWindow::buildWorkspace() {
     });
     auto* similar = new QPushButton(tr("Find Similar"), workspace);
     connect(similar, &QPushButton::clicked, this, &MainWindow::triggerSimilarSearch);
+    auto* searches = new QPushButton(tr("Searches"), workspace);
+    searches->setToolTip(tr("Saved and recent searches"));
+    auto* searchMenu = new QMenu(searches);
+    connect(searchMenu, &QMenu::aboutToShow, this, [this, searchMenu] { fillSearchMenu(searchMenu); });
+    searches->setMenu(searchMenu);
     searchRow->addWidget(searchEdit_, 1);
+    searchRow->addWidget(searches);
     searchRow->addWidget(categoryBox_);
     searchRow->addWidget(similar);
     layout->addLayout(searchRow);
@@ -694,6 +701,42 @@ void MainWindow::triggerSearch() {
     // Typing leaves the favourites list and searches everything.
     if (favouritesFilter_ && request.text.trimmed().isEmpty()) request.kind = BrowseRequest::Kind::Favourites;
     browse(request);
+    const QString query = request.text.trimmed();
+    searches_->settle(query, [this, query] { return searchEdit_->text().trimmed() == query && !browsing_ && total_ > 0; });
+}
+
+void MainWindow::fillSearchMenu(QMenu* menu) {
+    menu->clear();
+    // Library names and queries are not mnemonics.
+    const auto plain = [](QString text) { return text.replace(u'&', QStringLiteral("&&")); };
+    const SavedSearch current{searchEdit_->text().trimmed(), selectedFolderId_};
+    if (!current.query.isEmpty())
+        menu->addAction(searches_->saved().contains(current) ? tr("Remove from Saved Searches") : tr("Save This Search"), this, [this, current] { searches_->toggle(current); });
+    if (!searches_->saved().isEmpty()) menu->addSection(tr("Saved Searches"));
+    for (const auto& saved : searches_->saved()) {
+        QString title = saved.query;
+        for (const auto& library : std::as_const(libraries_))
+            if (library.id == saved.folderId) title = tr("%1 — %2").arg(saved.query, library.name);
+        menu->addAction(plain(title), this, [this, saved] { runSearch(saved); });
+    }
+    if (!searches_->recent().isEmpty()) {
+        menu->addSection(tr("Recent Searches"));
+        for (const QString& query : searches_->recent()) menu->addAction(plain(query), this, [this, query] { searchEdit_->setText(query); });
+        menu->addSeparator();
+        menu->addAction(tr("Clear Recent Searches"), searches_, &SearchMemory::clearRecent);
+    }
+    if (menu->isEmpty()) menu->addAction(tr("No Searches Yet"))->setEnabled(false);
+}
+
+void MainWindow::runSearch(const SavedSearch& search) {
+    // A search saved in a removed library covers every library.
+    int row = 0;
+    for (int i = 0; i < sidebar_->count(); ++i) {
+        const auto* item = sidebar_->item(i);
+        if (item->data(kKindRole).toInt() == Folder && item->data(kIdRole).toInt() == search.folderId) row = i;
+    }
+    sidebar_->setCurrentRow(row);
+    searchEdit_->setText(search.query);
 }
 
 void MainWindow::triggerSimilarSearch() {

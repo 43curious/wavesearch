@@ -96,6 +96,7 @@
 "Choose where to save a new WaveSearch backup folder. It includes the index, library locations, and favourites. Original audio and exports are stored separately." = "Elige dónde guardar una nueva carpeta de copia de seguridad de WaveSearch. Incluye el índice, las ubicaciones de las bibliotecas y los favoritos. El audio original y las exportaciones se guardan por separado.";
 "Choose…" = "Elegir…";
 "Clear Range" = "Borrar rango";
+"Clear Recent Searches" = "Borrar búsquedas recientes";
 "Clear Search" = "Borrar búsqueda";
 "Clear search and cancel pending matches" = "Borrar la búsqueda y cancelar las coincidencias pendientes";
 "Close" = "Cerrar";
@@ -260,6 +261,7 @@
 "New name" = "Nuevo nombre";
 "New tag" = "Nueva etiqueta";
 "Next / previous sound" = "Sonido siguiente / anterior";
+"No Searches Yet" = "Aún no hay búsquedas";
 "No libraries connected." = "No hay bibliotecas conectadas.";
 "No permission to read it" = "Sin permiso para leerlo";
 "No recognized UCS categories. Re-index to refresh metadata." = "No hay categorías UCS reconocidas. Reindexa para actualizar los metadatos.";
@@ -310,6 +312,7 @@
 "Re-index" = "Reindexar";
 "Re-indexing %@…" = "Reindexando %@…";
 "Ready for instant prefix search" = "Listo para buscar por prefijos al instante";
+"Recent Searches" = "Búsquedas recientes";
 "Reconnect" = "Reconectar";
 "Reconnect Library…" = "Reconectar biblioteca…";
 "Reconnect failed; the previous index was preserved" = "Ha fallado la reconexión; se conserva el índice anterior";
@@ -329,6 +332,7 @@
 "Remove Tag" = "Quitar etiqueta";
 "Remove from Collection" = "Quitar de la colección";
 "Remove from Favourites" = "Quitar de favoritos";
+"Remove from Saved Searches" = "Quitar de las búsquedas guardadas";
 "Rename %@ across all saved references. If the new name exists, entries are combined and all saved ranges are retained." = "Cambia el nombre de %@ en todas las referencias guardadas. Si el nuevo nombre ya existe, las entradas se combinan y se conservan todos los intervalos guardados.";
 "Rename Collection" = "Renombrar colección";
 "Rename Tag" = "Renombrar etiqueta";
@@ -357,6 +361,10 @@
 "Same as the file" = "La del archivo";
 "Sample rate" = "Frecuencia de muestreo";
 "Save Backup Here" = "Guardar copia aquí";
+"Save This Search" = "Guardar esta búsqueda";
+"Saved Searches" = "Búsquedas guardadas";
+"Saved and Recent Searches" = "Búsquedas guardadas y recientes";
+"Saved and recent searches" = "Búsquedas guardadas y recientes";
 "Saved in the catalog." = "Guardado en el catálogo.";
 "Saved in your catalog. JSON export includes missing references and ranges; audio files stay in place." = "Guardado en tu catálogo. La exportación JSON incluye referencias ausentes y rangos; los archivos de audio permanecen en su ubicación.";
 "Scanning library" = "Analizando biblioteca";
