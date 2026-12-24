@@ -459,6 +459,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- The opt-in semantic coverage experiment stopped before inference because its
+  in-memory catalog failed the WAL check. It runs again, and its first real CLAP
+  results and decision are [recorded](documentation/SEMANTIC_COVERAGE_EXPERIMENT.md#inference-results) (#6).
 - Windows rescans no longer rewrite nested file paths with mixed `/` and `\`
   separators, which broke path lookups and forced per-row path updates (#40).
 - CI installs the pinned Zig compiler from community mirrors, checked only

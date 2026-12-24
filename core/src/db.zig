@@ -427,7 +427,8 @@ pub fn execOn(handle: *c.sqlite3, sql: [*:0]const u8) !void {
 }
 
 pub fn applyPragmasLocked() !void {
-    // journal_mode returns a row, so verify that WAL was actually selected.
+    // journal_mode returns a row, so verify that WAL was actually selected. Only
+    // an in-memory catalog, which the opt-in harnesses use, reports "memory".
     var stmt: ?*c.sqlite3_stmt = null;
     const h = try handleLocked();
     if (c.sqlite3_prepare_v2(h, "PRAGMA journal_mode=WAL", -1, &stmt, null) != c.SQLITE_OK) return error.PragmaFailed;
@@ -435,7 +436,7 @@ pub fn applyPragmasLocked() !void {
     if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return error.PragmaFailed;
     const mode = c.sqlite3_column_text(stmt, 0) orelse return error.PragmaFailed;
     const mode_len: usize = @intCast(c.sqlite3_column_bytes(stmt, 0));
-    if (!std.ascii.eqlIgnoreCase(mode[0..mode_len], "wal")) return error.PragmaFailed;
+    if (!std.ascii.eqlIgnoreCase(mode[0..mode_len], "wal") and !std.ascii.eqlIgnoreCase(mode[0..mode_len], "memory")) return error.PragmaFailed;
 
     try execLocked("PRAGMA synchronous=NORMAL;");
     try execLocked("PRAGMA foreign_keys=ON;");

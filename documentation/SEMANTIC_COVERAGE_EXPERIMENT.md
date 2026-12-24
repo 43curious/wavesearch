@@ -138,7 +138,7 @@ never cross splits. Generated category grades and English/synonym/Spanish
 queries are provisional controlled judgments, not professional-library
 acceptance. The helicopter query is a constructed negative.
 
-## Validation and remaining acceptance
+## Planning results
 
 On 2026-10-12, planning mode ran on the installed ESC-50 folds 1 and 3,
 using ten controlled recordings (about 142 MiB of generated fixture data).
@@ -170,8 +170,8 @@ Per-recording costs in that fixture are:
 | 180 seconds | 5 / 2048 | 16 / 33,024 | 16 / 33,024 |
 | 300 seconds | 5 / 2048 | 16 / 33,024 | 16 / 33,024 |
 
-All inference counts and payload sizes above are planned, not executed or
-persisted; there is no new inference-time or catalog-size measurement.
+All inference counts and payload sizes in this section are planned, not executed or
+persisted. The next section measures them.
 
 Dependency-free tests exercise canonical window parity, energy bin averaging,
 event selection between baseline windows, bounded plans, mean dilution,
@@ -179,12 +179,63 @@ best-window timestamps, split leakage, negative metrics, and interval IoU.
 Normal core checks also compile the evaluation executable without loading or
 downloading optional artifacts.
 
-Actual CLAP per-query/mean ranking, false-positive changes, and retrieved-time
-localization still need a verified installed backend. Window reachability
-cannot establish semantic recognition. This controlled corpus also cannot
-replace independently judged professional-library evaluation. Before promoting
-a representation, report held-out quality and costs by recording length,
-compare full hybrid ranking against the existing engine, and calibrate any
-fusion/confidence changes using tuning data only. Retain a frozen held-out
-report and preserve exact filename protection. Issue #6 remains open until
-that real-data acceptance and the production decision are completed.
+## Inference results
+
+On 2026-12-24 the harness ran real CLAP inference on all five installed ESC-50
+folds: 25 recordings and 10 queries, with folds 1–2 for tuning and 3–5 held out.
+Corpus JSON SHA-256:
+`156c490294c406fc89ed2669778886af12143a78d720bd68aca75d2ed5af9d56`. Each method ran
+once in its own process, on macOS arm64 with ONNX Runtime 1.32.0 and two threads.
+Nothing was tuned on either split.
+
+| Held-out, semantic only | `mean5` | `uniform16` | `events16` |
+| --- | --- | --- | --- |
+| Mean nDCG@10 (4 positive queries) | 0.885 | 0.983 | 0.980 |
+| Mean recall@10 (at most 0.708 here) | 0.525 | 0.708 | 0.708 |
+| “a dog barking” nDCG / recall | 0.877 / 0.467 | 0.943 / 0.667 | 0.920 / 0.667 |
+| “canine barks” nDCG / recall | 0.877 / 0.467 | 0.987 / 0.667 | 1.000 / 0.667 |
+| “un perro ladrando” nDCG / recall | 0.784 / 0.333 | 1.000 / 0.667 | 1.000 / 0.667 |
+| “steady rain falling” nDCG / recall | 1.000 / 0.833 | 1.000 / 0.833 | 1.000 / 0.833 |
+| Wrong results for “a helicopter rotor” | 8 | 10 | 10 |
+| Events located / mean interval IoU | — | 58% / 0.335 | 67% / 0.383 |
+
+Dog events returned in the first ten results, over the three dog queries:
+
+| Recording length | `mean5` | `uniform16` | `events16` |
+| --- | --- | --- | --- |
+| 5 seconds | 9 of 9 | 9 of 9 | 9 of 9 |
+| 60 seconds | 3 of 9 | 9 of 9 | 6 of 9 |
+| 180 seconds | 2 of 9 | 8 of 9 | 3 of 9 |
+| 300 seconds | 5 of 18 | 4 of 18 | 12 of 18 |
+
+Only ten of the fifteen dog recordings fit in the results, so these rows show which
+lengths win the places, not separate recall figures.
+
+| Cost | `mean5` | `uniform16` | `events16` |
+| --- | --- | --- | --- |
+| Indexing, 5 s / 60 s | 104 / 375 ms | 103 / 449 ms | 106 / 468 ms |
+| Indexing, 180 s / 300 s | 374 / 373 ms | 1198 / 1205 ms | 1243 / 1259 ms |
+| Inferences, all 25 files | 105 | 275 | 275 |
+| Vector/timestamp payload | 51,200 bytes | 567,600 bytes | 567,600 bytes |
+| Peak process RSS | 1255 MB | 1263 MB | 1262 MB |
+
+Scoring segments recovers short events that the mean dilutes, and can point at
+them. It costs about 2.6 times the inferences and 11 times the vector payload for
+this mix of lengths, 3.2 to 3.4 times the indexing time for recordings of three minutes or
+more, and no meaningful memory. It also makes the unrelated query match more
+recordings with higher cosines, because a maximum over sixteen windows gives noise
+more chances to pass the fixed 0.05 floor.
+
+**Current decision:** production keeps the five-window mean. The gain is clear but
+the corpus cannot show its price: every held-out recording contains a dog, so dog
+queries have no possible false positive, and the single negative query already
+gets worse. The next experiment needs independently judged professional recordings
+with distractors, a confidence floor calibrated on tuning data, and a comparison of
+full hybrid ranking. If those hold, `events16` is the candidate for recordings over
+about a minute: it matches `uniform16` on ranking and locates more events.
+
+These are controlled category judgments, not professional-library acceptance.
+Before promoting a representation, report held-out quality and costs by recording
+length, retain a frozen held-out report and preserve exact filename protection.
+[Issue #6](https://github.com/43curious/wavesearch/issues/6) stays open for that
+real-data acceptance.
