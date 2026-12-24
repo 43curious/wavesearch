@@ -22,6 +22,7 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStorageInfo>
+#include <QStyle>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -47,6 +48,7 @@ MainWindow::MainWindow(const QString& dataDir, QWidget* parent)
     qRegisterMetaType<std::vector<ws::SoundFile>>();
     qRegisterMetaType<std::vector<ws::CategoryFacet>>();
     qRegisterMetaType<ws::FileMetadata>();
+    qRegisterMetaType<ws::ScanIssues>();
     qRegisterMetaType<ws::ui::Selects>();
     qRegisterMetaType<ws::ui::BrowseRequest>();
 
@@ -100,15 +102,19 @@ void MainWindow::connectWorker() {
         refinement_->start(QThread::LowPriority);
         triggerSearch();
     });
-    connect(worker_, &LibraryWorker::folderIndexed, this, [this](int folderId, int count, const QString& error) {
+    connect(worker_, &LibraryWorker::folderIndexed, this, [this](int folderId, int count, const QString& error, const ws::ScanIssues& skipped) {
         --scansRunning_;
         monitor_->setScanning(scansRunning_ > 0);
         refinement_->setFlag(WS_REFINEMENT_FLAG_METADATA_SCANNING, scansRunning_ > 0);
         for (auto& library : libraries_)
             if (library.id == folderId && count >= 0) library.fileCount = count;
+        if (skipped.total > 0) skipped_.insert(folderId, skipped);
+        else skipped_.remove(folderId);
         saveSettings();
         rebuildSidebar();
-        if (error.isEmpty()) statusLabel_->setText(tr("Indexed %1").arg(soundCount(std::max(0, count))));
+        if (error.isEmpty() && skipped.total > 0)
+            statusLabel_->setText(tr("Indexed %1; %2 could not be read (Library → Skipped Files…)").arg(soundCount(std::max(0, count)), QLocale().toString(skipped.total)));
+        else if (error.isEmpty()) statusLabel_->setText(tr("Indexed %1").arg(soundCount(std::max(0, count))));
         else if (error != QStringLiteral("Cancelled")) statusLabel_->setText(tr("Scan failed: %1").arg(error));
         // Refresh in place: a background rescan must not discard tag or similar results.
         if (shown_.kind != BrowseRequest::Kind::Similar) browse(shown_);
@@ -212,6 +218,7 @@ void MainWindow::buildMenus() {
     menu->addAction(tr("Add Library…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O), this, &MainWindow::addLibraryFolder);
     menu->addAction(tr("Re-index Selected Library"), this, [this] { reindexSelectedLibrary(false); });
     menu->addAction(tr("Deep Re-index Selected Library"), this, [this] { reindexSelectedLibrary(true); });
+    menu->addAction(tr("Skipped Files…"), this, [this] { showSkippedFiles(selectedFolderId_); });
     menu->addAction(tr("Remove Selected Library"), this, &MainWindow::removeSelectedLibrary);
     menu->addSeparator();
     menu->addAction(tr("Tags, Collections && Selects…"), this, &MainWindow::openSelectsDialog);
@@ -533,6 +540,10 @@ void MainWindow::rebuildSidebar() {
         item->setData(kKindRole, Folder);
         item->setData(kIdRole, library.id);
         item->setToolTip(QDir::toNativeSeparators(library.path));
+        if (skipped_.contains(library.id)) {
+            item->setIcon(style()->standardIcon(QStyle::SP_MessageBoxWarning));
+            item->setToolTip(tr("%1\nCould not be read: %2").arg(QDir::toNativeSeparators(library.path), QLocale().toString(skipped_[library.id].total)));
+        }
         if (!favouritesFilter_ && selectedFolderId_ == library.id) active = item;
     }
     sidebar_->setCurrentItem(active);
@@ -703,6 +714,7 @@ void MainWindow::removeSelectedLibrary() {
     if (library == libraries_.cend() ||
         QMessageBox::question(this, tr("Remove Library"), tr("Remove “%1” from WaveSearch? Its sound files are not deleted.").arg(library->name)) != QMessageBox::Yes) return;
     libraries_.erase(library);
+    skipped_.remove(id);
     selectedFolderId_ = -1;
     saveSettings();
     monitor_->setLibraries(libraries_);
@@ -710,6 +722,33 @@ void MainWindow::removeSelectedLibrary() {
     if (scansRunning_ > 0) ws::Engine::cancelIndexing();
     rebuildSidebar();
     onWorker([id](LibraryWorker& w) { w.removeFolder(id); });
+}
+
+void MainWindow::showSkippedFiles(int folderId) {
+    QStringList lines;
+    quint64 total = 0;
+    for (const auto& library : std::as_const(libraries_)) {
+        if (folderId >= 0 && library.id != folderId) continue;
+        const ScanIssues skipped = skipped_.value(library.id);
+        total += skipped.total;
+        for (const auto& issue : skipped.listed) {
+            const QString reason = issue.reason == WS_SCAN_ISSUE_PERMISSION ? tr("no permission")
+                : issue.reason == WS_SCAN_ISSUE_BUSY ? tr("in use by another program") : tr("disk or name error");
+            const QString path = QDir::toNativeSeparators(library.path + u'/' + QString::fromStdString(issue.path));
+            lines << (issue.isDirectory ? tr("Folder %1 — %2") : tr("%1 — %2")).arg(path, reason);
+        }
+    }
+    QMessageBox box(this);
+    box.setWindowTitle(tr("Skipped Files"));
+    if (total == 0) {
+        box.setText(tr("The last scan could read every file."));
+    } else {
+        box.setIcon(QMessageBox::Warning);
+        box.setText(tr("The last scan could not read %1 files or folders. Sounds already in the library stay searchable.").arg(QLocale().toString(total)));
+        box.setInformativeText(tr("Fix their permissions or close the program using them, then re-index the library."));
+        box.setDetailedText(lines.join(u'\n'));
+    }
+    box.exec();
 }
 
 void MainWindow::reindexSelectedLibrary(bool deep) {

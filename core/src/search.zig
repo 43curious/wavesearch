@@ -9,6 +9,7 @@ const wav_metadata = @import("wav_metadata.zig");
 const clap_audio = @import("clap_audio.zig");
 const audio_file = @import("audio_file.zig");
 const scan_inspect = @import("scan_inspect.zig");
+const scan_issues = @import("scan_issues.zig");
 const semantic = @import("semantic.zig");
 const vector = @import("vector.zig");
 const ranking = @import("ranking.zig");
@@ -36,7 +37,20 @@ pub const IndexOptions = struct {
     /// the calling thread. Raise only for storage that serves parallel reads
     /// well (SSDs); it multiplies concurrent random reads on a hard drive.
     workers: u8 = 1,
+    /// Collects the files and folders the scan skipped because it could not
+    /// read them. Their indexed rows are kept.
+    issues: ?*scan_issues.Report = null,
 };
+
+pub fn skipFile(stage: *db.IndexStage, options: IndexOptions, relative_path: []const u8, reason: scan_issues.Reason) !void {
+    try stage.retainUnreadableFile(relative_path);
+    if (options.issues) |report| try report.add(relative_path, false, reason);
+}
+
+fn skipDirectory(stage: *db.IndexStage, options: IndexOptions, relative_path: []const u8, reason: scan_issues.Reason) !void {
+    try stage.retainUnreadableDirectory(relative_path);
+    if (options.issues) |report| try report.add(relative_path, true, reason);
+}
 
 /// Sorts relative directories and drops those nested in another. Rejects
 /// empty, absolute, `.`/`..` and empty components so a subtree cannot name
@@ -98,7 +112,10 @@ pub fn indexFolderWithOptions(allocator: std.mem.Allocator, folder_id: i32, path
             // A removed subtree is walked as empty, so its files are missing.
             var sub = openSubtree(io, dir, subtree) catch |err| switch (err) {
                 error.FileNotFound, error.NotDir => continue,
-                else => return err,
+                else => {
+                    try skipDirectory(&stage, options, subtree, scan_issues.reasonFor(err) orelse return err);
+                    continue;
+                },
             };
             defer sub.close(io);
             try walkDirectory(allocator, io, &stage, sub, path, subtree, options, &buffers);
@@ -155,8 +172,13 @@ fn openSubtree(io: std.Io, root: std.Io.Dir, subtree: []const u8) !std.Io.Dir {
 /// Stages every audio file below `dir`, whose path relative to the library
 /// root is `subtree` ("" for the root itself).
 fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage, dir: std.Io.Dir, path: []const u8, subtree: []const u8, options: IndexOptions, buffers: *ScanBuffers) !void {
-    var walker = try dir.walk(allocator);
-    defer walker.deinit();
+    var walker = try dir.walkSelectively(allocator);
+    defer {
+        // The walker frees its stack but leaves the open directories to us; the
+        // first one is `dir`, which the caller closes.
+        while (walker.stack.items.len > 1) walker.leave(io);
+        walker.deinit();
+    }
     const full_path = &buffers.full_path;
     const relative = &buffers.relative;
     // Byte counters are per thread, so measured scans stay on this thread.
@@ -169,23 +191,32 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
 
     while (true) {
         if (options.cancel) |token| if (token.load(.acquire)) return error.Cancelled;
-        // An incomplete walk must not become an authoritative snapshot: doing
-        // so would delete previously indexed files from an inaccessible subtree.
-        const entry = (try walker.next(io)) orelse break;
+        // An incomplete walk must not become an authoritative snapshot, which
+        // would delete previously indexed files from an inaccessible subtree.
+        // Folders that cannot be listed keep their rows; the root must be readable.
+        const entry = (walker.next(io) catch |err| {
+            const reason = scan_issues.reasonFor(err) orelse return err;
+            // The walker has popped the failing directory, whose depth is now the
+            // stack length. The last entry it returned lies at or below it.
+            const depth = walker.stack.items.len;
+            if (depth == 0) return err;
+            const last = std.mem.trimEnd(u8, walker.name_buffer.items, "\x00");
+            try setRelative(allocator, relative, subtree, leadingComponents(last, depth) orelse return err);
+            try skipDirectory(stage, options, relative.items, reason);
+            continue;
+        }) orelse break;
+        if (entry.kind == .directory) {
+            walker.enter(io, entry) catch |err| {
+                const reason = scan_issues.reasonFor(err) orelse return err;
+                try setRelative(allocator, relative, subtree, entry.path);
+                try skipDirectory(stage, options, relative.items, reason);
+            };
+            continue;
+        }
         if (entry.kind != .file) continue;
         const format = audio_formats.forPath(entry.basename) orelse continue;
 
-        relative.clearRetainingCapacity();
-        if (subtree.len != 0) {
-            try relative.appendSlice(allocator, subtree);
-            try relative.append(allocator, '/');
-        }
-        try relative.appendSlice(allocator, entry.path);
-        if (@import("builtin").os.tag == .windows) {
-            for (relative.items) |*ch| if (ch.* == '\\') {
-                ch.* = '/';
-            };
-        }
+        try setRelative(allocator, relative, subtree, entry.path);
         const relative_path = relative.items;
         full_path.clearRetainingCapacity();
         try full_path.appendSlice(allocator, path);
@@ -199,7 +230,10 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         }
 
         const pre_stat = if (!options.deep) blk: {
-            const st = try entry.dir.statFile(io, entry.basename, .{});
+            const st = entry.dir.statFile(io, entry.basename, .{}) catch |err| {
+                try skipFile(stage, options, relative_path, scan_issues.reasonFor(err) orelse return err);
+                continue;
+            };
             const pre_size: i64 = @intCast(@min(st.size, @as(u64, std.math.maxInt(i64))));
             const pre_mtime: i64 = @intCast(st.mtime.nanoseconds);
             if (options.discovered) |counter| _ = counter.fetchAdd(1, .monotonic);
@@ -217,10 +251,36 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, stage: *db.IndexStage
         if (pool) |workers| {
             try workers.submit(stage, job);
         } else {
-            try stage.append(try scan_inspect.inspect(allocator, io, job, options, &buffers.inspect));
+            const row = scan_inspect.inspect(allocator, io, job, options, &buffers.inspect) catch |err| {
+                try skipFile(stage, options, relative_path, scan_issues.reasonFor(err) orelse return err);
+                continue;
+            };
+            try stage.append(row);
         }
     }
     if (pool) |workers| try workers.finish(stage);
+}
+
+/// The first `count` components of `path`, or null when it has fewer.
+fn leadingComponents(path: []const u8, count: usize) ?[]const u8 {
+    var end: usize = 0;
+    for (0..count) |index| {
+        if (index > 0) end += 1;
+        if (end >= path.len) return null;
+        end = std.mem.indexOfScalarPos(u8, path, end, std.fs.path.sep) orelse path.len;
+    }
+    return path[0..end];
+}
+
+/// Joins `path` (native separators) below `subtree` as a catalog relative path.
+fn setRelative(allocator: std.mem.Allocator, relative: *std.ArrayList(u8), subtree: []const u8, path: []const u8) !void {
+    relative.clearRetainingCapacity();
+    if (subtree.len != 0) {
+        try relative.appendSlice(allocator, subtree);
+        try relative.append(allocator, '/');
+    }
+    try relative.appendSlice(allocator, path);
+    if (@import("builtin").os.tag == .windows) std.mem.replaceScalar(u8, relative.items, '\\', '/');
 }
 
 pub const QueryBuf = text_mod.QueryBuf;

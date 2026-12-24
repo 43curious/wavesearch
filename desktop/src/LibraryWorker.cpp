@@ -1,6 +1,7 @@
 #include "LibraryWorker.hpp"
 
 #include "CoreText.hpp"
+#include "Storage.hpp"
 
 #include <QFile>
 #include <QMutexLocker>
@@ -38,9 +39,11 @@ void LibraryWorker::indexFolder(int folderId, const QString& rootPath, const QSt
     std::vector<std::string> relative;
     for (const auto& directory : directories) relative.push_back(directory.toStdString());
     std::string error;
-    const bool ok = engine_.indexSubtrees(folderId, nativePath(rootPath).toStdString(), relative,
-                                          deep ? WS_INDEX_DEEP : WS_INDEX_FAST, &error);
-    emit folderIndexed(folderId, engine_.folderCount(folderId), ok ? QString() : QString::fromStdString(error));
+    const std::string root = nativePath(rootPath).toStdString();
+    uint32_t flags = deep ? WS_INDEX_DEEP : WS_INDEX_FAST;
+    if (ws::servesParallelReads(root)) flags |= WS_INDEX_PARALLEL;
+    const bool ok = engine_.indexSubtrees(folderId, root, relative, flags, &error);
+    emit folderIndexed(folderId, engine_.folderCount(folderId), ok ? QString() : QString::fromStdString(error), ws::Engine::scanIssues(folderId));
     loadCategories(-1);
     loadSelects(); // Verified moves and removals change which files have annotations.
 }

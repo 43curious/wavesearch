@@ -242,6 +242,26 @@ pub const IndexStage = struct {
         if (!try self.retainIdentity(relative_path, -1, 0)) return error.StageReadFailed;
     }
 
+    /// Keeps the indexed row of a file the scan could not read, if any.
+    pub fn retainUnreadableFile(self: *IndexStage, relative_path: []const u8) !void {
+        try self.retainUnseen("UPDATE old_files SET seen=1 WHERE seen=0 AND relative_path=?1", relative_path);
+    }
+
+    /// Keeps every indexed row below a directory the scan could not list, except
+    /// files it did observe there before the listing failed.
+    pub fn retainUnreadableDirectory(self: *IndexStage, relative_path: []const u8) !void {
+        // "dir/" through "dir0" ('/' + 1) bounds exactly the paths below dir.
+        try self.retainUnseen("UPDATE old_files SET seen=1 WHERE seen=0 AND relative_path>=?1||'/' AND relative_path<?1||'0'", relative_path);
+    }
+
+    fn retainUnseen(self: *IndexStage, sql: [*:0]const u8, relative_path: []const u8) !void {
+        if (self.old_count == 0) return;
+        const stmt = try prepareOn(self.handle, sql);
+        defer _ = c.sqlite3_finalize(stmt);
+        try bindText(stmt, 1, relative_path);
+        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.StageWriteFailed;
+    }
+
     /// Fuse the identity lookup and observation for the common unchanged case.
     pub fn retainIfUnchanged(self: *IndexStage, relative_path: []const u8, file_size: i64, mtime_ns: i64) !bool {
         if (self.old_count == 0) return false;

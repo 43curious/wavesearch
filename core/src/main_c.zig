@@ -10,6 +10,7 @@ const fingerprint = @import("fingerprint.zig");
 const clap_audio = @import("clap_audio.zig");
 const audio_formats = @import("audio_formats.zig");
 const operations = @import("operations.zig");
+const scan_issues = @import("scan_issues.zig");
 const waveform = @import("waveform.zig");
 const spectrum = @import("spectrum.zig");
 const cancellation = @import("cancellation.zig");
@@ -27,6 +28,7 @@ pub const WSAcousticStatus = types.WSAcousticStatus;
 pub const WSExampleResult = types.WSExampleResult;
 pub const WSOperationStatus = types.WSOperationStatus;
 pub const WSIntegrityReport = types.WSIntegrityReport;
+pub const WSScanIssue = types.WSScanIssue;
 pub const WSWaveformWorkClaim = types.WSWaveformWorkClaim;
 pub const WSHostAudioItem = types.WSHostAudioItem;
 pub const WSWaveformCacheStatus = types.WSWaveformCacheStatus;
@@ -48,7 +50,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -177,6 +179,7 @@ pub export fn ws_engine_destroy_v1(engine: ?*Engine) void {
         // running; detach and drain them before closing SQLite.
         clap_provider.unload();
         db.close();
+        scan_issues.clear();
         if (active_engine == eng) active_engine = null;
     }
     allocator.destroy(eng);
@@ -318,6 +321,8 @@ fn indexFolderWithSubtrees(folder_id: c_int, path: ?[*:0]const u8, flags: u32, s
     lockMutations();
     defer mutation_mutex.unlock();
     operations.begin(folder_id, flags & WS_INDEX_DEEP != 0) catch |err| return failErr(err);
+    var issues: scan_issues.Report = .{ .allocator = allocator };
+    defer issues.deinit();
     const operation_result = search.indexFolderWithOptions(allocator, folder_id, std.mem.span(path_ptr), .{
         .deep = flags & WS_INDEX_DEEP != 0,
         .fast = flags & WS_INDEX_FAST != 0,
@@ -325,11 +330,33 @@ fn indexFolderWithSubtrees(folder_id: c_int, path: ?[*:0]const u8, flags: u32, s
         .discovered = operations.discoveredCounter(),
         .subtrees = subtrees,
         .workers = if (flags & WS_INDEX_PARALLEL != 0) PARALLEL_SCAN_WORKERS else 1,
+        .issues = &issues,
     });
     operations.finish(operation_result);
     operation_result catch |err| return failErr(err);
+    scan_issues.publish(folder_id, &issues, subtrees) catch |err| setLastError(err);
     packSemanticBlocks();
     return 0;
+}
+
+pub export fn ws_scan_issue_v1(folder_id: c_int, index: u32, out: ?*WSScanIssue) c_int {
+    const result = validateOutStruct(WSScanIssue, out, "NullScanIssue", "ScanIssueBufferTooSmall") orelse return -1;
+    const copy = struct {
+        fn copy(dst: *WSScanIssue, issue: scan_issues.Issue, total: u32) void {
+            dst.* = .{
+                .struct_size = @sizeOf(WSScanIssue),
+                .version = types.WS_SCAN_ISSUE_VERSION,
+                .total = total,
+                .reason = @backingInt(issue.reason),
+                .is_directory = @intFromBool(issue.is_directory),
+                .reserved = 0,
+                .path = @splat(0),
+            };
+            const len = @min(issue.path.len, dst.path.len - 1);
+            @memcpy(dst.path[0..len], issue.path[0..len]);
+        }
+    }.copy;
+    return @intFromBool(scan_issues.read(folder_id, index, result, copy));
 }
 
 /// Repacks semantic search blocks after catalog or embedding changes. The
@@ -394,7 +421,9 @@ pub export fn ws_backup_restore(source: ?[*:0]const u8) c_int {
     lockMutations();
     defer mutation_mutex.unlock();
     clap_provider.unload();
-    return cStatus(db.backup.restoreFrom(std.mem.span(path)));
+    db.backup.restoreFrom(std.mem.span(path)) catch |err| return failErr(err);
+    scan_issues.clear();
+    return 0;
 }
 
 pub export fn ws_folder_count(folder_id: c_int) c_int {
@@ -406,6 +435,7 @@ pub export fn ws_remove_folder(folder_id: c_int) c_int {
     lockMutations();
     defer mutation_mutex.unlock();
     db.removeFolder(folder_id) catch |err| return failErr(err);
+    scan_issues.removeFolder(folder_id);
     acoustic.rebuildGroups(allocator) catch |err| setLastError(err);
     packSemanticBlocks();
     return 0;

@@ -51,7 +51,9 @@ itself or needs host-decoded PCM, from the core's single format table
 four worker threads open, read metadata from and hash changed files while the
 calling thread walks and stages, and publication is unchanged. Hosts set it
 only for storage that serves concurrent reads well; the macOS app uses it for
-internal volumes on Apple silicon. `WS_CAP_LONG_PATHS` adds `ws_file_path_v1`,
+internal volumes on Apple silicon, and the desktop app for local drives that
+report no seek penalty. `WS_CAP_SCAN_ISSUES` adds `ws_scan_issue_v1`, which lists
+the files and folders a library's last scan [could not read](LIBRARY_RECONCILIATION.md). `WS_CAP_LONG_PATHS` adds `ws_file_path_v1`,
 which copies a file's full UTF-8 path without the 1024-byte `WSResult.path`
 limit (call with `out_buf = NULL, capacity = 0` to query the required length).
 `WS_CAP_ENGINE_HANDLE` adds the opaque `WSEngine` lifecycle handle

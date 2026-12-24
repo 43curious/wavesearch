@@ -161,6 +161,21 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
             check(window.grab().save(info.dir().filePath(info.completeBaseName() + QStringLiteral("-waveform.") + info.suffix())), "waveform screenshot saved");
         }
 
+#ifndef Q_OS_WIN
+        // One unreadable file must not hold back the rest of its library.
+        const QString locked = root + QStringLiteral("/Locked.wav");
+        writeTone(locked, 1.0, 600);
+        if (QFile::setPermissions(locked, {}) && !QFile(locked).open(QIODevice::ReadOnly)) {
+            window.startScan(window.libraries_.first().id, {}, false);
+            check(waitFor([&] { return window.scansRunning_ == 0 && window.skipped_.value(window.libraries_.first().id).total == 1; }), "unreadable file is listed", status());
+            check(indexed() == expected, "library stays complete beside an unreadable file", QString::number(indexed()));
+        }
+        QFile::setPermissions(locked, QFile::ReadOwner | QFile::WriteOwner);
+        QFile::remove(locked);
+        window.startScan(window.libraries_.first().id, {}, false);
+        check(waitFor([&] { return window.scansRunning_ == 0 && window.skipped_.isEmpty(); }), "a clean scan clears the list", status());
+#endif
+
 #if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
         QDir(root).mkpath(QStringLiteral("New/Deep"));
         writeTone(root + QStringLiteral("/New/Deep/Glass Break.wav"), 1.0, 700);

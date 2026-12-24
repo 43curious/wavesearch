@@ -8,6 +8,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Skipped-file lists in both apps, with the reason for each file or folder a scan
+  could not read (`WS_CAP_SCAN_ISSUES`, `ws_scan_issue_v1`).
 - Root [MIT License](LICENSE) and GitHub repository topics; updated
   [README.md](README.md) with licensing, `0.0.1` alpha metadata, and 3-platform
   build instructions (#25).
@@ -138,6 +140,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- The Linux and Windows app scans libraries on solid-state drives with four
+  workers, as the Mac app already did. Hard drives and network shares are still
+  read one file at a time.
 - Much faster sonic search and indexing with identical results: filing one
   fingerprint took 234 ms and now takes 7.5 ms, and find-similar went from 269 ms
   to 13 ms p50 on 400 overlapping mixes of real clips, by indexing votes per query, stopping hopeless
@@ -474,6 +479,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- One unreadable file or folder no longer stops its whole library from updating.
+  Scans skip it, keep what was indexed there, and update everything else.
 - The opt-in semantic coverage experiment stopped before inference because its
   in-memory catalog failed the WAL check. It runs again, and its first real CLAP
   results and decision are [recorded](documentation/SEMANTIC_COVERAGE_EXPERIMENT.md#inference-results) (#6).

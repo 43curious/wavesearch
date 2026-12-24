@@ -60,6 +60,8 @@ final class AppStore: ObservableObject {
         didSet { refinementCoordinator.policyDidChange(); libraryWatcher.wake() }
     }
     @Published var lastBackendError: String? = nil
+    /// The library whose skipped files are on screen.
+    @Published var skippedFilesFolderID: Int?
 
     var storageTask: Task<Void, Never>?
     var selectsTask: Task<Void, Never>?

@@ -1,4 +1,5 @@
 // WaveSearch interface copy. Keep format placeholders and source values intact.
+/* Preview analysis */
 "" = "";
 " · type to search normally" = " · escribe para buscar normalmente";
 "%@ could not be registered (%d). It may be in use by another app. Choose another shortcut or retry." = "No se ha podido registrar %@ (%d). Puede que otra app lo esté usando. Elige otro atajo o vuelve a intentarlo.";
@@ -7,6 +8,7 @@
 "%@ items/min · %@ active processing" = "%@ elementos/min · %@ de procesamiento activo";
 "%@ of %@" = "%@ de %@";
 "%@ · %@" = "%@ · %@";
+"%@ · %@ skipped" = "%@ · %@ omitidos";
 "%@ · %u" = "%@ · %u";
 "%@ – %@" = "%@ – %@";
 "%lld percent" = "%lld por ciento";
@@ -120,6 +122,8 @@
 "Deleting waveform cache…" = "Borrando la caché de formas de onda…";
 "Detailed waveforms" = "Formas de onda detalladas";
 "Disabled by Fast only mode" = "Desactivado en el modo Solo rápido";
+"Disk or name error" = "Error del disco o del nombre";
+"Done" = "Hecho";
 "Download failed for %@. Check the connection and retry." = "Ha fallado la descarga de %@. Comprueba la conexión y vuelve a intentarlo.";
 "Download optional semantic search" = "Descargar la búsqueda semántica opcional";
 "Download semantic search…" = "Descargar búsqueda semántica…";
@@ -164,6 +168,7 @@
 "Imported %u, merged %u, unresolved %u, ID conflicts preserved %u." = "Importados: %u, combinados: %u, sin resolver: %u, conflictos de ID conservados: %u.";
 "Importing into editors" = "Importación en editores";
 "In %@, out %@" = "Entrada %@, salida %@";
+"In use by another app" = "Lo está usando otra app";
 "Index a folder to start searching, previewing, and dragging clips into your editor." = "Indexa una carpeta para buscar, escuchar sonidos y arrastrar clips a tu editor.";
 "Index cancelled; previous searchable index preserved" = "Indexación cancelada; se conserva el índice anterior";
 "Index database" = "Base de datos del índice";
@@ -212,6 +217,7 @@
 "New tag" = "Nueva etiqueta";
 "Next / previous sound" = "Sonido siguiente / anterior";
 "No libraries connected." = "No hay bibliotecas conectadas.";
+"No permission to read it" = "Sin permiso para leerlo";
 "No recognized UCS categories. Re-index to refresh metadata." = "No hay categorías UCS reconocidas. Reindexa para actualizar los metadatos.";
 "Not a favourite" = "No es favorito";
 "Not installed. Downloads start only when you choose them." = "No está instalado. Las descargas solo empiezan cuando las eliges.";
@@ -324,15 +330,19 @@
 "Show / hide sidebar" = "Mostrar / ocultar barra lateral";
 "Show Exports in Finder" = "Mostrar Exports en el Finder";
 "Show Sidebar" = "Mostrar barra lateral";
+"Show Skipped Files…" = "Mostrar archivos omitidos…";
 "Show WaveSearch" = "Mostrar WaveSearch";
 "Show in Finder" = "Mostrar en el Finder";
 "Show installation in Finder" = "Mostrar instalación en el Finder";
 "Show keyboard shortcuts" = "Mostrar atajos de teclado";
 "Show sidebar" = "Mostrar barra lateral";
+"Showing the first %@ of %@" = "Se muestran los primeros %@ de %@";
 "Shuttle backward / forward; repeat to accelerate" = "Avanzar o retroceder; repetir para acelerar";
 "Sidebar width" = "Ancho de la barra lateral";
 "Similar to %@" = "Similar a %@";
 "Similar to %@ · %@" = "Similar a %@ · %@";
+"Skipped in %@" = "Omitidos en %@";
+"Some files could not be read. Show them." = "Algunos archivos no se han podido leer. Mostrarlos.";
 "Space" = "Espacio";
 "Start playback once the newest selected sound is ready. Off by default." = "Iniciar la reproducción cuando el último sonido seleccionado esté listo. Desactivado por defecto.";
 "Storage" = "Almacenamiento";
@@ -350,6 +360,7 @@
 "The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search." = "La versión de runtime fijada solo es compatible con Mac con chip de Apple. Los Mac Intel pueden seguir usando la búsqueda léxica.";
 "The selected library folder is unavailable." = "La carpeta de biblioteca seleccionada no está disponible.";
 "The source changed while it was being decoded. Try again." = "El archivo ha cambiado durante la decodificación. Vuelve a intentarlo.";
+"These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable." = "No se han podido leer en el último análisis. El resto se ha actualizado, y los sonidos que ya estaban en la biblioteca siguen disponibles en las búsquedas.";
 "This JSON uses an unsupported WaveSearch selects version." = "Este JSON usa una versión de selecciones de WaveSearch no compatible.";
 "This audio format is unavailable or has no readable audio." = "Este formato de audio no está disponible o no contiene audio legible.";
 "This backup has an unsupported or invalid library manifest." = "Esta copia tiene un manifiesto de bibliotecas no válido o de una versión no compatible.";
@@ -411,8 +422,6 @@
 "⌃⌥Space" = "⌃⌥Espacio";
 "⌘K or /" = "⌘K o /";
 "⌘⇧Space" = "⌘⇧Espacio";
-
-/* Preview analysis */
 "Pitch" = "Pitch";
 "%@ st" = "%@ st";
 "Preview pitch in semitones; rate and exports stay independent. Unavailable for unsupported playback formats." = "Pitch de escucha en semitonos; la velocidad y las exportaciones son independientes. No disponible para formatos de reproducción no compatibles.";

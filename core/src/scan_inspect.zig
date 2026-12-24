@@ -9,6 +9,7 @@ const clap_audio = @import("clap_audio.zig");
 const compressed_metadata = @import("compressed_metadata.zig");
 const db = @import("db.zig");
 const file_identity = @import("file_identity.zig");
+const scan_issues = @import("scan_issues.zig");
 const search = @import("search.zig");
 const sync = @import("sync.zig");
 const ucs = @import("ucs.zig");
@@ -162,6 +163,8 @@ pub const Pool = struct {
     const Owned = struct {
         job: Job,
         row: ?db.ScannedFile = null,
+        /// Set instead of `row` when only this file could not be read.
+        skipped: ?scan_issues.Reason = null,
 
         fn free(self: Owned, allocator: std.mem.Allocator) void {
             allocator.free(self.job.full_path);
@@ -261,7 +264,9 @@ pub const Pool = struct {
             const owned = ready.items[staged];
             staged += 1;
             defer owned.free(pool.allocator);
-            try stage.append(owned.row.?);
+            if (owned.skipped) |reason| {
+                try search.skipFile(stage, pool.options, owned.job.relative_path, reason);
+            } else try stage.append(owned.row.?);
         }
     }
 
@@ -277,7 +282,9 @@ pub const Pool = struct {
             }
             var owned = pool.jobs.orderedRemove(0);
             pool.mutex.unlock();
-            pool.inspectOwned(&owned, &buffers) catch |err| {
+            pool.inspectOwned(&owned, &buffers) catch |err| if (scan_issues.reasonFor(err)) |reason| {
+                owned.skipped = reason;
+            } else {
                 owned.free(pool.allocator);
                 pool.mutex.lock();
                 if (pool.failure == null) pool.failure = err;

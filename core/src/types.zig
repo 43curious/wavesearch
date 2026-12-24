@@ -19,6 +19,17 @@ pub const WSResult = extern struct {
     content_hash: i64,
 };
 
+pub const WS_SCAN_ISSUE_VERSION: u32 = 1;
+pub const WSScanIssue = extern struct {
+    struct_size: u32,
+    version: u32,
+    total: u32,
+    reason: u32,
+    is_directory: c_int,
+    reserved: u32,
+    path: [4096]u8,
+};
+
 pub const WSCategory = extern struct {
     struct_size: u32,
     version: u32,

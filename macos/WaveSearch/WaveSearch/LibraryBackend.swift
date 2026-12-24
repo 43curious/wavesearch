@@ -28,9 +28,52 @@ nonisolated struct LibraryFolder: Identifiable, Codable, Sendable {
     var volumeUUID: String?
     // Availability is a runtime observation, never a filesystem operation in a view.
     var isMissing = true
+    /// What the last scan could not read; kept in memory only, like the core's list.
+    var skipped = SkippedFiles()
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, fileCount, bookmark, volumeUUID
+    }
+}
+
+/// Files and folders a scan skipped because they could not be read.
+nonisolated struct SkippedFiles: Equatable, Sendable {
+    struct Item: Hashable, Sendable {
+        enum Reason: Sendable {
+            case permission, busy, unreadable
+
+            init(_ code: UInt32) {
+                switch code {
+                case WS_SCAN_ISSUE_PERMISSION: self = .permission
+                case WS_SCAN_ISSUE_BUSY: self = .busy
+                default: self = .unreadable
+                }
+            }
+
+            var title: String {
+                switch self {
+                case .permission: String(localized: "No permission to read it")
+                case .busy: String(localized: "In use by another app")
+                case .unreadable: String(localized: "Disk or name error")
+                }
+            }
+        }
+        let path: String
+        let isDirectory: Bool
+        let reason: Reason
+    }
+    var items: [Item] = []
+    var total = 0 // The core lists the first 256.
+
+    static func last(folderID: Int32) -> SkippedFiles {
+        var skipped = SkippedFiles()
+        var raw = WSScanIssue()
+        raw.struct_size = UInt32(MemoryLayout<WSScanIssue>.size)
+        while ws_scan_issue_v1(folderID, UInt32(skipped.items.count), &raw) == 1 {
+            skipped.items.append(.init(path: cString(from: raw.path), isDirectory: raw.is_directory != 0, reason: .init(raw.reason)))
+            skipped.total = Int(raw.total)
+        }
+        return skipped
     }
 }
 
@@ -58,6 +101,7 @@ nonisolated struct LibraryScanResult: Sendable {
     var error: String?
     var favouriteMoves: [String: String] = [:]
     var selectedFile: SoundFile?
+    var skipped = SkippedFiles()
 }
 
 /// Blocking host/core boundary. Call these operations on a worker, not MainActor.
@@ -115,6 +159,7 @@ nonisolated struct LibraryBackend: Sendable {
         let count = ws_folder_count(id)
         var result = LibraryScanResult(result: code, count: count, error: error ?? (count < 0 ? ifBackendError() : nil))
         guard code == 0, count >= 0 else { return result }
+        result.skipped = SkippedFiles.last(folderID: id)
         for (oldPath, fileID) in references {
             var row = WSResult()
             let lookup = ws_file_lookup_v1(fileID, &row)

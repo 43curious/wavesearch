@@ -65,6 +65,7 @@ private:
     void toggleFavourite();
     void addLibraryFolder();
     void removeSelectedLibrary();
+    void showSkippedFiles(int folderId);
     void reindexSelectedLibrary(bool deep);
     void revealSelectedFile() const;
     void restoreBackup(const QString& source);
@@ -97,6 +98,7 @@ private:
     QPointer<SelectsDialog> selectsDialog_;
 
     QList<LibraryEntry> libraries_;
+    QHash<int, ScanIssues> skipped_; // By library, from its last scan.
     int selectedFolderId_ = -1;
     bool favouritesFilter_ = false;
     int nextFolderId_ = 1;

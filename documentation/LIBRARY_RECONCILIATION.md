@@ -112,7 +112,12 @@ events this relies on is in the
 The host persists a volume UUID when available and checks it before scanning;
 an existing mountpoint on another volume is unavailable rather than an empty
 replacement library. Explicit Reconnect adopts the selected volume. The core
-also verifies root device/inode identity before publication. Failed/incomplete
+also verifies root device/inode identity before publication. A file or folder
+below the root that cannot be read (no permission, locked, or a disk or name
+error) is skipped instead of failing the scan: its indexed rows are retained as
+if unchanged, including everything below an unlistable folder, and the rest of
+the library is updated. `ws_scan_issue_v1` lists what was skipped, and both apps
+show it beside the library. An unreadable root still fails the scan. Other failed
 walks, root replacement and cancellation preserve the previous snapshot. These
 checks do not make filesystem enumeration an atomic filesystem snapshot; later
 events reconcile changes occurring during a successful walk.

@@ -165,6 +165,17 @@ int Engine::folderCount(int folderId) const {
     return ws_folder_count(folderId);
 }
 
+ScanIssues Engine::scanIssues(int folderId) {
+    ScanIssues issues;
+    WSScanIssue raw{};
+    raw.struct_size = sizeof(raw);
+    while (ws_scan_issue_v1(folderId, static_cast<uint32_t>(issues.listed.size()), &raw) == 1) {
+        issues.listed.push_back({safeFixedString(raw.path, sizeof(raw.path)), raw.is_directory != 0, raw.reason});
+        issues.total = raw.total;
+    }
+    return issues;
+}
+
 SoundFile Engine::fromRawResult(const WSResult& raw, int64_t groupId) const {
     SoundFile file;
     file.fileId = raw.file_id;

@@ -140,6 +140,7 @@ extension AppStore {
             progress.indexingExpectedCount = UInt64(scan.count)
             if let idx = folders.firstIndex(where: { $0.id == Int(fid) }) {
                 folders[idx].fileCount = Int(scan.count)
+                folders[idx].skipped = scan.skipped
             }
             // Only update favourites still present: a user may toggle one while
             // the scan runs. Missing references remain portable/user-owned state.

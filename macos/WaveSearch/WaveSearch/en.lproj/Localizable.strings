@@ -1,4 +1,5 @@
 // WaveSearch interface copy. Keep format placeholders and source values intact.
+/* Preview analysis */
 "" = "";
 " · type to search normally" = " · type to search normally";
 "%@ could not be registered (%d). It may be in use by another app. Choose another shortcut or retry." = "%@ could not be registered (%d). It may be in use by another app. Choose another shortcut or retry.";
@@ -7,6 +8,7 @@
 "%@ items/min · %@ active processing" = "%@ items/min · %@ active processing";
 "%@ of %@" = "%@ of %@";
 "%@ · %@" = "%@ · %@";
+"%@ · %@ skipped" = "%@ · %@ skipped";
 "%@ · %u" = "%@ · %u";
 "%@ – %@" = "%@ – %@";
 "%lld percent" = "%lld percent";
@@ -120,6 +122,8 @@
 "Deleting waveform cache…" = "Deleting waveform cache…";
 "Detailed waveforms" = "Detailed waveforms";
 "Disabled by Fast only mode" = "Disabled by Fast only mode";
+"Disk or name error" = "Disk or name error";
+"Done" = "Done";
 "Download failed for %@. Check the connection and retry." = "Download failed for %@. Check the connection and retry.";
 "Download optional semantic search" = "Download optional semantic search";
 "Download semantic search…" = "Download semantic search…";
@@ -164,6 +168,7 @@
 "Imported %u, merged %u, unresolved %u, ID conflicts preserved %u." = "Imported %u, merged %u, unresolved %u, ID conflicts preserved %u.";
 "Importing into editors" = "Importing into editors";
 "In %@, out %@" = "In %@, out %@";
+"In use by another app" = "In use by another app";
 "Index a folder to start searching, previewing, and dragging clips into your editor." = "Index a folder to start searching, previewing, and dragging clips into your editor.";
 "Index cancelled; previous searchable index preserved" = "Index cancelled; previous searchable index preserved";
 "Index database" = "Index database";
@@ -212,6 +217,7 @@
 "New tag" = "New tag";
 "Next / previous sound" = "Next / previous sound";
 "No libraries connected." = "No libraries connected.";
+"No permission to read it" = "No permission to read it";
 "No recognized UCS categories. Re-index to refresh metadata." = "No recognized UCS categories. Re-index to refresh metadata.";
 "Not a favourite" = "Not a favourite";
 "Not installed. Downloads start only when you choose them." = "Not installed. Downloads start only when you choose them.";
@@ -324,15 +330,19 @@
 "Show / hide sidebar" = "Show / hide sidebar";
 "Show Exports in Finder" = "Show Exports in Finder";
 "Show Sidebar" = "Show Sidebar";
+"Show Skipped Files…" = "Show Skipped Files…";
 "Show WaveSearch" = "Show WaveSearch";
 "Show in Finder" = "Show in Finder";
 "Show installation in Finder" = "Show installation in Finder";
 "Show keyboard shortcuts" = "Show keyboard shortcuts";
 "Show sidebar" = "Show sidebar";
+"Showing the first %@ of %@" = "Showing the first %@ of %@";
 "Shuttle backward / forward; repeat to accelerate" = "Shuttle backward / forward; repeat to accelerate";
 "Sidebar width" = "Sidebar width";
 "Similar to %@" = "Similar to %@";
 "Similar to %@ · %@" = "Similar to %@ · %@";
+"Skipped in %@" = "Skipped in %@";
+"Some files could not be read. Show them." = "Some files could not be read. Show them.";
 "Space" = "Space";
 "Start playback once the newest selected sound is ready. Off by default." = "Start playback once the newest selected sound is ready. Off by default.";
 "Storage" = "Storage";
@@ -350,6 +360,7 @@
 "The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search." = "The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search.";
 "The selected library folder is unavailable." = "The selected library folder is unavailable.";
 "The source changed while it was being decoded. Try again." = "The source changed while it was being decoded. Try again.";
+"These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable." = "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable.";
 "This JSON uses an unsupported WaveSearch selects version." = "This JSON uses an unsupported WaveSearch selects version.";
 "This audio format is unavailable or has no readable audio." = "This audio format is unavailable or has no readable audio.";
 "This backup has an unsupported or invalid library manifest." = "This backup has an unsupported or invalid library manifest.";
@@ -411,8 +422,6 @@
 "⌃⌥Space" = "⌃⌥Space";
 "⌘K or /" = "⌘K or /";
 "⌘⇧Space" = "⌘⇧Space";
-
-/* Preview analysis */
 "Pitch" = "Pitch";
 "%@ st" = "%@ st";
 "Preview pitch in semitones; rate and exports stay independent. Unavailable for unsupported playback formats." = "Preview pitch in semitones; rate and exports stay independent. Unavailable for unsupported playback formats.";

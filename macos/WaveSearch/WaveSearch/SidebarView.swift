@@ -157,6 +157,9 @@ struct LibraryFolderActions: View {
             .disabled(folder.isMissing || !store.canModifyLibraries)
         Button("Reconnect Library…") { store.reconnectFolder(folder) }
             .disabled(!store.canModifyLibraries)
+        if folder.skipped.total > 0 {
+            Button("Show Skipped Files…") { store.skippedFilesFolderID = folder.id }
+        }
         Divider()
         Button("Remove", role: .destructive) { store.removeFolder(folder) }
             .disabled(!store.canModifyLibraries)
@@ -181,8 +184,58 @@ private struct SidebarRowBackground: View {
     }
 }
 
-struct FolderRow: View {
+/// What the last scan could not read, with the reason for each entry.
+struct SkippedFilesView: View {
     let folder: LibraryFolder
+    let reindex: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Skipped in \(folder.name)").font(.headline)
+            Text("These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            List(folder.skipped.items, id: \.self) { item in
+                HStack(spacing: 8) {
+                    Image(systemName: item.isDirectory ? "folder" : "waveform").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: item.path).lineLimit(1).truncationMode(.middle).help(item.path)
+                        Text(item.reason.title).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .contextMenu {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder.path).appendingPathComponent(item.path)])
+                    }
+                }
+            }
+            if folder.skipped.total > folder.skipped.items.count {
+                Text("Showing the first \(folder.skipped.items.count.formatted()) of \(folder.skipped.total.formatted())")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Re-index") { reindex(); dismiss() }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520, height: 400)
+    }
+}
+
+struct FolderRow: View {
+    @EnvironmentObject private var store: AppStore
+    let folder: LibraryFolder
+
+    private var detail: String {
+        if folder.isMissing { return String(localized: "Missing drive") }
+        let count = LocalizedText.count(folder.fileCount, .files)
+        guard folder.skipped.total > 0 else { return count }
+        return String(localized: "\(count) · \(folder.skipped.total.formatted()) skipped")
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -196,18 +249,31 @@ struct FolderRow: View {
                     Text("Missing drive")
                         .font(.caption2)
                         .foregroundStyle(.red)
-                } else if folder.fileCount > 0 {
-                    Text(LocalizedText.count(folder.fileCount, .files))
+                } else if folder.fileCount > 0 || folder.skipped.total > 0 {
+                    Text(detail)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
+            }
+            if folder.skipped.total > 0, !folder.isMissing {
+                Spacer(minLength: 0)
+                Button { store.skippedFilesFolderID = folder.id } label: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .buttonStyle(.plain)
+                .help("Some files could not be read. Show them.")
             }
         }
         .padding(.vertical, 2)
         .opacity(folder.isMissing ? 0.6 : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(folder.name)
-        .accessibilityValue(folder.isMissing ? String(localized: "Missing drive") : LocalizedText.count(folder.fileCount, .files))
+        .accessibilityValue(detail)
+        .accessibilityActions {
+            if folder.skipped.total > 0 {
+                Button("Show Skipped Files…") { store.skippedFilesFolderID = folder.id }
+            }
+        }
         .accessibilityHint(folder.path)
     }
 }

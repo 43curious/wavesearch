@@ -65,6 +65,18 @@ struct HostAudioItem {
     std::string path;
 };
 
+/// A file or folder the last scan skipped because it could not be read.
+struct ScanIssue {
+    std::string path; // Relative to the library, '/' separated.
+    bool isDirectory = false;
+    uint32_t reason = 0; // WS_SCAN_ISSUE_*
+};
+
+struct ScanIssues {
+    std::vector<ScanIssue> listed;
+    uint32_t total = 0; // Long lists are shortened.
+};
+
 struct SearchPage {
     std::vector<SoundFile> files;
     bool cancelled = false;
@@ -130,6 +142,7 @@ public:
 
     bool removeFolder(int folderId, std::string* errorOut = nullptr);
     int folderCount(int folderId) const;
+    static ScanIssues scanIssues(int folderId);
 
     SearchPage search(QueryHandle& query, const std::string& text, int folderId,
                       bool lexicalOnly = false, int maxResults = 500) const;

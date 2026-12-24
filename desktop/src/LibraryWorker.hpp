@@ -58,7 +58,7 @@ public:
 
 signals:
     void catalogOpened(bool ok, const QString& error);
-    void folderIndexed(int folderId, int fileCount, const QString& error);
+    void folderIndexed(int folderId, int fileCount, const QString& error, ws::ScanIssues skipped);
     void folderRemoved(int folderId, const QString& error);
     /// `next` continues the list when `hasMore`.
     void browseFinished(quint64 token, std::vector<ws::SoundFile> files, bool hasMore, ws::ui::BrowseRequest next, const QString& error);

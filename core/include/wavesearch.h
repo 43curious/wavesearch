@@ -30,6 +30,7 @@ extern "C" {
 #define WS_CAP_PARALLEL_SCAN     (UINT64_C(1) << 17)
 #define WS_CAP_LONG_PATHS        (UINT64_C(1) << 18)
 #define WS_CAP_ENGINE_HANDLE     (UINT64_C(1) << 19)
+#define WS_CAP_SCAN_ISSUES       (UINT64_C(1) << 20)
 // Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -249,6 +250,26 @@ int ws_index_folder_ex(int folder_id, const char *path, uint32_t flags);
 int ws_index_subtrees_v1(int folder_id, const char *path,
                          const char *const *relative_dirs, uint32_t count,
                          uint32_t flags);
+
+// WS_CAP_SCAN_ISSUES: files and folders the last scan of a library skipped
+// because they could not be read. A skipped entry keeps the rows it already had,
+// and everything else is updated. The library root itself must be readable.
+#define WS_SCAN_ISSUE_VERSION 1u
+#define WS_SCAN_ISSUE_PERMISSION 1u // No permission to read it.
+#define WS_SCAN_ISSUE_BUSY 2u       // Locked by another program.
+#define WS_SCAN_ISSUE_UNREADABLE 3u // Disk or name error.
+typedef struct {
+    uint32_t struct_size;
+    uint32_t version;
+    uint32_t total; // Every skipped entry; at most 256 are listed.
+    uint32_t reason;
+    int is_directory;
+    uint32_t reserved;
+    char path[4096]; // Relative to the library root, '/' separated.
+} WSScanIssue;
+// Copy the index'th (from 0) entry: 1 copied, 0 past the end, -1 on error. The
+// list is kept in memory until the library's next scan. Set struct_size.
+int ws_scan_issue_v1(int folder_id, uint32_t index, WSScanIssue *out);
 
 // Cooperative cancellation can be requested from another thread without
 // waiting for the indexing mutation lock. Returns 1 when an operation was active.

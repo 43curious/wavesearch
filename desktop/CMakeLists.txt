@@ -45,6 +45,8 @@ endif()
 add_library(wavesearch_core_bridge STATIC
     src/CoreBridge.cpp
     src/CoreBridge.hpp
+    src/Storage.cpp
+    src/Storage.hpp
 )
 target_include_directories(wavesearch_core_bridge
     PUBLIC

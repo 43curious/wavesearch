@@ -25,6 +25,11 @@ struct ContentView: View {
                 }
         }
         .toolbarBackground(.hidden, for: .windowToolbar)
+        .sheet(isPresented: Binding(get: { store.skippedFilesFolderID != nil }, set: { if !$0 { store.skippedFilesFolderID = nil } })) {
+            if let folder = store.folders.first(where: { $0.id == store.skippedFilesFolderID }) {
+                SkippedFilesView(folder: folder) { store.indexFolder(folder) }
+            }
+        }
         // .task runs after first render — safe place to do @Published mutations
         .task {
             store.bootstrap()

@@ -2,6 +2,7 @@
 const std = @import("std");
 const db = @import("db.zig");
 const audio = @import("audio.zig");
+const scan_issues = @import("scan_issues.zig");
 const search = @import("search.zig");
 const main_c = @import("main_c.zig");
 const vector = @import("vector.zig");
@@ -1300,7 +1301,8 @@ test "parallel scan inspection publishes the same catalog as a serial scan" {
         try std.testing.expectEqual(@as(usize, if (round == 0) 48 else 47), std.mem.count(u8, serial, "\n") + 1);
         try std.testing.expectEqualStrings(serial, parallel);
     }
-    // A worker's failure aborts the scan and leaves the published catalog.
+    // A file or folder nobody may read is skipped and listed: it keeps the rows
+    // it had, while everything else in the library is updated.
     if (@import("builtin").os.tag == .windows) return;
     try writeWav(fixture.tmp.dir, "reel 2/locked.wav", 90, 7);
     const locked = try fixture.path("reel 2/locked.wav");
@@ -1311,8 +1313,31 @@ test "parallel scan inspection publishes the same catalog as a serial scan" {
     defer _ = std.c.chmod(locked_z.ptr, 0o644);
     try db.open(allocator, parallel_db);
     defer db.close();
-    try std.testing.expectError(error.AccessDenied, search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .workers = 4 }));
-    try std.testing.expectEqual(47, try db.countForFolder(1));
+    const sealed = try fixture.path("reel 4");
+    defer allocator.free(sealed);
+    const sealed_z = try allocator.dupeSentinel(u8, sealed, 0);
+    defer allocator.free(sealed_z);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chmod(sealed_z.ptr, 0));
+    defer _ = std.c.chmod(sealed_z.ptr, 0o755);
+    for ([_]u8{ 1, 4 }, 0..) |workers, round| {
+        const name = try std.fmt.allocPrint(allocator, "reel 2/after {d}.wav", .{round});
+        defer allocator.free(name);
+        try writeWav(fixture.tmp.dir, name, 110, @intCast(40 + round));
+        var issues: scan_issues.Report = .{ .allocator = allocator };
+        defer issues.deinit();
+        try search.indexFolderWithOptions(allocator, 1, fixture.root, .{ .workers = workers, .issues = &issues });
+        try std.testing.expectEqual(@as(i32, @intCast(48 + round)), try db.countForFolder(1));
+        try std.testing.expectEqual(2, issues.total);
+        for (issues.items.items) |issue| {
+            try std.testing.expectEqual(scan_issues.Reason.permission, issue.reason);
+            try std.testing.expectEqualStrings(if (issue.is_directory) "reel 4" else "reel 2/locked.wav", issue.path);
+        }
+        // An indexed file that becomes unreadable stays searchable.
+        try std.testing.expect(try db.inspectFile("reel 4/take 1.wav") != null);
+    }
+    // The library itself must be readable: nothing may be concluded without it.
+    try std.testing.expectError(error.AccessDenied, search.indexFolderWithOptions(allocator, 2, sealed, .{}));
+    try std.testing.expectEqual(49, try db.countForFolder(1));
 }
 
 test "metadata extractor refresh updates search_text and duration_ms while preserving analysis" {
