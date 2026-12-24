@@ -48,6 +48,7 @@ test "module tests are included" {
     _ = @import("tests_semantic.zig");
     _ = @import("tests_acoustic.zig");
     _ = @import("tests_metadata.zig");
+    _ = @import("tests_search_page.zig");
     _ = @import("scan_issues.zig");
 }
 

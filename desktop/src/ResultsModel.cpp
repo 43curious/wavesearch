@@ -1,5 +1,7 @@
 #include "ResultsModel.hpp"
 
+#include <QDateTime>
+#include <QLocale>
 #include <QMimeData>
 #include <QSet>
 #include <QUrl>
@@ -13,29 +15,28 @@ ResultsModel::ResultsModel(QObject* parent) : QAbstractTableModel(parent) {}
 void ResultsModel::setResults(std::vector<SoundFile> files, const QHash<int, QString>& folderNames) {
     beginResetModel();
     files_ = std::move(files);
+    rows_.clear();
+    for (size_t i = 0; i < files_.size(); ++i) rows_.insert(files_[i].fileId, static_cast<int>(i));
     folderNames_ = folderNames;
     metadata_.clear();
     endResetModel();
 }
 
 void ResultsModel::appendResults(std::vector<SoundFile> more) {
+    // A catalog change between two pages can repeat a file.
+    std::erase_if(more, [this](const SoundFile& file) { return rows_.contains(file.fileId); });
     if (more.empty()) return;
     const int first = static_cast<int>(files_.size());
     const int last = first + static_cast<int>(more.size()) - 1;
     beginInsertRows(QModelIndex(), first, last);
+    for (size_t i = 0; i < more.size(); ++i) rows_.insert(more[i].fileId, first + static_cast<int>(i));
     files_.insert(files_.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
     endInsertRows();
 }
 
 void ResultsModel::setMetadata(int fileId, const FileMetadata& meta) {
     metadata_.insert(fileId, meta);
-    for (size_t i = 0; i < files_.size(); ++i) {
-        if (files_[i].fileId == fileId) {
-            const int row = static_cast<int>(i);
-            emit dataChanged(index(row, FormatColumn), index(row, ChannelsColumn), {Qt::DisplayRole});
-            break;
-        }
-    }
+    if (const int row = rowOf(fileId); row >= 0) emit dataChanged(index(row, FormatColumn), index(row, DateColumn), {Qt::DisplayRole});
 }
 
 const SoundFile* ResultsModel::fileAt(int row) const {
@@ -57,7 +58,7 @@ QVariant ResultsModel::data(const QModelIndex& index, int role) const {
 
     if (role == Qt::ToolTipRole) return QString::fromStdString(file.path);
     if (role == Qt::TextAlignmentRole) {
-        if (index.column() == DurationColumn || index.column() == FormatColumn || index.column() == ChannelsColumn) {
+        if (index.column() == DurationColumn || index.column() == FormatColumn || index.column() == ChannelsColumn || index.column() == DateColumn) {
             return QVariant(Qt::AlignRight | Qt::AlignVCenter);
         }
         return QVariant(Qt::AlignLeft | Qt::AlignVCenter);
@@ -77,6 +78,11 @@ QVariant ResultsModel::data(const QModelIndex& index, int role) const {
         auto it = metadata_.constFind(file.fileId);
         return (it != metadata_.constEnd() && it->channels) ? QString::number(*it->channels) : QStringLiteral("—");
     }
+    case DateColumn: {
+        auto it = metadata_.constFind(file.fileId);
+        if (it == metadata_.constEnd() || it->mtimeNs < 0) return QStringLiteral("—");
+        return QLocale().toString(QDateTime::fromMSecsSinceEpoch(it->mtimeNs / 1'000'000).date(), QLocale::ShortFormat);
+    }
     case LibraryColumn:
         return folderNames_.value(file.folderId, QStringLiteral("Library %1").arg(file.folderId));
     default:
@@ -91,8 +97,19 @@ QVariant ResultsModel::headerData(int section, Qt::Orientation orientation, int 
     case DurationColumn: return tr("Duration");
     case FormatColumn: return tr("Bit / kHz");
     case ChannelsColumn: return tr("Ch");
+    case DateColumn: return tr("Modified");
     case LibraryColumn: return tr("Library");
     default: return {};
+    }
+}
+
+uint32_t ResultsModel::sortOf(int column) {
+    switch (column) {
+    case NameColumn: return WS_SORT_NAME;
+    case DurationColumn: return WS_SORT_DURATION;
+    case FormatColumn: return WS_SORT_SAMPLE_RATE;
+    case DateColumn: return WS_SORT_DATE;
+    default: return WS_SORT_RELEVANCE;
     }
 }
 

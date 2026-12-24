@@ -7,7 +7,18 @@ into one ranked set where a row found twice keeps its best tier and BM25.
 Lexical search keeps exact filename/stem matches ahead of filename prefixes,
 literal matches, vocabulary expansion and typo fallback. Synonyms run in a
 separate bounded retrieval pass; they do not change the indexed source text,
-semantic prompts, tokenizer or the 256-candidate ceiling.
+semantic prompts, tokenizer or the 256-candidate ceiling of the ranked list.
+
+Results do not end there. [`search_page.zig`](../core/src/search_page.zig) serves
+every match a page at a time: relevance continues after the ranked list with the
+remaining full-text matches of the words, then of their synonyms, each by BM25.
+Name, duration, date and sample-rate orders walk the index of that column over the
+same set of files, with unknown values last. When no file has the query's words,
+the typo and semantic candidates are the whole list and hosts call them closest
+matches. On an Apple silicon Mac with 100,000 synthetic files
+(`zig build perf -- 100000`), any page of a word in every file took about 70 ms
+(90 ms by relevance beyond the ranked list), and any page of the whole catalog
+under 4 ms.
 
 [`sound_vocabulary.zig`](../core/src/sound_vocabulary.zig) defines small symmetric
 groups for whoosh/woosh/swoosh/swish/passby, impact/hit and their existing

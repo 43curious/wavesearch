@@ -9,7 +9,7 @@ struct SearchWorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
-                ResultsTableHeader()
+                ResultsTableHeader(store: store, search: search)
                 Divider()
                 ResultsList(store: store, search: search, resultsFocused: resultsFocused)
             }
@@ -30,19 +30,48 @@ struct SearchWorkspaceView: View {
 }
 
 private struct ResultsTableHeader: View {
+    let store: AppStore
+    @ObservedObject var search: SearchState
+
+    private var summary: String {
+        if search.isApproximate, !search.isExampleSearch { return String(localized: "Closest matches: \(search.total.formatted())") }
+        return LocalizedText.count(search.total, .sounds)
+    }
+
+    private func title(_ name: LocalizedStringKey, _ sort: ResultSort) -> some View {
+        let isSorted = search.order.sort == sort && !search.isExampleSearch
+        return Button { store.sortResults(by: sort) } label: {
+            HStack(spacing: 3) {
+                Text(name).lineLimit(1)
+                if isSorted { Image(systemName: search.order.descending ? "chevron.down" : "chevron.up").font(.system(size: 8, weight: .bold)) }
+            }
+            .foregroundStyle(isSorted ? AnyShapeStyle(AppTheme.accent) : AnyShapeStyle(.secondary))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(search.isExampleSearch)
+        .accessibilityValue(isSorted ? (search.order.descending ? Text("Descending") : Text("Ascending")) : Text(verbatim: ""))
+        .accessibilityHint("Sorts the results")
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            Text("Name")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text("Duration")
+            HStack(spacing: 10) {
+                title("Name", .name)
+                Text(summary).textCase(nil).lineLimit(1).monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            title("Duration", .duration)
                 .frame(width: 64, alignment: .trailing)
-            Text("Bitrate / Sample Rate")
+            title("Bitrate / Sample Rate", .sampleRate)
                 .frame(width: 126, alignment: .trailing)
                 .help("Bit depth or encoded bitrate / sample rate in kHz")
             Text("Channels")
                 .frame(width: 64, alignment: .trailing)
+            title("Modified", .date)
+                .frame(width: 72, alignment: .trailing)
             Text("Library location")
-                .frame(width: 170, alignment: .leading)
+                .frame(minWidth: 90, maxWidth: 170, alignment: .leading)
         }
         .font(.system(size: 10, weight: .semibold))
         .foregroundStyle(.secondary)
@@ -76,6 +105,7 @@ private struct ResultsList: View {
                 if search.canBrowseMore {
                     Button("Load More") { store.loadMore() }
                         .disabled(search.isSearching)
+                        .onAppear { store.loadMore() } // Scrolled to the end.
                 }
             }
             .listStyle(.plain)
@@ -181,12 +211,19 @@ private struct ResultRow: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 64, alignment: .trailing)
 
+            Text(metadataStore.modified(file)?.formatted(date: .numeric, time: .omitted) ?? "…")
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: 72, alignment: .trailing)
+
             Text(location)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(width: 170, alignment: .leading)
+                .frame(minWidth: 90, maxWidth: 170, alignment: .leading)
                 .help(file.path)
         }
         .padding(.horizontal, 16)

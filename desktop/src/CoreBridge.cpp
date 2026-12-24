@@ -193,17 +193,23 @@ SoundFile Engine::fromRawResult(const WSResult& raw, int64_t groupId) const {
     return file;
 }
 
-SearchPage Engine::search(QueryHandle& query, const std::string& text, int folderId,
-                          bool lexicalOnly, int maxResults) const {
+SearchPage Engine::page(QueryHandle& query, const PageRequest& request) const {
     SearchPage page;
-    if (!query || maxResults <= 0) {
+    if (!query) {
         page.error = "Invalid search request";
         return page;
     }
-    std::vector<WSResult> raw(static_cast<size_t>(maxResults));
-    const uint32_t flags = lexicalOnly ? WS_SEARCH_LEXICAL_ONLY : WS_SEARCH_HYBRID;
-    const int count = ws_search_v2(query.raw(), text.c_str(), folderId,
-                                   raw.data(), maxResults, flags);
+    WSSearchPage options{};
+    options.struct_size = sizeof(options);
+    options.version = WS_SEARCH_PAGE_VERSION;
+    options.folder_id = request.folderId;
+    options.flags = request.lexicalOnly ? WS_SEARCH_LEXICAL_ONLY : WS_SEARCH_HYBRID;
+    options.scope = request.scope;
+    options.sort = request.sort;
+    options.descending = request.descending ? 1 : 0;
+    options.offset = request.offset;
+    std::vector<WSResult> raw(kPageSize);
+    const int count = ws_search_page_v1(query.raw(), request.text.c_str(), &options, raw.data(), kPageSize);
     if (count == WS_QUERY_CANCELLED) {
         page.cancelled = true;
         return page;
@@ -212,65 +218,10 @@ SearchPage Engine::search(QueryHandle& query, const std::string& text, int folde
         assignError(&page.error, "Search failed");
         return page;
     }
+    page.total = options.total;
+    page.approximate = options.approximate != 0;
     page.files.reserve(static_cast<size_t>(count));
     for (int i = 0; i < count; ++i) page.files.push_back(fromRawResult(raw[static_cast<size_t>(i)]));
-    return page;
-}
-
-SearchPage Engine::listFolderPage(QueryHandle& query, int folderId,
-                                  const std::string& afterName, int afterId,
-                                  int pageSize) const {
-    SearchPage page;
-    if (!query || pageSize <= 0) {
-        page.error = "Invalid page request";
-        return page;
-    }
-    std::vector<WSResult> raw(static_cast<size_t>(pageSize) + 1);
-    const char* cursorName = afterName.empty() ? nullptr : afterName.c_str();
-    const int count = ws_list_folder_page_v2(query.raw(), folderId, cursorName, afterId,
-                                             raw.data(), pageSize + 1);
-    if (count == WS_QUERY_CANCELLED) {
-        page.cancelled = true;
-        return page;
-    }
-    if (count < 0) {
-        assignError(&page.error, "Folder listing failed");
-        return page;
-    }
-    page.hasMore = count > pageSize;
-    const int emit = page.hasMore ? pageSize : count;
-    page.files.reserve(static_cast<size_t>(emit));
-    for (int i = 0; i < emit; ++i) page.files.push_back(fromRawResult(raw[static_cast<size_t>(i)]));
-    return page;
-}
-
-SearchPage Engine::listFavourites(QueryHandle& query, int folderId,
-                                  int afterId, int pageSize) const {
-    return listBySelects(query, WS_SELECTS_FAVOURITE, "", folderId, afterId, pageSize);
-}
-
-SearchPage Engine::listBySelects(QueryHandle& query, uint32_t kind, const std::string& name,
-                                 int folderId, int afterId, int pageSize) const {
-    SearchPage page;
-    if (!query || pageSize <= 0) {
-        page.error = "Invalid selects request";
-        return page;
-    }
-    std::vector<WSResult> raw(static_cast<size_t>(pageSize) + 1);
-    const int count = ws_selects_list_v1(query.raw(), kind, name.c_str(),
-                                         folderId, afterId, raw.data(), pageSize + 1);
-    if (count == WS_QUERY_CANCELLED) {
-        page.cancelled = true;
-        return page;
-    }
-    if (count < 0) {
-        assignError(&page.error, "Selects listing failed");
-        return page;
-    }
-    page.hasMore = count > pageSize;
-    const int emit = page.hasMore ? pageSize : count;
-    page.files.reserve(static_cast<size_t>(emit));
-    for (int i = 0; i < emit; ++i) page.files.push_back(fromRawResult(raw[static_cast<size_t>(i)]));
     return page;
 }
 

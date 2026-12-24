@@ -144,6 +144,7 @@ final class AppStore: ObservableObject {
         await hybridSearchWorker.drain()
     }
     var lastSearchRequest: String = ""
+    var nextResultOffset = 0
     let refinementCoordinator = BackgroundRefinementCoordinator()
     let modelInstaller: CLAPInstallationController
     private var playerSubscriptions: Set<AnyCancellable> = []
@@ -160,6 +161,7 @@ final class AppStore: ObservableObject {
         self.startsRefinement = startsRefinement
         self.watchesLibraries = watchesLibraries
         self.watchSource = watchSource ?? .live
+        search.order = ResultOrder(preferences)
         settings.keepsLibrariesUpdated = preferences.object(forKey: "ws_watch_libraries_v1") as? Bool ?? true
         let appSupport = FileManager.default.urls(
             for: .applicationSupportDirectory,

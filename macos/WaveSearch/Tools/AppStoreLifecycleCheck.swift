@@ -651,7 +651,7 @@ struct AppStoreLifecycleCheck {
                 events.add("\(text)-\(lexical ? "lexical" : "hybrid")")
                 if lexical { return SearchOutcome(files: [marker]) }
                 hybrid.block()
-            case .browse, .browseMore, .selects:
+            case .browse, .selects:
                 events.add("browse")
                 browse.block()
             case .example:
@@ -851,13 +851,14 @@ struct AppStoreLifecycleCheck {
         }
         let store = await makeStore(fakeBackend(events), searchBackend: { request, _ in
             switch request.kind {
+            case .browse where request.offset == 0:
+                events.add("\(request.order.sort) \(request.order.descending)")
+                return SearchOutcome(files: Array(files.prefix(200)), total: files.count, needsRefinement: false, hasMore: true)
             case .browse:
-                return SearchOutcome(files: Array(files.prefix(200)), needsRefinement: false, hasMore: true)
-            case .browseMore(let after):
-                precondition(after.id == 200 && request.folderID == 1)
+                precondition(request.offset == 200 && request.folderID == 1)
                 events.add("page")
                 if events.count("page") == 1 { return SearchOutcome(error: "retry page", needsRefinement: false) }
-                return SearchOutcome(files: Array(files.suffix(13)), needsRefinement: false)
+                return SearchOutcome(files: Array(files.suffix(14)), total: files.count, needsRefinement: false) // Repeats one file.
             default: return SearchOutcome(needsRefinement: false)
             }
         })
@@ -873,6 +874,12 @@ struct AppStoreLifecycleCheck {
         store.loadMore()
         await store.waitForSearch()
         precondition(store.results.map(\.id) == files.map(\.id) && !store.canBrowseMore, "Pages were missing or duplicated")
+        precondition(store.search.total == 213)
+        for expected in ["date true", "date false", "relevance false"] {
+            store.sortResults(by: .date)
+            await store.waitForSearch()
+            precondition(events.count(expected) == (expected.hasPrefix("rel") ? 2 : 1) && store.results.count == 200, "Sorting restarts from the first page")
+        }
         await store.shutdown()
     }
 

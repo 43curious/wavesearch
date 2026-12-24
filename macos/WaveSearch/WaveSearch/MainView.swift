@@ -58,7 +58,7 @@ struct MainView: View {
         }
         .onChange(of: search.isSearching) { wasSearching, isSearching in
             if wasSearching, !isSearching, store.canUseLibrary {
-                announceAccessibility(store.lastBackendError ?? LocalizedText.count(search.results.count, .soundsLoaded))
+                announceAccessibility(store.lastBackendError ?? LocalizedText.count(search.total, .sounds))
             }
         }
     }

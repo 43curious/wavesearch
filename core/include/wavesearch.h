@@ -31,6 +31,7 @@ extern "C" {
 #define WS_CAP_LONG_PATHS        (UINT64_C(1) << 18)
 #define WS_CAP_ENGINE_HANDLE     (UINT64_C(1) << 19)
 #define WS_CAP_SCAN_ISSUES       (UINT64_C(1) << 20)
+#define WS_CAP_SEARCH_PAGES      (UINT64_C(1) << 21)
 // Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -53,7 +54,7 @@ uint32_t ws_abi_version(void);
 
 // Superseded entry points keep working within this ABI version, but compilers
 // warn on use; each names its replacement. See "Superseded entry points" in
-// documentation/C_API.md. None at present. Define WS_ALLOW_SUPERSEDED to silence the warnings.
+// documentation/C_API.md. Define WS_ALLOW_SUPERSEDED to silence the warnings.
 #if !defined(WS_ALLOW_SUPERSEDED) && (defined(__clang__) || defined(__GNUC__))
 #define WS_SUPERSEDED(replacement) __attribute__((deprecated("use " replacement)))
 #elif !defined(WS_ALLOW_SUPERSEDED) && defined(_MSC_VER)
@@ -147,6 +148,7 @@ int ws_selects_relink_v1(const char *source_id, int file_id);
 int ws_selects_remove_reference_v1(const char *source_id);
 // ID-ordered keyset pages of existing files. Missing refs remain in JSON.
 // folder=-1 all, after_id=0 first page, max<=1000; query handle required.
+WS_SUPERSEDED("ws_search_page_v1")
 int ws_selects_list_v1(WSQueryRequest *request, uint32_t kind, const char *name,
                       int folder_id, int after_id, WSResult *out, int max_results);
 
@@ -420,10 +422,42 @@ int ws_search_needs_refinement(const char *query);
 // call with the same query/folder. Catalog mutation invalidates that stage.
 // folder_id = -1 searches all folders. Returns the count written, -1 on error or
 // WS_QUERY_CANCELLED.
+WS_SUPERSEDED("ws_search_page_v1")
 int ws_search_v2(WSQueryRequest *request, const char *query, int folder_id,
                  WSResult *out, int max_results, uint32_t flags);
+// WS_CAP_SEARCH_PAGES: every match in a chosen order, 1...1000 rows at a time.
+// An empty query lists the whole folder, or every folder with folder_id=-1.
+// Other scopes list favourites, or the tag or collection that query names.
+// WS_SORT_RELEVANCE orders lists without search words by name. Files with an
+// unknown value come last in both directions. Continue with offset +
+// max_results while that is below total; a catalog change between pages can
+// repeat or skip a file. Returns the rows written, -1 or WS_QUERY_CANCELLED.
+#define WS_SEARCH_PAGE_VERSION 1u
+#define WS_PAGE_SEARCH 0u
+#define WS_PAGE_FAVOURITES 1u
+#define WS_PAGE_TAG 2u
+#define WS_PAGE_COLLECTION 3u
+#define WS_SORT_RELEVANCE 0u
+#define WS_SORT_NAME 1u
+#define WS_SORT_DURATION 2u
+#define WS_SORT_DATE 3u // Modification time.
+#define WS_SORT_SAMPLE_RATE 4u
+typedef struct {
+    uint32_t struct_size, version;
+    int32_t folder_id;
+    uint32_t flags; // WS_SEARCH_*
+    uint32_t scope; // WS_PAGE_*
+    uint32_t sort;  // WS_SORT_*
+    uint32_t descending; // 0 or 1; ignored with search words by relevance.
+    uint32_t offset;
+    uint32_t total;       // Output: every match.
+    uint32_t approximate; // Output: 1 when nothing has the words themselves.
+} WSSearchPage;
+int ws_search_page_v1(WSQueryRequest *request, const char *query, WSSearchPage *page,
+                      WSResult *out, int max_results);
 // Live keyset pages (<=1000 rows): null/0 starts, last name/ID continues.
 // Ordered by case-insensitive name, then ID. Restart after catalog changes.
+WS_SUPERSEDED("ws_search_page_v1")
 int ws_list_folder_page_v2(WSQueryRequest *request, int folder_id,
                            const char *after_name, int after_id,
                            WSResult *out, int max_results);

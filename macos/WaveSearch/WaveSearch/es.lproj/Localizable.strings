@@ -35,6 +35,7 @@
 "App appearance" = "Apariencia de la app";
 "Appearance" = "Apariencia";
 "Artifact exceeds its pinned size limit: %@" = "El archivo supera su límite de tamaño verificado: %@";
+"Ascending" = "Ascendente";
 "Audio copy canceled" = "Copia de audio cancelada";
 "Audio preview" = "Escucha previa";
 "Audio selection" = "Selección de audio";
@@ -85,6 +86,7 @@
 "Clear Search" = "Borrar búsqueda";
 "Clear search and cancel pending matches" = "Borrar la búsqueda y cancelar las coincidencias pendientes";
 "Close" = "Cerrar";
+"Closest matches: %@" = "Coincidencias más parecidas: %@";
 "Collapse Sidebar" = "Ocultar barra lateral";
 "Collapse sidebar" = "Ocultar barra lateral";
 "Collection" = "Colección";
@@ -120,6 +122,7 @@
 "Delete Waveform Cache…" = "Borrar caché de formas de onda…";
 "Delete waveform cache?" = "¿Borrar la caché de formas de onda?";
 "Deleting waveform cache…" = "Borrando la caché de formas de onda…";
+"Descending" = "Descendente";
 "Detailed waveforms" = "Formas de onda detalladas";
 "Disabled by Fast only mode" = "Desactivado en el modo Solo rápido";
 "Disk or name error" = "Error del disco o del nombre";
@@ -212,6 +215,7 @@
 "Mode" = "Modo";
 "Model card and terms" = "Ficha del modelo y condiciones";
 "Model files verified. Provider loading checks runtime compatibility." = "Archivos del modelo verificados. La carga del proveedor comprueba la compatibilidad del runtime.";
+"Modified" = "Modificado";
 "Name" = "Nombre";
 "New name" = "Nuevo nombre";
 "New tag" = "Nueva etiqueta";
@@ -343,6 +347,7 @@
 "Similar to %@ · %@" = "Similar a %@ · %@";
 "Skipped in %@" = "Omitidos en %@";
 "Some files could not be read. Show them." = "Algunos archivos no se han podido leer. Mostrarlos.";
+"Sorts the results" = "Ordena los resultados";
 "Space" = "Espacio";
 "Start playback once the newest selected sound is ready. Off by default." = "Iniciar la reproducción cuando el último sonido seleccionado esté listo. Desactivado por defecto.";
 "Storage" = "Almacenamiento";

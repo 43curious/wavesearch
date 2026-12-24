@@ -76,7 +76,9 @@ and shared libraries with pkg-config metadata (`zig build shared-lib`:
 When a newer form replaces an entry point, the old one keeps working within the
 same ABI version and the header marks it with `WS_SUPERSEDED`, so compilers warn
 when a caller uses it (define `WS_ALLOW_SUPERSEDED` to silence that). Removing it
-requires a new `WS_ABI_VERSION`. ABI 2 has none.
+requires a new `WS_ABI_VERSION`. In ABI 2, `ws_search_page_v1` supersedes
+`ws_search_v2`, `ws_list_folder_page_v2` and `ws_selects_list_v1`: one call for
+searches, folders and saved lists, with sorting, offsets and the total count.
 
 ### Changes in ABI 2
 
@@ -87,14 +89,14 @@ signatures and struct layouts are unchanged from ABI 1.
 | --- | --- |
 | `ws_init`, `ws_deinit` | `ws_engine_create_v1`/`open_v1`/`destroy_v1` |
 | `ws_index_folder` | `ws_index_folder_ex` |
-| `ws_search` | `ws_search_v2` |
-| `ws_list_folder` | `ws_list_folder_page_v2` |
+| `ws_search` | `ws_search_page_v1` |
+| `ws_list_folder` | `ws_search_page_v1` with an empty query |
 | `ws_search_by_example`, `ws_search_by_example_pcm` | The `_v2` forms, with request cancellation |
 | `ws_acoustic_index_pending`, `ws_clap_index_pending` | The `_v2` forms, with the refinement generation |
 | `ws_waveform_work_claim`, `ws_waveform_work_fail`, `WSWaveformWorkItem` | The `_v2` forms, with a claim token |
 | `ws_waveform` | `ws_waveform_analyzer_*`: extrema tiers and loudness instead of RMS values |
 | `ws_waveform_cache_size`, `ws_waveform_cache_load`, `ws_waveform_cache_store` | `ws_waveform_tier_size`, `ws_waveform_tier_load`, `ws_waveform_tiers_store` |
-| `ws_list_folder_v2` | `ws_list_folder_page_v2`, up to 1,000 rows per call |
+| `ws_list_folder_v2` | `ws_search_page_v1`, up to 1,000 rows per call |
 | `ws_engine_close_v1` | `ws_engine_destroy_v1`, which closes the catalog |
 | `ws_refinement_next_queue` | `ws_refinement_schedule_next_v1` |
 | `ws_waveform_work_pending` | `waveform_work_pending` in `ws_refinement_status_v1` |

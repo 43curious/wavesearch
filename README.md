@@ -223,6 +223,10 @@ Operators combine with text, `cat:` and duration filters, and apply to both
 lexical and semantic results. Filters, exclusions, phrases, `name:`, `path:` and
 `tag:` apply to every `OR` group; semantic matching uses all groups' words.
 
+Results start with the best matches and load as you scroll. Click **Name**,
+**Duration**, **Sample Rate** or **Modified** to sort all of them, again to reverse
+the order, and once more to return to relevance.
+
 WAV metadata search includes `bext`, `iXML`, XMP and `LIST/INFO` before or after
 audio data. UTF-8 descriptions remain searchable without XML tag noise.
 Indexed WAV/AIFF technical metadata also avoids repeated native inspection while

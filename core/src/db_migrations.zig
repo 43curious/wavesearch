@@ -18,6 +18,7 @@ const prepareLocked = db.prepareLocked;
 const prepareOn = db.prepareOn;
 const refinement_schema = @import("refinement_schema.zig");
 const schemaVersion = db.schemaVersion;
+const search_page = @import("search_page.zig");
 const selects = @import("selects.zig");
 const semantic_blocks = @import("semantic_blocks.zig");
 const storage_schema = @import("storage_schema.zig");
@@ -89,6 +90,11 @@ const migration_steps = [_]MigrationStep{
     .{ .from = &.{20}, .to = 21, .apply = struct {
         fn apply(_: i32) !void {
             try execLocked(refinement_schema.dropForTests ++ refinement_schema.create);
+        }
+    }.apply },
+    .{ .from = &.{21}, .to = 22, .apply = struct {
+        fn apply(_: i32) !void {
+            try execLocked(search_page.schema);
         }
     }.apply },
 };
@@ -410,7 +416,7 @@ pub fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) 
         11 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8')",
         12 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df')",
         13, 14, 15, 16, 17, 18 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints')",
-        19, 20, 21 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints','semantic_sq8_blocks','semantic_sq8_dirty')",
+        19, 20, 21, 22 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints','semantic_sq8_blocks','semantic_sq8_dirty')",
         else => return error.UnsupportedSchemaVersion,
     };
     const expected_tables: c_int = switch (version) {
@@ -425,7 +431,7 @@ pub fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) 
         11 => 19,
         12 => 23,
         13, 14, 15, 16, 17, 18 => 25,
-        19, 20, 21 => 27,
+        19, 20, 21, 22 => 27,
         else => unreachable,
     };
     var tables: ?*c.sqlite3_stmt = null;
@@ -621,9 +627,10 @@ test "every migration step chain reproduces the schema of a new catalog" {
     defer close();
     const fresh = try Schema.dump(allocator);
     defer allocator.free(fresh);
-    // Removing what versions 11...21 added, cumulatively, yields each older
+    // Removing what versions 11...22 added, cumulatively, yields each older
     // schema; reopening must step it back to the new-catalog schema.
     const removals = [_][:0]const u8{
+        search_page.dropForTests ++ "PRAGMA user_version=21;",
         refinement_schema.downgradeToV20ForTests ++ "PRAGMA user_version=20;",
         optimization_schema.duplicate_waveform_lru ++ "PRAGMA user_version=19;",
         semantic_blocks.dropForTests ++ "PRAGMA user_version=18;",

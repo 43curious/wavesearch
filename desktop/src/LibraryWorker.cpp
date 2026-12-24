@@ -56,52 +56,30 @@ void LibraryWorker::removeFolder(int folderId) {
     loadSelects();
 }
 
-ws::SearchPage LibraryWorker::listLibraries(ws::QueryHandle& query, BrowseRequest& request) {
-    while (!request.folders.isEmpty()) {
-        auto found = engine_.listFolderPage(query, request.folders.first(), request.afterName.toStdString(), request.afterId);
-        if (found.cancelled || !found.error.empty()) return found;
-        if (!found.hasMore) {
-            request.folders.removeFirst();
-            request.afterName.clear();
-            request.afterId = 0;
-        } else if (!found.files.empty()) {
-            request.afterName = QString::fromStdString(found.files.back().name);
-            request.afterId = found.files.back().fileId;
-        }
-        found.hasMore = !request.folders.isEmpty();
-        if (!found.files.empty()) return found;
+ws::SearchPage LibraryWorker::page(ws::QueryHandle& query, const BrowseRequest& request) {
+    if (request.kind == BrowseRequest::Kind::Similar) {
+        auto similar = engine_.searchByExampleId(query, request.similarTo, request.folderId);
+        const auto path = engine_.fullPath(request.similarTo);
+        if (similar.notAnalyzed && path && ws::Engine::coreDecodesPath(*path))
+            similar = engine_.searchByExamplePath(query, *path, request.folderId);
+        if (similar.notAnalyzed) similar.error = tr("This sound has not been analyzed yet. Try again in a moment.").toStdString();
+        similar.total = static_cast<int64_t>(similar.files.size());
+        return similar;
     }
-    return {};
-}
-
-ws::SearchPage LibraryWorker::page(ws::QueryHandle& query, BrowseRequest& request) {
-    if (request.kind == BrowseRequest::Kind::Search && request.text.trimmed().isEmpty()) return listLibraries(query, request);
-    auto found = [&]() -> ws::SearchPage {
-        const std::string text = request.text.trimmed().toStdString();
-        switch (request.kind) {
-        case BrowseRequest::Kind::Favourites:
-            return engine_.listFavourites(query, request.folderId, request.afterId);
-        case BrowseRequest::Kind::Tag:
-            return engine_.listBySelects(query, WS_SELECTS_TAG, text, request.folderId, request.afterId);
-        case BrowseRequest::Kind::Collection:
-            return engine_.listBySelects(query, WS_SELECTS_COLLECTION, text, request.folderId, request.afterId);
-        case BrowseRequest::Kind::Similar: {
-            auto similar = engine_.searchByExampleId(query, request.similarTo, request.folderId);
-            const auto path = engine_.fullPath(request.similarTo);
-            if (similar.notAnalyzed && path && ws::Engine::coreDecodesPath(*path))
-                similar = engine_.searchByExamplePath(query, *path, request.folderId);
-            if (similar.notAnalyzed) similar.error = tr("This sound has not been analyzed yet. Try again in a moment.").toStdString();
-            return similar;
-        }
-        case BrowseRequest::Kind::Search:
-            break;
-        }
-        return engine_.search(query, text, request.folderId, false);
-    }();
-    // Ranked results end with their first page.
-    if (request.kind == BrowseRequest::Kind::Search || request.kind == BrowseRequest::Kind::Similar) found.hasMore = false;
-    else if (!found.files.empty()) request.afterId = found.files.back().fileId;
-    return found;
+    ws::PageRequest wanted;
+    switch (request.kind) {
+    case BrowseRequest::Kind::Favourites: wanted.scope = WS_PAGE_FAVOURITES; break;
+    case BrowseRequest::Kind::Tag: wanted.scope = WS_PAGE_TAG; break;
+    case BrowseRequest::Kind::Collection: wanted.scope = WS_PAGE_COLLECTION; break;
+    case BrowseRequest::Kind::Search:
+    case BrowseRequest::Kind::Similar: break;
+    }
+    wanted.text = request.text.trimmed().toStdString();
+    wanted.folderId = request.folderId;
+    wanted.sort = request.sort;
+    wanted.descending = request.descending;
+    wanted.offset = request.offset;
+    return engine_.page(query, wanted);
 }
 
 void LibraryWorker::browse(const BrowseRequest& request) {
@@ -110,14 +88,13 @@ void LibraryWorker::browse(const BrowseRequest& request) {
         QMutexLocker lock(&queryMutex_);
         activeQuery_ = handle;
     }
-    BrowseRequest next = request;
-    const ws::SearchPage found = page(*handle, next);
+    const ws::SearchPage found = page(*handle, request);
     {
         QMutexLocker lock(&queryMutex_);
         if (activeQuery_ == handle) activeQuery_.reset();
     }
     if (found.cancelled) return;
-    emit browseFinished(request.token, found.files, found.hasMore, next, QString::fromStdString(found.error));
+    emit browseFinished(request.token, found);
     for (const auto& file : found.files) {
         if (const auto metadata = engine_.fileMetadata(file.fileId)) emit metadataLoaded(file.fileId, *metadata);
     }

@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const db = @import("db.zig");
 const search = @import("search.zig");
+const search_page = @import("search_page.zig");
 const types = @import("types.zig");
 
 const RUNS: usize = 30;
@@ -49,6 +50,22 @@ pub fn main(init: std.process.Init) !void {
         start = clock.now(io);
         _ = try search.listFolderPage(allocator, @intCast(run % 1000), null, 0, results.ptr, results.len);
         folder[run] = @intCast(start.durationTo(clock.now(io)).toNanoseconds());
+    }
+    // Pages of a word in every file, and of the whole catalog.
+    for ([_][]const u8{ "library", "" }) |text| {
+        for (std.enums.values(search_page.Sort)) |sort| {
+            for ([_]usize{ 0, count / 2 }) |offset| {
+                var pages: [5]u64 = undefined;
+                for (&pages) |*elapsed| {
+                    const start = clock.now(io);
+                    const page = try search_page.page(allocator, text, .{ .sort = sort, .offset = offset, .limit = results.len });
+                    elapsed.* = @intCast(start.durationTo(clock.now(io)).toNanoseconds());
+                    allocator.free(page.rows);
+                }
+                std.mem.sort(u64, &pages, {}, std.sort.asc(u64));
+                std.debug.print("page_ms query=\"{s}\" sort={t} offset={d} p50={d:.3}\n", .{ text, sort, offset, milliseconds(pages[2]) });
+            }
+        }
     }
     std.mem.sort(u64, &exact, {}, std.sort.asc(u64));
     std.mem.sort(u64, &typo, {}, std.sort.asc(u64));

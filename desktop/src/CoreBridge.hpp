@@ -81,8 +81,19 @@ struct SearchPage {
     std::vector<SoundFile> files;
     bool cancelled = false;
     bool notAnalyzed = false;
-    bool hasMore = false;
+    int64_t total = 0; // Every match, not only this page.
+    bool approximate = false; // Nothing has the query's words; these are the closest matches.
     std::string error;
+};
+
+struct PageRequest {
+    uint32_t scope = WS_PAGE_SEARCH;
+    std::string text; // The query, or a tag or collection name.
+    int folderId = -1;
+    uint32_t sort = WS_SORT_RELEVANCE;
+    bool descending = false;
+    uint32_t offset = 0;
+    bool lexicalOnly = false;
 };
 
 /// Owns a thread-safe request cancellation token. Safe to cancel from the UI
@@ -144,15 +155,8 @@ public:
     int folderCount(int folderId) const;
     static ScanIssues scanIssues(int folderId);
 
-    SearchPage search(QueryHandle& query, const std::string& text, int folderId,
-                      bool lexicalOnly = false, int maxResults = 500) const;
-    SearchPage listFolderPage(QueryHandle& query, int folderId,
-                              const std::string& afterName, int afterId,
-                              int pageSize = 200) const;
-    SearchPage listFavourites(QueryHandle& query, int folderId = -1,
-                              int afterId = 0, int pageSize = 200) const;
-    SearchPage listBySelects(QueryHandle& query, uint32_t kind, const std::string& name,
-                             int folderId = -1, int afterId = 0, int pageSize = 200) const;
+    static constexpr int kPageSize = 200;
+    SearchPage page(QueryHandle& query, const PageRequest& request) const;
     SearchPage searchByExampleId(QueryHandle& query, int fileId, int folderId = -1,
                                  int maxResults = 200) const;
     SearchPage searchByExamplePath(QueryHandle& query, const std::string& path,

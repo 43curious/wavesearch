@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QHeaderView>
 #include <QProcess>
 #include <QSslSocket>
 #include <QTemporaryDir>
@@ -154,6 +155,20 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         check(waitFor([&] { return settled() && model.rowCount() == expected; }), "library browses without a query", QString::number(model.rowCount()));
         window.sidebar_->setCurrentRow(0);
         check(waitFor([&] { return settled() && model.rowCount() == expected; }), "all libraries browse without a query", QString::number(model.rowCount()));
+
+        const auto durations = [&](auto inOrder) {
+            return waitFor([&] {
+                bool sorted = settled() && model.rowCount() == expected;
+                for (int row = 1; sorted && row < expected; ++row) sorted = inOrder(model.fileAt(row - 1)->durationMs, model.fileAt(row)->durationMs);
+                return sorted && window.resultsView_->horizontalHeader()->isSortIndicatorShown();
+            }, 5'000);
+        };
+        window.sortByColumn(ResultsModel::DurationColumn);
+        check(durations(std::less_equal<>()), "shortest first", status());
+        window.sortByColumn(ResultsModel::DurationColumn);
+        check(durations(std::greater_equal<>()), "longest first", status());
+        window.sortByColumn(ResultsModel::DurationColumn);
+        check(waitFor(settled) && !window.resultsView_->horizontalHeader()->isSortIndicatorShown(), "sorting returns to relevance", status());
 
         check(finds(QStringLiteral("door"), QStringLiteral("Metal Door Slam.wav")), "text search");
         check(finds(QStringLiteral("path:weather >2s"), QStringLiteral("Heavy Rain.wav")), "path and duration operators");

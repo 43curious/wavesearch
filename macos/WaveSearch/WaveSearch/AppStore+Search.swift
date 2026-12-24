@@ -11,6 +11,9 @@ final class SearchState: ObservableObject {
     @Published var query = ""
     @Published var results: [SoundFile] = []
     @Published var canBrowseMore = false
+    @Published fileprivate(set) var total = 0
+    @Published fileprivate(set) var isApproximate = false
+    @Published var order = ResultOrder()
     @Published var selectedFile: SoundFile?
     @Published var isSearching = false
     @Published var selectedFolderId: Int?
@@ -97,10 +100,14 @@ extension AppStore {
     }
 
     func refreshSearch() {
-        lastSearchRequest = ""
         Task { await refreshCategories(); await refreshSelects() }
+        refreshResults()
+    }
+
+    private func refreshResults() {
+        lastSearchRequest = ""
         if let filter = selectsFilter {
-            submitSearch(.selects(kind: filter.kind, name: filter.name, afterID: 0))
+            submitSearch(.selects(kind: filter.kind, name: filter.name))
         } else if let exampleSource {
             submitSearch(.example(exampleSource))
         } else {
@@ -124,6 +131,7 @@ extension AppStore {
             cancelSearches()
             isSearching = false
             if wasExampleSearch { lastBackendError = nil }
+            search.total = 0
             applyResults([])
         } else {
             submitSearch(trimmed.isEmpty ? .browse : .text(trimmed))
@@ -131,27 +139,28 @@ extension AppStore {
     }
 
     func loadMore() {
-        if let filter = selectsFilter, canUseLibrary, canBrowseMore, !isSearching, let after = results.last {
-            submitSearch(.selects(kind: filter.kind, name: filter.name, afterID: Int32(after.id)))
-            return
-        }
-        guard canBrowseMore, !isSearching, !isExampleSearch,
-              query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              selectedFolderId != nil, let after = results.last else { return }
-        submitSearch(.browseMore(after: after))
+        guard canUseLibrary, canBrowseMore, !isSearching, !isExampleSearch else { return }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kind: SearchRequest.Kind = if let filter = selectsFilter { .selects(kind: filter.kind, name: filter.name) }
+            else { text.isEmpty ? .browse : .text(text) }
+        submitSearch(kind, offset: nextResultOffset)
     }
 
-    func submitSearch(_ kind: SearchRequest.Kind) {
-        let append: Bool
-        switch kind {
-        case .browseMore: append = true
-        case .selects(_, _, let afterID): append = afterID > 0
-        default: append = false
-        }
+    /// Sorts by a column, reverses it, then returns to relevance.
+    func sortResults(by sort: ResultSort) {
+        guard canUseLibrary, !isExampleSearch else { return }
+        search.order = search.order.next(sort)
+        search.order.save(preferences)
+        refreshResults()
+    }
+
+    func submitSearch(_ kind: SearchRequest.Kind, offset: Int = 0) {
+        let append = offset > 0
         canBrowseMore = false
         currentSearchID = nil
         cancelSearches()
-        guard let request = SearchRequest(kind: kind, folderID: selectedFolderId.map(Int32.init) ?? -1) else {
+        guard let request = SearchRequest(kind: kind, folderID: selectedFolderId.map(Int32.init) ?? -1,
+                                          order: search.order, offset: offset) else {
             lastBackendError = ifBackendError() ?? String(localized: "Unable to allocate search request")
             lastSearchRequest = ""
             isSearching = false
@@ -181,7 +190,16 @@ extension AppStore {
             if lastBackendError != error { lastBackendError = error } // Keep the lexical stage if optional hybrid work fails.
             if append, !canBrowseMore { canBrowseMore = true }
         } else {
-            applyResults(append ? results + outcome.files : outcome.files, deferAutoSelect: !final)
+            if append {
+                // A catalog change between two pages can repeat a file.
+                let loaded = Set(results.map(\.id))
+                applyResults(results + outcome.files.filter { !loaded.contains($0.id) })
+            } else {
+                applyResults(outcome.files, deferAutoSelect: !final)
+            }
+            nextResultOffset = (append ? nextResultOffset : 0) + SearchRequest.pageSize
+            if search.total != outcome.total { search.total = outcome.total }
+            if search.isApproximate != outcome.approximate { search.isApproximate = outcome.approximate }
             if canBrowseMore != outcome.hasMore { canBrowseMore = outcome.hasMore }
         }
         if final, isSearching { isSearching = false }

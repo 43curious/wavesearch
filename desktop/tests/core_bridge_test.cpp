@@ -110,9 +110,13 @@ int main() {
         WS_CHECK(engine.folderCount(1) == 2);
 
         ws::QueryHandle query;
-        auto page = engine.search(query, "metal", 1, true);
+        ws::PageRequest metal;
+        metal.text = "metal";
+        metal.folderId = 1;
+        metal.lexicalOnly = true;
+        auto page = engine.page(query, metal);
         WS_CHECK(!page.cancelled && page.error.empty());
-        WS_CHECK(page.files.size() == 1);
+        WS_CHECK(page.files.size() == 1 && page.total == 1 && !page.approximate);
         const auto& hit = page.files[0];
         WS_CHECK(hit.name == "metal_hit.wav");
         WS_CHECK(hit.fileId > 0);
@@ -133,11 +137,11 @@ int main() {
         WS_CHECK(engine.renameSelects(WS_SELECTS_TAG, "impact", "metal-impact", &error));
         WS_CHECK(engine.editCollection(hit.fileId, "trailer", 100, 900, true, &error));
 
-        auto favs = engine.listFavourites(query);
+        auto favs = engine.page(query, {.scope = WS_PAGE_FAVOURITES});
         WS_CHECK(favs.files.size() == 1);
-        auto tagged = engine.listBySelects(query, WS_SELECTS_TAG, "metal-impact");
+        auto tagged = engine.page(query, {.scope = WS_PAGE_TAG, .text = "metal-impact"});
         WS_CHECK(tagged.files.size() == 1);
-        auto col = engine.listBySelects(query, WS_SELECTS_COLLECTION, "trailer");
+        auto col = engine.page(query, {.scope = WS_PAGE_COLLECTION, .text = "trailer"});
         WS_CHECK(col.files.size() == 1);
 
         auto json = engine.exportSelectsJson(&error);
@@ -177,12 +181,12 @@ int main() {
         WS_CHECK(engine.backupRestore(backupPath.string(), &error));
         WS_CHECK(engine.folderCount(1) == 2);
 
-        auto afterRestore = engine.search(query, "metal", 1, true);
+        auto afterRestore = engine.page(query, metal);
         WS_CHECK(afterRestore.files.size() == 1);
 
         // Cancelled handle must short-circuit cleanly.
         query.cancel();
-        auto cancelled = engine.search(query, "metal", 1, true);
+        auto cancelled = engine.page(query, metal);
         WS_CHECK(cancelled.cancelled);
     }
 

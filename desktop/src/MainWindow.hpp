@@ -59,6 +59,8 @@ private:
     void startScan(int folderId, const QStringList& directories, bool deep);
     void browse(BrowseRequest request);
     void browseMore();
+    void sortByColumn(int column);
+    void showSortIndicator();
     void triggerSearch();
     void triggerSimilarSearch();
     void openSelectsDialog();
@@ -109,7 +111,10 @@ private:
     int scansRunning_ = 0;
     quint64 browseToken_ = 0;
     BrowseRequest shown_; // The first page of what the results list holds.
-    std::optional<BrowseRequest> next_;
+    int64_t total_ = 0;
+    int64_t nextOffset_ = 0;
+    uint32_t sort_ = WS_SORT_RELEVANCE;
+    bool descending_ = false;
     bool browsing_ = false;
     Selects selects_;
     AnalysisStatus analysis_;

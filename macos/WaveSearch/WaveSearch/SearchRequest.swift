@@ -3,8 +3,41 @@ import AVFoundation
 import OSLog
 import WaveSearchKit
 
+nonisolated enum ResultSort: UInt32, Sendable {
+    case relevance, name, duration, date, sampleRate
+}
+
+nonisolated struct ResultOrder: Equatable, Sendable {
+    var sort = ResultSort.relevance
+    var descending = false
+
+    /// Both directions, then back to the most relevant first. The newest files
+    /// are the likely first choice.
+    func next(_ chosen: ResultSort) -> ResultOrder {
+        let first = chosen == .date
+        if chosen != sort { return ResultOrder(sort: chosen, descending: first) }
+        return descending == first ? ResultOrder(sort: chosen, descending: !first) : ResultOrder()
+    }
+}
+
+extension ResultOrder {
+    init(_ preferences: UserDefaults) {
+        sort = ResultSort(rawValue: UInt32(clamping: preferences.integer(forKey: "resultSort"))) ?? .relevance
+        descending = preferences.bool(forKey: "resultSortDescending")
+    }
+
+    func save(_ preferences: UserDefaults) {
+        preferences.set(Int(sort.rawValue), forKey: "resultSort")
+        preferences.set(descending, forKey: "resultSortDescending")
+    }
+}
+
 nonisolated struct SearchOutcome: Sendable {
     var files: [SoundFile] = []
+    /// Every match, not only the loaded ones.
+    var total = 0
+    /// No file has the query's words; these are its closest matches.
+    var approximate = false
     var error: String?
     var cancelled = false
     var needsRefinement = true
@@ -33,22 +66,26 @@ nonisolated final class SearchRequest: @unchecked Sendable {
     enum Kind: Sendable {
         case text(String)
         case browse
-        case selects(kind: UInt32, name: String, afterID: Int32)
-        case browseMore(after: SoundFile)
+        case selects(kind: UInt32, name: String)
         case example(ExampleSource)
     }
     let id = UUID()
     let kind: Kind
     let folderID: Int32
+    let order: ResultOrder
+    let offset: Int
+    static let pageSize = 200
     private let handle: OpaquePointer
     private let cancellationLock = NSLock()
     private var cancelled = false
 
-    init?(kind: Kind, folderID: Int32) {
+    init?(kind: Kind, folderID: Int32, order: ResultOrder = .init(), offset: Int = 0) {
         guard let handle = ws_query_create() else { return nil }
         self.handle = handle
         self.kind = kind
         self.folderID = folderID
+        self.order = order
+        self.offset = offset
     }
 
     deinit { ws_query_destroy(handle) }
@@ -112,7 +149,7 @@ nonisolated final class SearchRequest: @unchecked Sendable {
                 }
                 if storedCount == WS_QUERY_CANCELLED { return SearchOutcome(cancelled: true) }
                 if storedCount >= 0 {
-                    return SearchOutcome(files: storedRaw.prefix(Int(storedCount)).map { file($0.result, group: $0.acoustic_group_id) },
+                    return SearchOutcome(files: storedRaw.prefix(Int(storedCount)).map { file($0.result, group: $0.acoustic_group_id) }, total: Int(storedCount),
                                          exampleSourceName: url.deletingPathExtension().lastPathComponent)
                 }
                 guard storedCount == WS_EXAMPLE_NOT_ANALYZED else {
@@ -155,7 +192,7 @@ nonisolated final class SearchRequest: @unchecked Sendable {
                 }
                 if count == WS_QUERY_CANCELLED { return SearchOutcome(cancelled: true) }
                 guard count >= 0 else { return exampleFailure(url, diagnostic: ifBackendError() ?? "Core status \(count)") }
-                return SearchOutcome(files: raw.prefix(Int(count)).map { file($0.result, group: $0.acoustic_group_id) },
+                return SearchOutcome(files: raw.prefix(Int(count)).map { file($0.result, group: $0.acoustic_group_id) }, total: Int(count),
                                      exampleSourceName: url.deletingPathExtension().lastPathComponent)
             } catch is CancellationError {
                 return SearchOutcome(cancelled: true)
@@ -165,40 +202,38 @@ nonisolated final class SearchRequest: @unchecked Sendable {
                 return exampleFailure(url, diagnostic: String(describing: error))
             }
         }
-        let browsing: Bool
-        switch request.kind { case .browse, .browseMore, .selects: browsing = true; default: browsing = false }
-        let pageSize = 200
-        let capacity = browsing ? pageSize + 1 : 500
-        var raw = [WSResult](repeating: WSResult(), count: capacity)
-        let count = raw.withUnsafeMutableBufferPointer { buffer -> Int32 in
-            switch request.kind {
-            case .text(let text):
-                return text.withCString {
-                    ws_search_v2(request.handle, $0, request.folderID, buffer.baseAddress, Int32(buffer.count),
-                                 lexicalOnly ? UInt32(WS_SEARCH_LEXICAL_ONLY) : UInt32(WS_SEARCH_HYBRID))
-                }
-            case .selects(let kind, let name, let afterID):
-                return name.withCString {
-                    ws_selects_list_v1(request.handle, kind, $0, request.folderID, afterID, buffer.baseAddress, Int32(buffer.count))
-                }
-            case .browse:
-                return ws_list_folder_page_v2(request.handle, request.folderID, nil, 0, buffer.baseAddress, Int32(buffer.count))
-            case .browseMore(let after):
-                return after.name.withCString {
-                    ws_list_folder_page_v2(request.handle, request.folderID, $0, Int32(after.id), buffer.baseAddress, Int32(buffer.count))
-                }
-            case .example: preconditionFailure("Handled above")
+        var page = WSSearchPage()
+        page.struct_size = UInt32(MemoryLayout<WSSearchPage>.size)
+        page.version = UInt32(WS_SEARCH_PAGE_VERSION)
+        page.folder_id = request.folderID
+        page.flags = lexicalOnly ? UInt32(WS_SEARCH_LEXICAL_ONLY) : UInt32(WS_SEARCH_HYBRID)
+        page.sort = request.order.sort.rawValue
+        page.descending = request.order.descending ? 1 : 0
+        page.offset = UInt32(request.offset)
+        let words: String
+        var needsRefinement = false
+        switch request.kind {
+        case .text(let text):
+            words = text
+            needsRefinement = lexicalOnly && text.withCString { ws_search_needs_refinement($0) != 0 }
+        case .browse:
+            words = ""
+        case .selects(let kind, let name):
+            words = name
+            page.scope = switch kind {
+            case UInt32(WS_SELECTS_TAG): UInt32(WS_PAGE_TAG)
+            case UInt32(WS_SELECTS_COLLECTION): UInt32(WS_PAGE_COLLECTION)
+            default: UInt32(WS_PAGE_FAVOURITES)
             }
+        case .example: preconditionFailure("Handled above")
+        }
+        var raw = [WSResult](repeating: WSResult(), count: pageSize)
+        let count = raw.withUnsafeMutableBufferPointer { buffer in
+            ws_search_page_v1(request.handle, words, &page, buffer.baseAddress, Int32(buffer.count))
         }
         guard count >= 0 else { return failure(count) }
-        let needsRefinement: Bool
-        if case .text(let text) = request.kind {
-            needsRefinement = lexicalOnly && text.withCString { ws_search_needs_refinement($0) != 0 }
-        } else {
-            needsRefinement = false
-        }
-        return SearchOutcome(files: raw.prefix(browsing ? min(Int(count), pageSize) : Int(count)).map { file($0) },
-                             needsRefinement: needsRefinement, hasMore: browsing && count > pageSize)
+        return SearchOutcome(files: raw.prefix(Int(count)).map { file($0) }, total: Int(page.total), approximate: page.approximate != 0,
+                             needsRefinement: needsRefinement, hasMore: request.offset + pageSize < Int(page.total))
     }
 
     private static func failure(_ code: Int32) -> SearchOutcome {

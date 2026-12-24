@@ -31,7 +31,7 @@ pub const applyFolderIndex = index_stage.applyFolderIndex;
 pub const applyFolderIndexCancellable = index_stage.applyFolderIndexCancellable;
 pub extern fn ws_sqlite_transient() c.sqlite3_destructor_type;
 
-pub const SCHEMA_VERSION: i32 = 21;
+pub const SCHEMA_VERSION: i32 = 22;
 pub const Testing = if (builtin.is_test) struct {} else struct {};
 const file_identity = @import("file_identity.zig");
 const selects = @import("selects.zig");
@@ -535,7 +535,7 @@ fn bindNamedOptionalInt(stmt: *c.sqlite3_stmt, name: [*:0]const u8, value: ?i32)
     if (idx != 0) try bindOptionalInt(stmt, idx, value);
 }
 
-fn bindNamedText(stmt: *c.sqlite3_stmt, name: [*:0]const u8, value: []const u8) !void {
+pub fn bindNamedText(stmt: *c.sqlite3_stmt, name: [*:0]const u8, value: []const u8) !void {
     const idx = c.sqlite3_bind_parameter_index(stmt, name);
     if (idx != 0) try bindText(stmt, idx, value);
 }
@@ -568,6 +568,45 @@ pub fn trigramCandidates(allocator: std.mem.Allocator, query: []const u8, filter
     return ftsCandidates(allocator, "files_trigram", query, filter, limit);
 }
 
+/// Conditions on `files` for the parts of `filter` that SQL can test.
+pub fn fileFilterPredicate(buf: []u8, filter: vector.Filter) ![]const u8 {
+    const extra = extraFilterClauses("", filter);
+    return std.fmt.bufPrint(buf, "(:folder IS NULL OR folder_id=:folder) AND duration_ms>=:min_dur AND (:max_dur=0 OR duration_ms<=:max_dur) AND (:cat IS NULL OR ucs_id=:cat){s}{s}{s}", .{ extra[0], extra[1], extra[2] });
+}
+
+/// The same as an extra condition for a full-text query, empty without a filter.
+pub fn ftsFilterPredicate(buf: []u8, filter: vector.Filter) ![]const u8 {
+    if (!filter.hasSqlFilter()) return "";
+    const start = " AND rowid IN (SELECT id FROM files WHERE ";
+    @memcpy(buf[0..start.len], start);
+    const conditions = try fileFilterPredicate(buf[start.len .. buf.len - 1], filter);
+    const end = start.len + conditions.len;
+    buf[end] = ')';
+    return buf[0 .. end + 1];
+}
+
+/// Tests exclusions, phrases and `name:`/`path:` constraints, which SQL cannot.
+pub const TextCheck = struct {
+    stmt: ?*c.sqlite3_stmt,
+    text: vector.TextFilter,
+
+    pub fn init(handle: *c.sqlite3, text: vector.TextFilter) !TextCheck {
+        return .{ .stmt = if (text.isEmpty()) null else try prepareOn(handle, "SELECT name,path,search_text FROM files WHERE id=?"), .text = text };
+    }
+
+    pub fn deinit(self: *TextCheck) void {
+        if (self.stmt) |stmt| _ = c.sqlite3_finalize(stmt);
+    }
+
+    pub fn accepts(self: *TextCheck, file_id: i32) !bool {
+        const stmt = self.stmt orelse return true;
+        _ = c.sqlite3_reset(stmt);
+        try bindInt(stmt, 1, file_id);
+        if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return false;
+        return self.text.matches(columnSlice(stmt, 0), columnSlice(stmt, 1), columnSlice(stmt, 2));
+    }
+};
+
 const LexicalHit = struct {
     file_id: i32,
     rank: f64,
@@ -582,12 +621,8 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
     defer reader.release();
     const has_sql_filter = filter.hasSqlFilter();
     const has_text_filter = !filter.text.isEmpty();
-    const extra = extraFilterClauses("", filter);
     var filter_buf: [1024]u8 = undefined;
-    const predicate = if (has_sql_filter)
-        try std.fmt.bufPrint(&filter_buf, " AND rowid IN (SELECT id FROM files WHERE (:folder IS NULL OR folder_id=:folder) AND duration_ms>=:min_dur AND (:max_dur=0 OR duration_ms<=:max_dur) AND (:cat IS NULL OR ucs_id=:cat){s}{s}{s})", .{ extra[0], extra[1], extra[2] })
-    else
-        "";
+    const predicate = try ftsFilterPredicate(&filter_buf, filter);
     var sql_buf: [1536]u8 = undefined;
     const trigram = comptime std.mem.eql(u8, table, "files_trigram");
     const use_sql_limit = trigram and !has_text_filter;
@@ -598,13 +633,8 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
     try bindNamedText(stmt, ":q", query);
     if (has_sql_filter) try bindFilterNamed(stmt, filter);
     if (use_sql_limit) try bindNamedInt(stmt, ":lim", @intCast(@min(limit, @as(usize, std.math.maxInt(i32)))));
-    const text_check: ?*c.sqlite3_stmt = if (has_text_filter)
-        try prepareOn(reader.handle, "SELECT name,path,search_text FROM files WHERE id=?")
-    else
-        null;
-    defer if (text_check) |s| {
-        _ = c.sqlite3_finalize(s);
-    };
+    var text_check = try TextCheck.init(reader.handle, filter.text);
+    defer text_check.deinit();
     var hits: std.ArrayList(LexicalHit) = .empty;
     defer hits.deinit(allocator);
     try hits.ensureTotalCapacity(allocator, limit);
@@ -618,13 +648,7 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
         if (id < 0 or id > std.math.maxInt(i32)) return error.ResultIdOverflow;
         const hit = LexicalHit{ .file_id = @intCast(id), .rank = c.sqlite3_column_double(stmt, 1) };
         if (hits.items.len == limit and hit.rank > hits.items[worst].rank) break;
-        if (text_check) |check_stmt| {
-            _ = c.sqlite3_reset(check_stmt);
-            _ = c.sqlite3_clear_bindings(check_stmt);
-            try bindInt(check_stmt, 1, hit.file_id);
-            if (c.sqlite3_step(check_stmt) != c.SQLITE_ROW) continue;
-            if (!filter.text.matches(columnSlice(check_stmt, 0), columnSlice(check_stmt, 1), columnSlice(check_stmt, 2))) continue;
-        }
+        if (!try text_check.accepts(hit.file_id)) continue;
         if (hits.items.len < limit) {
             hits.appendAssumeCapacity(hit);
             if (LexicalHit.less({}, hits.items[worst], hit)) worst = hits.items.len - 1;
@@ -640,6 +664,14 @@ fn ftsCandidates(allocator: std.mem.Allocator, comptime table: []const u8, query
     if (hits.items.len == 0) return allocator.alloc(Candidate, 0);
     std.mem.sort(LexicalHit, hits.items, {}, LexicalHit.less);
     return hydrateLexicalHits(allocator, reader.handle, hits.items);
+}
+
+/// Rows in the order of `ids`, without those deleted meanwhile.
+pub fn candidatesForIds(allocator: std.mem.Allocator, handle: *c.sqlite3, ids: []const i32) ![]Candidate {
+    const hits = try allocator.alloc(LexicalHit, ids.len);
+    defer allocator.free(hits);
+    for (ids, hits) |id, *hit| hit.* = .{ .file_id = id, .rank = 0 };
+    return hydrateLexicalHits(allocator, handle, hits);
 }
 
 fn hydrateLexicalHits(allocator: std.mem.Allocator, handle: *c.sqlite3, hits: []const LexicalHit) ![]Candidate {

@@ -4,14 +4,13 @@ import Foundation
 /// number. Source names, IDs, paths and serialized data never pass through here.
 nonisolated enum LocalizedText {
     enum CountUnit: String {
-        case files, filesDiscovered, sounds, soundsLoaded, matches, channels
+        case files, filesDiscovered, sounds, matches, channels
 
         var englishForms: (String, String) {
             switch self {
             case .files: ("%2$@ file", "%2$@ files")
             case .filesDiscovered: ("%2$@ file discovered", "%2$@ files discovered")
             case .sounds: ("%2$@ sound", "%2$@ sounds")
-            case .soundsLoaded: ("%2$@ sound loaded", "%2$@ sounds loaded")
             case .matches: ("%2$@ match", "%2$@ matches")
             case .channels: ("%2$@ channel", "%2$@ channels")
             }

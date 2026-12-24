@@ -20,6 +20,19 @@ pub const WSResult = extern struct {
 };
 
 pub const WS_SCAN_ISSUE_VERSION: u32 = 1;
+pub const WSSearchPage = extern struct {
+    struct_size: u32,
+    version: u32,
+    folder_id: i32,
+    flags: u32,
+    scope: u32,
+    sort: u32,
+    descending: u32,
+    offset: u32,
+    total: u32,
+    approximate: u32,
+};
+
 pub const WSScanIssue = extern struct {
     struct_size: u32,
     version: u32,

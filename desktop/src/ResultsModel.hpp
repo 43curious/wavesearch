@@ -18,6 +18,7 @@ public:
         DurationColumn,
         FormatColumn,
         ChannelsColumn,
+        DateColumn,
         LibraryColumn,
         ColumnCount,
     };
@@ -29,6 +30,9 @@ public:
     void setMetadata(int fileId, const FileMetadata& meta);
 
     const SoundFile* fileAt(int row) const;
+    int rowOf(int fileId) const { return rows_.value(fileId, -1); }
+    /// The WS_SORT_* order of a column, relevance for those without one.
+    static uint32_t sortOf(int column);
     int rowCount(const QModelIndex& parent = QModelIndex()) const override;
     int columnCount(const QModelIndex& parent = QModelIndex()) const override;
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
@@ -42,6 +46,7 @@ private:
     static QString formatResolution(const FileMetadata& meta);
 
     std::vector<SoundFile> files_;
+    QHash<int, int> rows_; // By file ID.
     QHash<int, QString> folderNames_;
     QHash<int, FileMetadata> metadata_;
 };

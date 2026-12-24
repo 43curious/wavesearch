@@ -8,6 +8,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Sorting by name, duration, sample rate or modification date in both apps: click a
+  column header, again to reverse it, and once more for relevance. The order is
+  remembered (`WS_CAP_SEARCH_PAGES`, `ws_search_page_v1`, catalog schema 22).
 - Semantic search installs from the app on Linux and Windows (**Library → Semantic
   Search…**), with the same pinned and verified files as the Mac app, and on Intel
   Macs, which use ONNX Runtime 1.23.2.
@@ -482,6 +485,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Broad searches no longer stop at 256 results. Both apps load every match while
+  scrolling, show how many there are, and say when nothing contains the words and
+  they show the closest matches instead.
 - One unreadable file or folder no longer stops its whole library from updating.
   Scans skip it, keep what was indexed there, and update everything else.
 - The opt-in semantic coverage experiment stopped before inference because its

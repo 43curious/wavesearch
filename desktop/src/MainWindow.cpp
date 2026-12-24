@@ -48,12 +48,11 @@ MainWindow::MainWindow(const QString& dataDir, QWidget* parent)
     resize(1180, 750);
     setMinimumSize(860, 520);
 
-    qRegisterMetaType<std::vector<ws::SoundFile>>();
+    qRegisterMetaType<ws::SearchPage>();
     qRegisterMetaType<std::vector<ws::CategoryFacet>>();
     qRegisterMetaType<ws::FileMetadata>();
     qRegisterMetaType<ws::ScanIssues>();
     qRegisterMetaType<ws::ui::Selects>();
-    qRegisterMetaType<ws::ui::BrowseRequest>();
 
     worker_ = new LibraryWorker();
     worker_->moveToThread(&workerThread_);
@@ -129,33 +128,28 @@ void MainWindow::connectWorker() {
         triggerSearch();
     });
     connect(worker_, &LibraryWorker::browseFinished, this,
-            [this](quint64 token, std::vector<ws::SoundFile> files, bool hasMore, const BrowseRequest& next, const QString& error) {
+            [this](quint64 token, ws::SearchPage page) {
                 if (token != browseToken_) return;
                 browsing_ = false;
                 refinement_->setFlag(WS_REFINEMENT_FLAG_SEARCHING, false);
-                if (!error.isEmpty()) {
-                    statusLabel_->setText(error);
+                if (!page.error.empty()) {
+                    statusLabel_->setText(QString::fromStdString(page.error));
                     return;
                 }
-                next_ = hasMore ? std::optional(next) : std::nullopt;
+                total_ = page.total;
                 if (shown_.token != token) {
-                    resultsModel_->appendResults(std::move(files));
+                    resultsModel_->appendResults(std::move(page.files));
                 } else {
                     QHash<int, QString> names;
                     for (const auto& library : libraries_) names.insert(library.id, library.name);
                     const int selected = selectedFile_ ? selectedFile_->fileId : 0;
-                    resultsModel_->setResults(std::move(files), names);
+                    resultsModel_->setResults(std::move(page.files), names);
                     // Keep the selection when a refresh still shows the same sound.
-                    for (int row = 0; selected > 0 && row < resultsModel_->rowCount(); ++row) {
-                        if (resultsModel_->fileAt(row)->fileId == selected) {
-                            resultsView_->selectRow(row);
-                            break;
-                        }
-                    }
+                    if (const int row = resultsModel_->rowOf(selected); row >= 0) resultsView_->selectRow(row);
                 }
                 if (libraries_.isEmpty()) statusLabel_->setText(tr("Add a library to start"));
-                else if (next_) statusLabel_->setText(tr("First %1").arg(soundCount(resultsModel_->rowCount())));
-                else statusLabel_->setText(soundCount(resultsModel_->rowCount()));
+                else if (page.approximate) statusLabel_->setText(tr("%1 that come close; nothing has these words").arg(soundCount(static_cast<int>(total_))));
+                else statusLabel_->setText(soundCount(static_cast<int>(total_)));
             });
     connect(worker_, &LibraryWorker::categoriesLoaded, this, [this](const std::vector<ws::CategoryFacet>& facets) {
         const QSignalBlocker blocker(categoryBox_);
@@ -336,7 +330,13 @@ QWidget* MainWindow::buildWorkspace() {
     resultsView_->setColumnWidth(ResultsModel::DurationColumn, 72);
     resultsView_->setColumnWidth(ResultsModel::FormatColumn, 84);
     resultsView_->setColumnWidth(ResultsModel::ChannelsColumn, 44);
+    resultsView_->setColumnWidth(ResultsModel::DateColumn, 92);
     resultsView_->setColumnWidth(ResultsModel::LibraryColumn, 150);
+    resultsView_->horizontalHeader()->setSectionsClickable(true);
+    connect(resultsView_->horizontalHeader(), &QHeaderView::sectionClicked, this, &MainWindow::sortByColumn);
+    sort_ = settings_.value(QStringLiteral("sort"), WS_SORT_RELEVANCE).toUInt();
+    if (sort_ > WS_SORT_SAMPLE_RATE) sort_ = WS_SORT_RELEVANCE;
+    descending_ = settings_.value(QStringLiteral("sortDescending"), false).toBool();
     connect(resultsView_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& current, const QModelIndex&) { if (current.isValid()) selectRow(current.row()); });
     connect(resultsView_, &QTableView::doubleClicked, this, [this](const QModelIndex& index) { selectRow(index.row(), true); });
@@ -577,17 +577,52 @@ void MainWindow::startScan(int folderId, const QStringList& directories, bool de
 void MainWindow::browse(BrowseRequest request) {
     worker_->cancelActiveQuery();
     request.token = ++browseToken_;
+    request.sort = sort_;
+    request.descending = descending_;
     shown_ = request;
-    next_.reset();
+    nextOffset_ = ws::Engine::kPageSize;
+    total_ = 0;
     browsing_ = true;
+    showSortIndicator();
     refinement_->setFlag(WS_REFINEMENT_FLAG_SEARCHING, true);
     onWorker([request](LibraryWorker& w) { w.browse(request); });
 }
 
+void MainWindow::sortByColumn(int column) {
+    const uint32_t sort = ResultsModel::sortOf(column);
+    if (sort == WS_SORT_RELEVANCE || shown_.kind == BrowseRequest::Kind::Similar) return showSortIndicator();
+    // Both directions, then back to the most relevant first. The newest files are the likely first choice.
+    const bool first = sort == WS_SORT_DATE;
+    if (sort != sort_) {
+        sort_ = sort;
+        descending_ = first;
+    } else if (descending_ == first) {
+        descending_ = !first;
+    } else {
+        sort_ = WS_SORT_RELEVANCE;
+        descending_ = false;
+    }
+    settings_.setValue(QStringLiteral("sort"), sort_);
+    settings_.setValue(QStringLiteral("sortDescending"), descending_);
+    browse(shown_);
+}
+
+void MainWindow::showSortIndicator() {
+    auto* header = resultsView_->horizontalHeader();
+    int column = -1;
+    for (int i = 0; i < ResultsModel::ColumnCount; ++i) {
+        if (sort_ != WS_SORT_RELEVANCE && shown_.kind != BrowseRequest::Kind::Similar && ResultsModel::sortOf(i) == sort_) column = i;
+    }
+    header->setSortIndicatorShown(column >= 0);
+    if (column >= 0) header->setSortIndicator(column, descending_ ? Qt::DescendingOrder : Qt::AscendingOrder);
+}
+
 void MainWindow::browseMore() {
-    if (!next_ || browsing_) return;
-    BrowseRequest next = *next_;
+    if (nextOffset_ >= total_ || browsing_) return;
+    BrowseRequest next = shown_;
     next.token = ++browseToken_; // shown_ keeps the first page's token, which marks this one as a continuation.
+    next.offset = static_cast<uint32_t>(nextOffset_);
+    nextOffset_ += ws::Engine::kPageSize;
     browsing_ = true;
     onWorker([next](LibraryWorker& w) { w.browse(next); });
 }
@@ -597,8 +632,6 @@ void MainWindow::triggerSearch() {
     request.text = searchEdit_->text();
     request.folderId = selectedFolderId_;
     // Typing leaves the favourites list and searches everything.
-    if (selectedFolderId_ >= 0) request.folders = {selectedFolderId_};
-    else for (const auto& library : std::as_const(libraries_)) request.folders.append(library.id);
     if (favouritesFilter_ && request.text.trimmed().isEmpty()) request.kind = BrowseRequest::Kind::Favourites;
     browse(request);
 }
@@ -636,10 +669,8 @@ void MainWindow::openSelectsDialog() {
         onWorker([=](LibraryWorker& w) { w.renameSelects(kind, from, to); });
         const auto browsed = kind == WS_SELECTS_TAG ? BrowseRequest::Kind::Tag : BrowseRequest::Kind::Collection;
         if (shown_.kind == browsed && shown_.text == from) {
-            BrowseRequest renamed;
-            renamed.kind = browsed;
+            BrowseRequest renamed = shown_;
             renamed.text = to;
-            renamed.folderId = shown_.folderId;
             browse(renamed);
         }
     });

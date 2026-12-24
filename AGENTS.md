@@ -23,7 +23,8 @@ user workflows. Check [CHANGELOG.md](CHANGELOG.md) for recent behavior changes.
   and waveform/audio processing. `core/include/wavesearch.h` is the frontend C
   API; `core/build.zig` defines the build and tests. `db.zig` owns the catalog
   connection and queries, `db_migrations.zig` schema creation, migrations and
-  restore validation, and `index_stage.zig` scan staging and publication;
+  restore validation, `index_stage.zig` scan staging and publication, and
+  `search_page.zig` sorted result pages beyond `search.zig`'s ranked list;
   `catalog_*.zig` hold waveform, embedding, fingerprint and backup storage.
   Tests live in `tests_*.zig` by domain, with shared fixtures in
   `test_support.zig`.
@@ -154,7 +155,8 @@ If the installed `zig` differs from `.zig-version`, `scripts/setup-ci-zig.sh`
 fetches the checksum-verified pin when `RUNNER_TEMP`, `GITHUB_PATH` and
 `GITHUB_ENV` point into a scratch directory; pass its `zig` as `ZIG=`.
 
-- Core changes: `make check-core`. Changes to platform code also need native
+- Core changes: `make check-core`. While iterating, run one test with
+  `zig build test -Doptimize=safe "-Dtest-filter=<name>"` in `core/`. Changes to platform code also need native
   execution on the affected OS; `make check-linux` compiles the Linux library
   and core check executables without running them.
 - Swift changes: `make macos`, plus the relevant existing lifecycle, refinement,

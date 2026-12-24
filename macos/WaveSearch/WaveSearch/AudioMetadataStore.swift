@@ -102,6 +102,11 @@ final class AudioMetadataStore {
         signatures[file.path]?.contentHash == file.contentHash ? values[file.path] : nil
     }
 
+    func modified(_ file: SoundFile) -> Date? {
+        guard let signature = signatures[file.path], signature.contentHash == file.contentHash else { return nil }
+        return Date(timeIntervalSince1970: Double(signature.modificationNanoseconds) / 1_000_000_000)
+    }
+
     /// Inspects `file` in the background, independent of any view.
     func load(_ file: SoundFile) {
         Task { await inspect(file) }

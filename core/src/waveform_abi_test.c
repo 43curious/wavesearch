@@ -8,6 +8,7 @@
 #include <windows.h>
 #endif
 
+#define WS_ALLOW_SUPERSEDED // Superseded calls must keep working too.
 #include "wavesearch.h"
 #include <stddef.h>
 #include <stdint.h>

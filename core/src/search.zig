@@ -289,6 +289,11 @@ pub fn buildQuery(input: []const u8) QueryBuf {
     return buildFtsQuery(input, true);
 }
 
+/// The words themselves, without their synonyms.
+pub fn buildLiteralQuery(input: []const u8) QueryBuf {
+    return buildFtsQuery(input, false);
+}
+
 fn buildFtsQuery(input: []const u8, expand_synonyms: bool) QueryBuf {
     var q = QueryBuf{};
     var token: [96]u8 = undefined;
@@ -869,39 +874,47 @@ pub fn searchWithEmbedding(
     out: [*]types.WSResult,
     max: usize,
 ) !usize {
+    const rows = try hybridRows(allocator, query, query_embedding, folder_id, max);
+    defer allocator.free(rows);
+    return copyResults(rows, out, max);
+}
+
+/// The best-ranked matches: a bounded list that `search_page.zig` continues.
+pub fn rankedRows(allocator: std.mem.Allocator, query: []const u8, query_embedding: ?[]const f32, folder_id: ?i32) ![]db.Candidate {
+    const embedding = query_embedding orelse return lexicalRows(allocator, query, folder_id, MAX_CANDIDATES);
+    return hybridRows(allocator, query, embedding, folder_id, 2 * MAX_CANDIDATES);
+}
+
+fn hybridRows(allocator: std.mem.Allocator, query: []const u8, query_embedding: []const f32, folder_id: ?i32, max: usize) ![]db.Candidate {
     var attempt: usize = 1;
     while (true) : (attempt += 1) {
-        return searchWithEmbeddingOnce(allocator, query, query_embedding, folder_id, out, max) catch |err| {
+        return hybridRowsOnce(allocator, query, query_embedding, folder_id, max) catch |err| {
             if (err == error.StaleSemanticSnapshot and attempt < HYBRID_ATTEMPTS) continue;
             return err;
         };
     }
 }
 
-fn searchWithEmbeddingOnce(
-    allocator: std.mem.Allocator,
-    query: []const u8,
-    query_embedding: []const f32,
-    folder_id: ?i32,
-    out: [*]types.WSResult,
-    max: usize,
-) !usize {
+fn hybridRowsOnce(allocator: std.mem.Allocator, query: []const u8, query_embedding: []const f32, folder_id: ?i32, max: usize) ![]db.Candidate {
     try query_cancel.check();
     try vector.validateNormalized(query_embedding);
-    if (max == 0) return 0;
     const parsed = parseSearchQuery(query);
-    if (parsed.impossible) return 0;
+    if (max == 0 or parsed.impossible) return allocator.alloc(db.Candidate, 0);
     const raw_text = parsed.text.slice();
     // A vector is meaningful only for a text-bearing query. Duration-only
     // calls retain the established lexical listing behavior.
-    if (raw_text.len == 0) return search(allocator, query, folder_id, out, max);
+    if (raw_text.len == 0) return lexicalRows(allocator, query, folder_id, max);
 
     const candidate_limit = @min(MAX_CANDIDATES, @max(max * 4, @as(usize, 32)));
     const lexical_revision = try db.catalogRevision();
     const lexical = try lexicalRows(allocator, query, folder_id, candidate_limit);
-    defer allocator.free(lexical);
+    var returned = false;
+    defer if (!returned) allocator.free(lexical);
     const maybe_retrieval = try semantic.topK(allocator, query_embedding, parsed.toFilter(folder_id), candidate_limit);
-    const retrieval = maybe_retrieval orelse return copyResults(lexical, out, max);
+    const retrieval = maybe_retrieval orelse {
+        returned = true;
+        return allocator.realloc(lexical, @min(max, lexical.len));
+    };
     defer allocator.free(retrieval.matches);
 
     const semantic_ids = try allocator.alloc(i32, retrieval.matches.len);
@@ -970,8 +983,9 @@ fn searchWithEmbeddingOnce(
     std.mem.sort(Fused, fused.items, candidates.items, fusedLessThan);
     try diversifyByAcousticFamily(allocator, Fused, fused.items, candidates.items);
     const count = @min(max, fused.items.len);
-    for (fused.items[0..count], 0..) |item, i| copyResult(&candidates.items[item.candidate_index], &out[i]);
-    return count;
+    const rows = try allocator.alloc(db.Candidate, count);
+    for (fused.items[0..count], rows) |item, *row| row.* = candidates.items[item.candidate_index];
+    return rows;
 }
 
 fn reciprocalRank(zero_based_rank: usize) u64 {

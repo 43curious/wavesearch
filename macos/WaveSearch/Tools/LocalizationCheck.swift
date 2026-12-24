@@ -24,7 +24,6 @@ struct LocalizationCheck {
             (.files, spanish ? "1 archivo" : "1 file", spanish ? "2 archivos" : "2 files"),
             (.filesDiscovered, spanish ? "1 archivo encontrado" : "1 file discovered", spanish ? "2 archivos encontrados" : "2 files discovered"),
             (.sounds, spanish ? "1 sonido" : "1 sound", spanish ? "2 sonidos" : "2 sounds"),
-            (.soundsLoaded, spanish ? "Se ha cargado 1 sonido" : "1 sound loaded", spanish ? "Se han cargado 2 sonidos" : "2 sounds loaded"),
             (.matches, spanish ? "1 coincidencia" : "1 match", spanish ? "2 coincidencias" : "2 matches"),
             (.channels, spanish ? "1 canal" : "1 channel", spanish ? "2 canales" : "2 channels"),
         ]

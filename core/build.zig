@@ -146,7 +146,9 @@ pub fn build(b: *std.Build) void {
         .error_tracing = true, // Failures in safe builds name the error and line.
     });
     configureModule(b, test_mod);
-    const tests = b.addTest(.{ .root_module = test_mod });
+    const filter = b.option([]const u8, "test-filter", "Only run Zig tests whose name contains this text");
+    // The first test imports the files that contain the others.
+    const tests = b.addTest(.{ .root_module = test_mod, .filters = if (filter) |text| &.{ "module tests are included", text } else &.{} });
     const run_tests = b.addRunArtifact(tests);
     const test_step = b.step("test", "Run native Zig tests with vendored SQLite");
     test_step.dependOn(&run_tests.step);

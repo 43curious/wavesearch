@@ -1,6 +1,7 @@
 const std = @import("std");
 const db = @import("db.zig");
 const search = @import("search.zig");
+const search_page = @import("search_page.zig");
 const types = @import("types.zig");
 const vector = @import("vector.zig");
 const clap_provider = @import("clap_provider.zig");
@@ -29,6 +30,7 @@ pub const WSExampleResult = types.WSExampleResult;
 pub const WSOperationStatus = types.WSOperationStatus;
 pub const WSIntegrityReport = types.WSIntegrityReport;
 pub const WSScanIssue = types.WSScanIssue;
+pub const WSSearchPage = types.WSSearchPage;
 pub const WSWaveformWorkClaim = types.WSWaveformWorkClaim;
 pub const WSHostAudioItem = types.WSHostAudioItem;
 pub const WSWaveformCacheStatus = types.WSWaveformCacheStatus;
@@ -50,7 +52,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -580,6 +582,51 @@ fn queryResult(result: c_int) c_int {
 // The handle remains sticky across the lexical and hybrid stages.
 pub export fn ws_search_v2(request: ?*query_cancel.Request, query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int, flags: u32) c_int {
     return withQuery(request, searchV2, .{ query, folder_id, out, max_results, flags });
+}
+
+pub export fn ws_search_page_v1(request: ?*query_cancel.Request, query: ?[*:0]const u8, options: ?*WSSearchPage, out: ?[*]WSResult, max_results: c_int) c_int {
+    return withQuery(request, searchPage, .{ query, options, out, max_results });
+}
+
+fn searchPage(query: ?[*:0]const u8, options: ?*WSSearchPage, out: ?[*]WSResult, max_results: c_int) c_int {
+    const page = validateOutStruct(WSSearchPage, options, "NullSearchPage", "SearchPageTooSmall") orelse return -1;
+    const text = std.mem.span(query orelse return fail("NullQuery"));
+    const rows = out orelse return fail("NullResults");
+    const scope = std.enums.fromInt(search_page.Scope, page.scope) orelse return fail("InvalidSearchPage");
+    const sort = std.enums.fromInt(search_page.Sort, page.sort) orelse return fail("InvalidSearchPage");
+    if (page.version != 1 or page.folder_id < -1 or page.flags > 1 or page.descending > 1 or max_results < 1 or max_results > 1000) return fail("InvalidSearchPage");
+    if (text.len > 4096) return failErr(error.QueryTooLong);
+
+    var embedding: [512]f32 = undefined;
+    var has_embedding = false;
+    if (page.flags == 0 and scope == .search and clap_provider.canSearch()) {
+        const parsed = search.parseSearchQuery(text);
+        if (!parsed.impossible and !parsed.text.isEmpty()) {
+            // As in ws_search_v2, a provider failure leaves lexical results.
+            if (clap_provider.embedText(parsed.text.slice(), &embedding)) has_embedding = true else |err| setLastError(err);
+            if (query_cancel.isCancelled()) return queryResult(-1);
+        }
+    }
+    var wanted: search_page.Request = .{
+        .scope = scope,
+        .folder_id = folderFilter(page.folder_id),
+        .sort = sort,
+        .descending = page.descending == 1,
+        .offset = page.offset,
+        .limit = @intCast(max_results),
+        .embedding = if (has_embedding) &embedding else null,
+    };
+    const found = search_page.page(allocator, text, wanted) catch |err| retry: {
+        if (!has_embedding or err == error.Cancelled) return failErr(err);
+        setLastError(err);
+        wanted.embedding = null;
+        break :retry search_page.page(allocator, text, wanted) catch |lexical| return failErr(lexical);
+    };
+    defer allocator.free(found.rows);
+    for (found.rows, 0..) |*row, i| search.copyResult(row, &rows[i]);
+    page.total = @intCast(found.total);
+    page.approximate = @intFromBool(found.approximate);
+    return @intCast(found.rows.len);
 }
 
 fn searchV2(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int, flags: u32) c_int {

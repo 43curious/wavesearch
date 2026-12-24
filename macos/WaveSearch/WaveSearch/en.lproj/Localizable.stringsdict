@@ -82,21 +82,5 @@
 			<string>%2$@ sounds</string>
 		</dict>
 	</dict>
-	<key>count.soundsLoaded</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%#@count@</string>
-		<key>count</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>lld</string>
-			<key>one</key>
-			<string>%2$@ sound loaded</string>
-			<key>other</key>
-			<string>%2$@ sounds loaded</string>
-		</dict>
-	</dict>
 </dict>
 </plist>

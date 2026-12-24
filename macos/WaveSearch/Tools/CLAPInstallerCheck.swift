@@ -261,7 +261,11 @@ struct CLAPInstallerCheck {
             var result = WSResult()
             let request = ws_query_create()
             defer { ws_query_destroy(request) }
-            precondition(ws_search_v2(request, "door", -1, &result, 1, UInt32(WS_SEARCH_HYBRID)) == 1)
+            var page = WSSearchPage()
+            page.struct_size = UInt32(MemoryLayout<WSSearchPage>.size)
+            page.version = UInt32(WS_SEARCH_PAGE_VERSION)
+            page.folder_id = -1
+            precondition(ws_search_page_v1(request, "door", &page, &result, 1) == 1)
         }.value
     }
 }

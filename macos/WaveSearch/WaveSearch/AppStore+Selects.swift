@@ -122,7 +122,7 @@ extension AppStore {
         exampleSource = nil
         selectsFilter = SelectsFilter(kind: kind, name: name)
         lastSearchRequest = ""
-        submitSearch(.selects(kind: kind, name: name, afterID: 0))
+        submitSearch(.selects(kind: kind, name: name))
     }
 
     func exportSelects() {

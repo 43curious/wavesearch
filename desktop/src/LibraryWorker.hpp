@@ -13,17 +13,17 @@
 
 namespace ws::ui {
 
-/// What the results list shows. A continuation starts after the last row reached.
+/// What the results list shows, from `offset` on.
 struct BrowseRequest {
     enum class Kind { Search, Favourites, Tag, Collection, Similar };
     quint64 token = 0;
     Kind kind = Kind::Search;
     QString text; // The query, or a tag or collection name.
     int folderId = -1;
-    QList<int> folders; // Without a query: the libraries still to list, in order.
     int similarTo = 0; // File ID for Similar.
-    QString afterName;
-    int afterId = 0;
+    uint32_t sort = WS_SORT_RELEVANCE; // Not for Similar.
+    bool descending = false;
+    uint32_t offset = 0;
 };
 
 /// Owns the libwavesearch Engine on a dedicated worker QThread so blocking
@@ -60,8 +60,7 @@ signals:
     void catalogOpened(bool ok, const QString& error);
     void folderIndexed(int folderId, int fileCount, const QString& error, ws::ScanIssues skipped);
     void folderRemoved(int folderId, const QString& error);
-    /// `next` continues the list when `hasMore`.
-    void browseFinished(quint64 token, std::vector<ws::SoundFile> files, bool hasMore, ws::ui::BrowseRequest next, const QString& error);
+    void browseFinished(quint64 token, ws::SearchPage page);
     void categoriesLoaded(std::vector<ws::CategoryFacet> facets);
     void metadataLoaded(int fileId, ws::FileMetadata metadata);
     void selectsLoaded(ws::ui::Selects selects);
@@ -69,9 +68,7 @@ signals:
     void operationNotice(const QString& message, bool isError);
 
 private:
-    /// Advances `request` past the returned page.
-    ws::SearchPage page(ws::QueryHandle& query, BrowseRequest& request);
-    ws::SearchPage listLibraries(ws::QueryHandle& query, BrowseRequest& request);
+    ws::SearchPage page(ws::QueryHandle& query, const BrowseRequest& request);
     void finishEdit(bool ok, const std::string& error, const QString& notice = {});
 
     ws::Engine engine_;
