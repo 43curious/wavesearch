@@ -167,6 +167,8 @@ void MainWindow::connectWorker() {
         if (isError) QMessageBox::warning(selectsDialog_ ? static_cast<QWidget*>(selectsDialog_) : this, tr("WaveSearch"), message);
     });
     connect(worker_, &LibraryWorker::backupRestored, this, [this] {
+        centralWidget()->setEnabled(true);
+        menuBar()->setEnabled(true);
         refinement_->restart();
         for (const auto& library : std::as_const(libraries_)) monitor_->requestFullScan(library.id); // Reconcile with today's files.
         triggerSearch();
@@ -737,7 +739,9 @@ void MainWindow::revealSelectedFile() const {
 }
 
 void MainWindow::restoreBackup(const QString& source) {
-    // Restoring replaces the catalog, so nothing else may be using it.
+    // Restoring replaces the catalog, so nothing else may use it until backupRestored.
+    centralWidget()->setEnabled(false);
+    menuBar()->setEnabled(false);
     player_->clear();
     player_->stopAnalysis();
     selectedFile_.reset();

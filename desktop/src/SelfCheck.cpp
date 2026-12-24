@@ -177,8 +177,10 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         window.onWorker([id = rain.fileId](LibraryWorker& w) { w.editTag(id, QStringLiteral("keeper"), false); });
         check(waitFor([&] { return !window.selects_.tags.contains(QStringLiteral("keeper")); }, 5'000), "tag removed", status());
         window.restoreBackup(backup);
+        check(!window.centralWidget()->isEnabled(), "window waits for the restore");
         check(waitFor([&] { return window.selects_.tags.contains(QStringLiteral("keeper")); }), "backup restores annotations", status());
         check(waitFor([&] { return window.scansRunning_ == 0 && settled() && model.rowCount() > 0; }), "restored catalog browses", status());
+        check(window.centralWidget()->isEnabled(), "window works after the restore");
         window.close();
     }
     {
