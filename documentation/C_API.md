@@ -89,6 +89,8 @@ host-rendered PCM as a WAV with its source's metadata. `ws_metadata_read_v1`,
 [metadata editing](AUDIO_METADATA.md#editing-metadata).
 `ws_shared_tags_sync_v1` (`WS_CAP_SHARED_TAGS`) merges tags through a library's
 folder; see [shared tags](PORTABLE_SELECTS.md#shared-tags).
+`ws_channel_names_v1` (`WS_CAP_CHANNEL_NAMES`) names the channels of a WAV for
+[single-channel preview](WAVEFORM_AND_AUDIO_PREVIEW.md#one-channel-alone).
 
 ### Changes in ABI 2
 

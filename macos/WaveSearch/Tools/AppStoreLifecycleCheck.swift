@@ -420,7 +420,7 @@ struct AppStoreLifecycleCheck {
 
     private static func playbackPreparationIsBoundedAndDrained() async {
         let first = Gate(), newest = Gate(), events = Events()
-        let player = PlayerController(prepare: { url in
+        let player = PlayerController(prepare: { url, _ in
             events.add(url.lastPathComponent)
             if url.lastPathComponent == "A" { first.block() } else { newest.block() }
             precondition(Task.isCancelled, "Stop/replacement must reach detached playback preparation")
@@ -495,7 +495,7 @@ struct AppStoreLifecycleCheck {
         }.value
         let first = Gate(), latest = Gate(), paused = Gate(), automatic = Gate(), events = Events()
         let clock = PreviewTestClock()
-        let player = PlayerController(preferences: prefs, prepare: { url in
+        let player = PlayerController(preferences: prefs, prepare: { url, channel in
             let name = url.deletingPathExtension().lastPathComponent
             events.add(name)
             // Return a prepared transport after cancellation to exercise stale delivery.
@@ -506,9 +506,10 @@ struct AppStoreLifecycleCheck {
                 if name == "F" { automatic.block() }
             }
             if !native {
-                return PreparedPreviewPlayer(PreviewTestPlayback(name: name, clock: clock, acceptsPlayback: name != "E"))
+                return PreparedPreviewPlayer(PreviewTestPlayback(name: name, clock: clock, acceptsPlayback: name != "E", soloChannel: channel),
+                                             channelNames: name == "C" ? ["Boom", "", "Lav 1"] : [])
             }
-            guard let audio = try? PitchedPreviewPlayback(url: url) else { return nil }
+            guard let audio = try? PitchedPreviewPlayback(url: url, channel: channel) else { return nil }
             return PreparedPreviewPlayer(audio)
         })
         func file(_ name: String, id: Int = 1) -> SoundFile {
@@ -583,8 +584,26 @@ struct AppStoreLifecycleCheck {
         try await advance(0.65)
         precondition(player.isPlaying && player.progress < 1, "Whole-file looping stopped at EOF")
         player.setLoops(false)
+        if !native {
+            // A channel takes over where the sound was, and playback goes on.
+            player.setSoloChannel(7)
+            precondition(player.soloChannel == nil, "A missing channel was accepted")
+            player.setSelection(0.2...0.9)
+            player.playFromSelectionStart()
+            try await advance(0.1)
+            let starts = clock.playedNames.count
+            player.setSoloChannel(2)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            while clock.playedNames.count == starts && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
+            precondition(player.isPlaying && player.soloChannel == 2 && abs(player.progress - 0.4) < 0.001 && player.selection == 0.2...0.9,
+                         "Solo lost the position at double rate: \(player.progress)")
+            player.setSoloChannel(0)
+            precondition(player.isPlaying && player.soloChannel == 0 && clock.playedNames.count == starts + 1, "Another channel needs no new player")
+            player.setSelection(nil)
+        }
         player.stopPlayback()
         player.load(file("D"), autoplay: true)
+        precondition(player.soloChannel == nil && player.channelNames.isEmpty)
         await paused.entered.wait()
         precondition(player.selection == nil)
         player.stopPlayback()

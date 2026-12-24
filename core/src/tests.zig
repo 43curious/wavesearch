@@ -55,6 +55,7 @@ test "module tests are included" {
     _ = @import("tests_wav_export.zig");
     _ = @import("tests_file_edit.zig");
     _ = @import("tests_shared_tags.zig");
+    _ = @import("channel_names.zig");
     std.testing.refAllDecls(@import("shared_tags.zig"));
 }
 

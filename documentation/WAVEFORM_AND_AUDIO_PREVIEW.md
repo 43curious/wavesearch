@@ -109,7 +109,8 @@ Selected-range exports still use the exact frame-boundary rules below.
 AVAudioUnitTimePitch and a peak limiter; it does not retain full decoded PCM.
 Pitch, rate and looping are session settings. Mono/stereo sources supported by
 the native graph can use pitch. Multichannel sources and unavailable Audio Units
-retain AVAudioPlayer playback with the Pitch picker disabled. Changing pitch
+retain AVAudioPlayer playback with the Pitch picker disabled, unless
+[one channel](#one-channel-alone) plays alone. Changing pitch
 never changes source files, selected ranges, copied originals or PCM24 exports.
 Native pickers/buttons retain Tab/arrow/VoiceOver operation.
 
@@ -175,6 +176,28 @@ A first generated two-second stereo WAV request for its first second produced
 spectrum timing, not physical first-audio or cold/removable-drive latency. The
 older warm AVAudioPlayer timing below predates the pitch transport and is not
 acceptance for the new engine.
+
+### One channel alone
+
+**Channel** appears for sounds with two or more channels and plays one of them
+in mono, at its own level and with the whole file's loudness gain, so channels
+compare fairly. The position, range, rate and pitch stay. A new sound starts
+with all channels, because the same number is another microphone in another file.
+
+Names come from the core's `ws_channel_names_v1`: iXML `TRACK_LIST` names by
+interleave index, then the speakers of the WAVE channel mask, otherwise a
+number. Formats other than WAV show numbers.
+
+- macOS streams the file through a matrix mixer ahead of the pitch unit, so solo
+  also gives multichannel sounds a working **Pitch**. Starting solo prepares a
+  second player while the first keeps playing; changing between channels then
+  only moves the mixer's crosspoint.
+- Linux and Windows play a rendered copy, as they do for pitch. Sounds longer
+  than about 11 minutes at 48 kHz return to all channels with a message.
+
+**Export…** writes the channel that is playing as a mono WAV, without the
+source's track list. Editor imports, drags and the waveform always use every
+channel of the file.
 
 ### Seeking
 

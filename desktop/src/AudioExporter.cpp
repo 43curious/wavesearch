@@ -83,7 +83,19 @@ RenderResult renderAudio(const RenderJob& job, const RenderSettings& settings, c
     QString problem;
     qint64 position = 0;
     bool complete = false;
-    const auto decoded = decodePcm(job.source, [&](const float* samples, qint64 frames, const PcmInfo& info) {
+    std::vector<float> single;
+    auto decoded = decodePcm(job.source, [&](const float* samples, qint64 frames, const PcmInfo& source) {
+        PcmInfo info = source;
+        if (settings.channel >= info.channels) {
+            problem = text("The sound does not have this channel");
+            return false;
+        }
+        if (settings.channel >= 0) {
+            single.resize(static_cast<size_t>(frames));
+            for (size_t frame = 0; frame < single.size(); ++frame) single[frame] = samples[frame * static_cast<size_t>(source.channels) + static_cast<size_t>(settings.channel)];
+            samples = single.data();
+            info.channels = 1;
+        }
         const auto first = std::llround(job.startSeconds * info.sampleRate);
         const auto last = job.endSeconds > 0 ? std::llround(job.endSeconds * info.sampleRate) : std::numeric_limits<qint64>::max();
         const qint64 from = std::clamp<qint64>(first - position, 0, frames), to = std::clamp<qint64>(last - position, 0, frames);
@@ -108,6 +120,7 @@ RenderResult renderAudio(const RenderJob& job, const RenderSettings& settings, c
     if (!problem.isEmpty()) return {{}, problem, 0};
     if (decoded.status == DecodeStatus::Failed) return {{}, decoded.error, 0};
     if (decoded.status == DecodeStatus::Cancelled && !complete) return {{}, text("Export canceled"), 0};
+    if (settings.channel >= 0) decoded.info.channels = 1;
     if (changesSound) {
         const auto rendered = changeSpeedAndPitch(range, decoded.info.channels, settings.speed, settings.semitones, cancelled);
         if (rendered.empty()) return {{}, cancelled() ? text("Export canceled") : text("The sound could not be rendered"), 0};

@@ -128,6 +128,7 @@ private:
     QPushButton* favouriteButton_ = nullptr;
     QPushButton* spectrogramButton_ = nullptr;
     QDoubleSpinBox* pitchBox_ = nullptr;
+    QComboBox* channelBox_ = nullptr; // Only for sounds with several.
     QPointer<SelectsDialog> selectsDialog_;
 
     QList<LibraryEntry> libraries_;

@@ -25,7 +25,8 @@ removes its sounds from the catalog. Libraries cannot overlap.
 
 Drag a result into an editor to import the original file. **Speed** keeps the
 pitch, and **Pitch** (±24 semitones) keeps the speed; sounds longer than about
-six minutes in stereo at 48 kHz play at their original pitch. **Tags…** edits the selected
+six minutes in stereo at 48 kHz play at their original pitch. **Channel** plays
+one channel of a sound alone. **Tags…** edits the selected
 sound's tags and collections, saves the preview range with a collection, and
 renames, browses, imports and exports all of them.
 

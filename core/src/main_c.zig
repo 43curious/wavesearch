@@ -23,6 +23,7 @@ pub const WSSelectsImportReport = types.WSSelectsImportReport;
 pub const WSSharedTagsReport = types.WSSharedTagsReport;
 const selects = @import("selects.zig");
 const shared_tags = @import("shared_tags.zig");
+const channel_names = @import("channel_names.zig");
 const timeline_script = @import("timeline_script.zig");
 const wav_export = @import("wav_export.zig");
 const wav_edit = @import("wav_edit.zig");
@@ -61,7 +62,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT | c.WS_CAP_WAV_EXPORT | c.WS_CAP_METADATA_EDIT | c.WS_CAP_SHARED_TAGS;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT | c.WS_CAP_WAV_EXPORT | c.WS_CAP_METADATA_EDIT | c.WS_CAP_SHARED_TAGS | c.WS_CAP_CHANNEL_NAMES;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -525,6 +526,10 @@ fn metadataRead(arena: std.mem.Allocator, path: ?[*:0]const u8) ![]const u8 {
     const fields = try wav_edit.read(arena, sync.blockingIo(), std.mem.span(path orelse return error.FileNotFound));
     return std.json.Stringify.valueAlloc(arena, fields, .{});
 }
+fn channelNames(arena: std.mem.Allocator, path: ?[*:0]const u8) ![]const u8 {
+    const names = try channel_names.read(arena, sync.blockingIo(), std.mem.span(path orelse return error.FileNotFound));
+    return std.json.Stringify.valueAlloc(arena, names, .{});
+}
 fn metadataUcsName(arena: std.mem.Allocator, path: ?[*:0]const u8, json: ?[*:0]const u8) ![]const u8 {
     const name = try wav_edit.ucsName(arena, std.mem.span(path orelse return error.FileNotFound), try metadataFields(arena, json));
     return name orelse error.IncompleteUCSName;
@@ -545,6 +550,9 @@ fn hostText(comptime body: anytype, args: anytype) ?[*:0]u8 {
 }
 pub export fn ws_metadata_read_v1(path: ?[*:0]const u8) ?[*:0]u8 {
     return hostText(metadataRead, .{path});
+}
+pub export fn ws_channel_names_v1(path: ?[*:0]const u8) ?[*:0]u8 {
+    return hostText(channelNames, .{path});
 }
 pub export fn ws_metadata_ucs_name_v1(path: ?[*:0]const u8, json: ?[*:0]const u8) ?[*:0]u8 {
     return hostText(metadataUcsName, .{ path, json });

@@ -94,11 +94,13 @@ struct ExportView: View {
     @AppStorage("ws_export_bits_v1") private var bits = 24
     @AppStorage("ws_export_sample_rate_v1") private var sampleRate = 0.0
     @State private var appliesPreview = true
+    @State private var exportsSolo = true
     @State private var folder = ExportPreferences().folder
 
     private var range: ClosedRange<Double>? {
         files.count == 1 && player.currentFile == files.first ? player.selection : nil
     }
+    private var solo: Int? { files.count == 1 && player.currentFile == files.first ? player.soloChannel : nil }
     private var isChanged: Bool { player.previewRate != .normal || player.pitchSemitones != 0 }
     private var summary: String {
         guard files.count == 1, let file = files.first else { return LocalizedText.count(files.count, .sounds) }
@@ -117,6 +119,9 @@ struct ExportView: View {
                         : Text("The preview plays at its original rate and pitch")
                 }
                 .disabled(!isChanged)
+                if let solo {
+                    Toggle("Only the channel playing (\(channelTitle(solo, in: player.channelNames)))", isOn: $exportsSolo)
+                }
                 fade("Fade in", $fadeIn)
                 fade("Fade out", $fadeOut)
                 Picker("Format", selection: $bits) {
@@ -144,7 +149,8 @@ struct ExportView: View {
                     let processed = appliesPreview && isChanged
                     exporter.export(files, range: range, settings: RenderSettings(
                         rate: processed ? player.previewRate.rawValue : 1, semitones: processed ? player.pitchSemitones : 0,
-                        fadeIn: fadeIn, fadeOut: fadeOut, sampleRate: sampleRate, bits: UInt32(bits)), to: folder)
+                        fadeIn: fadeIn, fadeOut: fadeOut, sampleRate: sampleRate, bits: UInt32(bits),
+                        channel: exportsSolo ? solo : nil), to: folder)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

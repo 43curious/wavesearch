@@ -1,8 +1,12 @@
 #include "PreviewPlayer.hpp"
 
+#include "CoreBridge.hpp"
+#include "CoreText.hpp"
 #include "PitchShift.hpp"
 
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QUrl>
 #include <QtEndian>
 #include <algorithm>
@@ -11,8 +15,8 @@
 namespace ws::ui {
 
 namespace {
-// 128 MiB of Float32: about six minutes of 48 kHz stereo.
-constexpr qsizetype kPitchSampleLimit = 32 * 1024 * 1024;
+// 128 MiB of Float32: about six minutes of 48 kHz stereo, or twice that of one channel.
+constexpr qsizetype kRenderSampleLimit = 32 * 1024 * 1024;
 
 QByteArray floatWav(const std::vector<float>& samples, const PcmInfo& info) {
     QByteArray wav;
@@ -40,6 +44,42 @@ QByteArray floatWav(const std::vector<float>& samples, const PcmInfo& info) {
         for (const float sample : samples) put(std::bit_cast<quint32>(sample), 4);
     }
     return wav;
+}
+
+/// WAV files name their channels; the decoder only counts them.
+QStringList channelNames(const QString& path, const PcmCancelled& cancelled) {
+    QStringList names;
+    if (const auto json = ws::Engine::channelNames(nativePath(path).toStdString()))
+        for (const auto& name : QJsonDocument::fromJson(QByteArray::fromStdString(*json)).array()) names.append(name.toString());
+    int channels = 0;
+    decodePcm(path, [&](const float*, qint64, const PcmInfo& info) { channels = info.channels; return false; }, cancelled);
+    if (names.size() != channels) names = QStringList(channels, QString());
+    return channels > 1 ? names : QStringList();
+}
+
+struct RenderedCopy {
+    QByteArray wav;
+    QString problem;
+};
+
+/// Keeps only `channel`, unless it is negative.
+RenderedCopy renderedCopy(const QString& path, int channel, double semitones, const PcmCancelled& cancelled) {
+    std::vector<float> samples;
+    bool fits = true;
+    auto decoded = decodePcm(path, [&](const float* input, qint64 frames, const PcmInfo& info) {
+        const auto count = static_cast<size_t>(frames), channels = static_cast<size_t>(info.channels);
+        fits = samples.size() + count * (channel < 0 ? channels : 1) <= static_cast<size_t>(kRenderSampleLimit);
+        if (!fits || channel >= info.channels) return false;
+        if (channel < 0) samples.insert(samples.end(), input, input + count * channels);
+        else for (size_t frame = 0; frame < count; ++frame) samples.push_back(input[frame * channels + static_cast<size_t>(channel)]);
+        return true;
+    }, cancelled);
+    if (decoded.status == DecodeStatus::Failed) return {{}, decoded.error};
+    if (!fits) return {{}, PreviewPlayer::tr("This sound is too long to change its pitch or play one channel.")};
+    if (decoded.status != DecodeStatus::Ok || samples.empty()) return {};
+    if (channel >= 0) decoded.info.channels = 1;
+    if (semitones != 0.0) samples = ws::shiftPitch(samples, decoded.info.channels, semitones, cancelled);
+    return {samples.empty() ? QByteArray() : floatWav(samples, decoded.info), {}};
 }
 } // namespace
 
@@ -85,7 +125,7 @@ void PreviewPlayer::cancel(Token& token) {
 
 void PreviewPlayer::stopAnalysis() {
     cancel(fileToken_);
-    cancel(pitchToken_);
+    cancel(renderToken_);
     analysis_.drain();
     rendering_.drain();
     setAnalyzing(false);
@@ -99,7 +139,7 @@ void PreviewPlayer::setAnalyzing(bool analyzing) {
 
 void PreviewPlayer::clear() {
     cancel(fileToken_);
-    cancel(pitchToken_);
+    cancel(renderToken_);
     setAnalyzing(false);
     playWhenLoaded_ = false;
     resumeAtMs_ = 0;
@@ -107,9 +147,11 @@ void PreviewPlayer::clear() {
     currentPath_.clear();
     selection_.reset();
     hasSpectrogram_ = false;
+    channel_ = -1;
+    emit channelsChanged({});
     player_.stop();
     player_.setSource({});
-    shifted_.reset();
+    rendered_.reset();
     emit waveformChanged(nullptr);
     emit spectrogramChanged({});
     emit playheadChanged(0.0, 0, 0);
@@ -129,8 +171,7 @@ void PreviewPlayer::load(int fileId, const QString& filePath, bool autoplay) {
     currentPath_ = filePath;
     playWhenLoaded_ = autoplay;
     fileToken_ = std::make_shared<std::atomic<bool>>(false);
-    if (semitones_ == 0.0) useSource({});
-    else renderPitch();
+    updateSource();
 
     setAnalyzing(true);
     analysis_.post([this, fileId, filePath, token = fileToken_] {
@@ -143,6 +184,10 @@ void PreviewPlayer::load(int fileId, const QString& filePath, bool autoplay) {
             });
         };
         if (*token) return;
+        const QStringList names = channelNames(filePath, [&] { return token->load(); });
+        QMetaObject::invokeMethod(this, [this, token, names] {
+            if (!*token) emit channelsChanged(names);
+        });
         if (auto detailed = cachedWaveform(fileId, true)) return publish(detailed, true, {});
         if (auto preview = cachedWaveform(fileId, false)) publish(preview, false, {});
         const auto outcome = analyzeWaveform(fileId, filePath, true, [&] { return token->load(); });
@@ -171,49 +216,56 @@ void PreviewPlayer::setPitch(double semitones) {
     semitones = std::clamp(semitones, -24.0, 24.0);
     if (semitones == semitones_) return;
     semitones_ = semitones;
-    if (currentPath_.isEmpty()) return;
-    cancel(pitchToken_);
-    if (semitones_ == 0.0) useSource({});
-    else renderPitch();
+    updateSource();
 }
 
-void PreviewPlayer::renderPitch() {
-    cancel(pitchToken_);
-    pitchToken_ = std::make_shared<std::atomic<bool>>(false);
-    rendering_.post([this, path = currentPath_, semitones = semitones_, token = pitchToken_] {
+void PreviewPlayer::setSoloChannel(int channel) {
+    channel = std::max(channel, -1);
+    if (channel == channel_ || currentPath_.isEmpty()) return;
+    channel_ = channel;
+    emit soloChannelChanged(channel_);
+    updateSource();
+}
+
+void PreviewPlayer::updateSource() {
+    if (currentPath_.isEmpty()) return;
+    cancel(renderToken_);
+    if (semitones_ == 0.0 && channel_ < 0) useSource({});
+    else renderCopy();
+}
+
+void PreviewPlayer::renderCopy() {
+    cancel(renderToken_);
+    renderToken_ = std::make_shared<std::atomic<bool>>(false);
+    rendering_.post([this, path = currentPath_, channel = channel_, semitones = semitones_, token = renderToken_] {
         const auto cancelled = [&] { return token->load(); };
         if (cancelled()) return;
-        PcmClip clip;
-        const DecodeResult decoded = clip.open(path, cancelled, kPitchSampleLimit);
-        QByteArray wav;
-        QString problem;
-        if (decoded.status == DecodeStatus::Failed) problem = decoded.error;
-        else if (clip.samples().empty()) problem = tr("This sound is too long to change its pitch.");
-        else {
-            const auto shifted = ws::shiftPitch(clip.samples(), clip.info().channels, semitones, cancelled);
-            if (!shifted.empty()) wav = floatWav(shifted, clip.info());
-        }
-        QMetaObject::invokeMethod(this, [this, token, wav, problem] {
+        const RenderedCopy copy = renderedCopy(path, channel, semitones, cancelled);
+        QMetaObject::invokeMethod(this, [this, token, copy] {
             if (*token) return;
-            if (!problem.isEmpty()) emit failed(problem);
-            useSource(wav); // Falls back to the original pitch.
+            if (!copy.problem.isEmpty()) emit failed(copy.problem);
+            if (copy.wav.isEmpty() && channel_ >= 0) {
+                channel_ = -1;
+                emit soloChannelChanged(channel_);
+            }
+            useSource(copy.wav); // Falls back to the original sound.
         });
     });
 }
 
 void PreviewPlayer::useSource(QByteArray wav) {
-    if (player_.source().isValid() || shifted_) {
+    if (player_.source().isValid() || rendered_) {
         playWhenLoaded_ = playWhenLoaded_ || player_.isPlaying();
         resumeAtMs_ = player_.position();
     }
-    auto previous = std::move(shifted_); // The player may read it until the switch.
+    auto previous = std::move(rendered_); // The player may read it until the switch.
     if (wav.isEmpty()) {
         player_.setSource(QUrl::fromLocalFile(currentPath_));
     } else {
-        shifted_ = std::make_unique<QBuffer>();
-        shifted_->setData(wav);
-        shifted_->open(QIODevice::ReadOnly);
-        player_.setSourceDevice(shifted_.get(), QUrl(QStringLiteral("shifted.wav")));
+        rendered_ = std::make_unique<QBuffer>();
+        rendered_->setData(wav);
+        rendered_->open(QIODevice::ReadOnly);
+        player_.setSourceDevice(rendered_.get(), QUrl(QStringLiteral("rendered.wav")));
     }
 }
 

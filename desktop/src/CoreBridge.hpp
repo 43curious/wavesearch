@@ -148,6 +148,8 @@ public:
     static std::optional<std::string> readMetadata(const std::string& path, std::string* errorOut = nullptr);
     /// The Universal Category System name those fields give a file.
     static std::optional<std::string> ucsName(const std::string& path, const std::string& json);
+    /// A JSON array with one name for each channel of a WAV; empty for other formats.
+    static std::optional<std::string> channelNames(const std::string& path);
     /// Merges tags with everyone who shares the library folder. Returns how many changed here.
     std::optional<uint32_t> syncSharedTags(int folderId, const std::string& path, std::string* errorOut = nullptr);
     bool editMetadata(int fileId, const std::string& json, bool renameToUcs, std::string* errorOut = nullptr);

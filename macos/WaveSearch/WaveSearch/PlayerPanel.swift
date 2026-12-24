@@ -206,6 +206,20 @@ struct PlayerPanel: View {
                     .disabled(!isCurrent || !player.pitchAvailable)
                     .help("Preview pitch in semitones; rate and exports stay independent. Unavailable for unsupported playback formats.")
                 }
+                if isCurrent, player.channelNames.count > 1 {
+                    GridRow {
+                        Text("Channel").foregroundStyle(.secondary)
+                        Picker("Channel", selection: Binding(get: { player.soloChannel }, set: { player.setSoloChannel($0) })) {
+                            Text("All").tag(Int?.none)
+                            Divider()
+                            ForEach(player.channelNames.indices, id: \.self) { channel in
+                                Text(verbatim: channelTitle(channel, in: player.channelNames)).tag(Int?.some(channel))
+                            }
+                        }
+                        .labelsHidden()
+                        .help("Listen to one channel alone, such as a single microphone")
+                    }
+                }
             }
 
             Divider()
@@ -327,6 +341,7 @@ private struct PreviewTimeline: View {
         VStack(spacing: 6) {
             WaveformView(
                 data: isCurrent ? player.waveformData : nil,
+                isAnalyzing: !isCurrent || player.isAnalyzingWaveform,
                 position: position,
                 onSeek: { fraction in
                     player.seek(to: fraction)

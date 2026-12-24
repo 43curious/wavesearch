@@ -14,6 +14,9 @@ nonisolated protocol PreviewPlayback: AnyObject {
     var supportsPitch: Bool { get }
     var numberOfLoops: Int { get set }
     var volume: Float { get set }
+    var channelCount: Int { get }
+    /// The channel playing alone. Players without a matrix ignore changes.
+    var soloChannel: Int? { get set }
     func play() -> Bool
     func pause()
     func stop()
@@ -25,6 +28,8 @@ nonisolated protocol PreviewPlayback: AnyObject {
 extension AVAudioPlayer: nonisolated PreviewPlayback {
     nonisolated var pitch: Float { get { 0 } set {} }
     nonisolated var supportsPitch: Bool { false }
+    nonisolated var channelCount: Int { numberOfChannels }
+    nonisolated var soloChannel: Int? { get { nil } set {} }
 }
 
 /// One-way handoff: preparation owns the player off-main until this wrapper is
@@ -32,9 +37,12 @@ extension AVAudioPlayer: nonisolated PreviewPlayback {
 /// survive preparation, and the non-Sendable transport never escapes otherwise.
 nonisolated final class PreparedPreviewPlayer: @unchecked Sendable {
     private var player: (any PreviewPlayback)?
+    /// Empty for mono sounds.
+    let channelNames: [String]
 
-    init(_ player: any PreviewPlayback) {
+    init(_ player: any PreviewPlayback, channelNames: [String] = []) {
         self.player = player
+        self.channelNames = channelNames
     }
 
     @MainActor
@@ -75,13 +83,20 @@ final class PlayerController: ObservableObject {
     @Published private(set) var previewRate: PreviewRate = .normal
     @Published private(set) var pitchSemitones = 0
     @Published private(set) var pitchAvailable = false
+    /// One for each channel of a sound that has several; the name can be empty.
+    @Published private(set) var channelNames: [String] = []
+    @Published private(set) var soloChannel: Int?
     let spectrogram = SpectrogramController()
     @Published private(set) var autoplayOnSelect: Bool
 
     private var player: (any PreviewPlayback)?
     private var timer: Timer?
     private var shuttleTimer: Timer?
-    private let preparationWorker: LatestRequestWorker<URL, PreparedPreviewPlayer?>
+    private let preparationWorker: LatestRequestWorker<Source, PreparedPreviewPlayer?>
+    private struct Source: Sendable {
+        let url: URL
+        let channel: Int?
+    }
     private var isSuspended = false
     private enum PlaybackIntent { case none, onSelection, play }
     private var playbackIntent: PlaybackIntent = .none
@@ -91,12 +106,12 @@ final class PlayerController: ObservableObject {
     private let preferences: UserDefaults
     static let autoplayKey = "ws_preview_autoplay_v1"
 
-    init(preferences: UserDefaults = .standard, prepare: @escaping @Sendable (URL) -> PreparedPreviewPlayer? = { url in
+    init(preferences: UserDefaults = .standard, prepare: @escaping @Sendable (URL, Int?) -> PreparedPreviewPlayer? = { url, channel in
         guard !Task.isCancelled else { return nil }
         // Preserve native multichannel/codec playback when the pitch graph
         // cannot represent this source. The interface disables pitch explicitly.
         let player: any PreviewPlayback
-        if let pitched = try? PitchedPreviewPlayback(url: url) { player = pitched }
+        if let pitched = try? PitchedPreviewPlayback(url: url, channel: channel) { player = pitched }
         else if let plain = try? AVAudioPlayer(contentsOf: url) {
             plain.prepareToPlay()
             player = plain
@@ -105,14 +120,14 @@ final class PlayerController: ObservableObject {
         player.enableRate = true
         player.rate = 1
         guard !Task.isCancelled else { return nil }
-        return PreparedPreviewPlayer(player)
+        return PreparedPreviewPlayer(player, channelNames: readChannelNames(of: url, count: player.channelCount))
     }) {
         self.preferences = preferences
         autoplayOnSelect = preferences.bool(forKey: Self.autoplayKey)
-        preparationWorker = LatestRequestWorker(operation: { url in
+        preparationWorker = LatestRequestWorker(operation: { source in
             let task = Task.detached(priority: .userInitiated) { () -> PreparedPreviewPlayer? in
                 guard !Task.isCancelled else { return nil }
-                return prepare(url)
+                return prepare(source.url, source.channel)
             }
             // Cancellation does not release the slot until AVFoundation returns.
             return await withTaskCancellationHandler {
@@ -160,10 +175,13 @@ final class PlayerController: ObservableObject {
         duration = 0
         waveformData = nil
         normalizationGainDB = 0
+        soloChannel = nil
+        channelNames = []
     }
 
-    private func prepare(_ file: SoundFile, intent: PlaybackIntent) {
+    private func prepare(_ file: SoundFile, intent: PlaybackIntent, channel: Int? = nil) {
         resetTransportState()
+        soloChannel = channel
 
         let fileURL = file.url
         WaveformSignposts.event("FileSelected", fileID: file.id)
@@ -172,9 +190,11 @@ final class PlayerController: ObservableObject {
         isPreparing = true
         playbackIntent = intent
 
-        preparationWorker.submit(fileURL) { [weak self] prepared in
+        preparationWorker.submit(Source(url: fileURL, channel: channel)) { [weak self] prepared in
             guard let self, self.currentFile == file else { return }
             self.player = prepared?.takePlayer()
+            self.channelNames = prepared?.channelNames ?? []
+            self.soloChannel = self.player?.soloChannel
             self.pitchAvailable = self.player?.supportsPitch ?? false
             self.isPreparing = false
             self.duration = self.player?.duration ?? 0
@@ -243,7 +263,7 @@ final class PlayerController: ObservableObject {
         guard currentFile != file else { return }
         let range = selection
         let position = progress
-        prepare(file, intent: playbackIntent)
+        prepare(file, intent: playbackIntent, channel: soloChannel)
         setSelection(range)
         seek(to: position)
     }
@@ -319,6 +339,33 @@ final class PlayerController: ObservableObject {
     func setPitchSemitones(_ value: Int) {
         pitchSemitones = min(max(value, -12), 12)
         configureTransport()
+    }
+
+    /// Plays one channel alone, or all of them. The position, range and rate stay,
+    /// and the present player keeps going until its replacement is ready.
+    func setSoloChannel(_ channel: Int?) {
+        guard let file = currentFile, !isPreparing, channel != soloChannel,
+              channel.map(channelNames.indices.contains) ?? true else { return }
+        soloChannel = channel
+        if let channel, player?.soloChannel != nil {
+            preparationWorker.cancel() // All channels may be on their way back.
+            player?.soloChannel = channel
+            return
+        }
+        preparationWorker.submit(Source(url: file.url, channel: channel)) { [weak self] prepared in
+            guard let self, self.currentFile == file else { return }
+            guard let next = prepared?.takePlayer() else { self.soloChannel = self.player?.soloChannel; return }
+            self.stopShuttle()
+            if self.isPlaying { self.refreshPlaybackPosition() }
+            self.player?.stop()
+            self.player = next
+            self.pitchAvailable = next.supportsPitch
+            self.soloChannel = next.soloChannel
+            next.currentTime = self.duration * self.progress
+            self.configureTransport()
+            self.applyOutputGain(fade: false)
+            self.beginPlayback()
+        }
     }
 
     /// Fractions are shared with the waveform/export UI and reset per source.

@@ -9,6 +9,7 @@
 #include <QMediaPlayer>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <atomic>
 #include <memory>
@@ -18,8 +19,9 @@
 namespace ws::ui {
 
 /// Preview transport plus the selected file's waveform and spectrogram.
-/// Speed and pitch are independent: speed keeps the pitch, and a pitch shift
-/// plays a rendered copy of the same length, so positions never change meaning.
+/// Speed and pitch are independent: speed keeps the pitch. A pitch shift or a
+/// single channel plays a rendered copy of the same length, so positions never
+/// change meaning.
 class PreviewPlayer final : public QObject {
     Q_OBJECT
 
@@ -38,6 +40,8 @@ public:
     void setVolume(double volume);
     void setPlaybackRate(double rate);
     void setPitch(double semitones);
+    /// Plays one channel alone; -1 plays all. A new sound starts with all.
+    void setSoloChannel(int channel);
     void setLooping(bool looping);
     void setSelection(std::optional<std::pair<double, double>> range);
     void setSpectrogramWanted(bool wanted);
@@ -46,6 +50,7 @@ public:
     bool isAnalyzing() const { return analyzing_; }
     qint64 durationMs() const;
     double pitch() const { return semitones_; }
+    int soloChannel() const { return channel_; }
     double playbackRate() const { return player_.playbackRate(); }
 
 signals:
@@ -54,6 +59,9 @@ signals:
     void waveformChanged(ws::ui::WaveformPtr waveform);
     void spectrogramChanged(QImage image);
     void analyzingChanged(bool analyzing);
+    /// One name for each channel, possibly empty; no names for mono sounds.
+    void channelsChanged(const QStringList& names);
+    void soloChannelChanged(int channel);
     void failed(const QString& message);
 
 private:
@@ -62,7 +70,8 @@ private:
     static void cancel(Token& token);
     void setAnalyzing(bool analyzing);
     void requestSpectrogram();
-    void renderPitch();
+    void updateSource();
+    void renderCopy();
     void useSource(QByteArray wav);
     void tick();
     double progress() const;
@@ -70,12 +79,13 @@ private:
     QMediaPlayer player_;
     QAudioOutput audio_;
     QTimer transport_;
-    std::unique_ptr<QBuffer> shifted_;
+    std::unique_ptr<QBuffer> rendered_;
     int fileId_ = 0;
     QString currentPath_;
     std::optional<std::pair<double, double>> selection_;
     bool looping_ = false;
     double semitones_ = 0.0;
+    int channel_ = -1;
     // Applied once the next source has loaded.
     bool playWhenLoaded_ = false;
     qint64 resumeAtMs_ = 0;
@@ -83,7 +93,7 @@ private:
     bool spectrogramWanted_ = false;
     bool hasSpectrogram_ = false;
     Token fileToken_;
-    Token pitchToken_;
+    Token renderToken_;
     SerialWorker analysis_;
     SerialWorker rendering_;
 };

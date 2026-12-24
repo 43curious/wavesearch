@@ -12,8 +12,8 @@
 
 namespace ws::ui {
 
-ExportDialog::ExportDialog(const QString& summary, double speed, double semitones, QSettings& settings, QWidget* parent)
-    : QDialog(parent), settings_(settings), speed_(speed), semitones_(semitones) {
+ExportDialog::ExportDialog(const QString& summary, double speed, double semitones, int channel, QSettings& settings, QWidget* parent)
+    : QDialog(parent), settings_(settings), speed_(speed), semitones_(semitones), channel_(channel) {
     setWindowTitle(tr("Export"));
     auto* form = new QFormLayout(this);
     auto* label = new QLabel(summary, this);
@@ -27,6 +27,10 @@ ExportDialog::ExportDialog(const QString& summary, double speed, double semitone
     processed_->setChecked(changed);
     processed_->setEnabled(changed);
     form->addRow(processed_);
+    solo_ = new QCheckBox(tr("Only the channel playing (%1)").arg(channel + 1), this);
+    solo_->setChecked(channel >= 0);
+    solo_->setVisible(channel >= 0);
+    form->addRow(solo_);
 
     const auto fade = [&](const char* key) {
         auto* box = new QDoubleSpinBox(this);
@@ -76,7 +80,7 @@ ExportDialog::ExportDialog(const QString& summary, double speed, double semitone
 RenderSettings ExportDialog::renderSettings() const {
     const bool changes = processed_->isChecked();
     return {changes ? speed_ : 1.0, changes ? semitones_ : 0.0, fadeIn_->value(), fadeOut_->value(),
-            sampleRate_->currentData().toInt(), bits_->currentData().toInt()};
+            sampleRate_->currentData().toInt(), bits_->currentData().toInt(), solo_->isChecked() ? channel_ : -1};
 }
 
 void ExportDialog::accept() {

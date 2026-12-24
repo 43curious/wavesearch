@@ -73,6 +73,21 @@ fn find(xml: []const u8, path: []const []const u8) error{MalformedXml}!?Element 
     return null;
 }
 
+/// Walks sibling elements, such as the contents `rawText` returned.
+pub const Elements = struct {
+    rest: []const u8,
+
+    pub fn next(self: *Elements) error{MalformedXml}!?[]const u8 {
+        const element = (try find(self.rest, &.{})) orelse return null;
+        defer self.rest = self.rest[element.end..];
+        return self.rest[element.start..element.end];
+    }
+};
+
+pub fn elements(siblings: []const u8) Elements {
+    return .{ .rest = siblings };
+}
+
 /// Text inside the element, without markup inside it being interpreted.
 pub fn rawText(xml: []const u8, path: []const []const u8) !?[]const u8 {
     const element = (try find(xml, path)) orelse return null;

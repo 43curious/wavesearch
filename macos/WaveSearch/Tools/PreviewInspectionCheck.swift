@@ -138,6 +138,53 @@ struct PreviewInspectionCheck {
             let afterTone = try Data(contentsOf: tone)
             precondition(afterTone == originalTone, "Pitch audition changed source audio")
         }
+        try await Task.detached { try soloChannels(root) }.value
+    }
+
+    /// Six microphones, each with its own tone, heard and exported one by one.
+    private nonisolated static func soloChannels(_ root: URL) throws {
+        let url = root.appendingPathComponent("six.wav")
+        do {
+            let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 6)!
+            let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, interleaved: false, channelLayout: layout)
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96000)!
+            buffer.frameLength = buffer.frameCapacity
+            for channel in 0..<6 {
+                for frame in 0..<96000 { buffer.floatChannelData![channel][frame] = Float(0.4 * sin(Double(frame) * 2 * .pi * tone(channel) / 48000)) }
+            }
+            var settings = format.settings
+            settings[AVFormatIDKey] = kAudioFormatLinearPCM
+            settings[AVLinearPCMIsNonInterleaved] = false
+            try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false).write(from: buffer)
+        }
+        precondition(readChannelNames(of: url, count: 6).count == 6 && readChannelNames(of: url, count: 1).isEmpty)
+        do { _ = try PitchedPreviewPlayback(url: url, channel: 6, offline: true); preconditionFailure("A missing channel was accepted") } catch {}
+        let player = try PitchedPreviewPlayback(url: url, channel: 4, offline: true)
+        player.volume = 1
+        precondition(player.play())
+        for channel in [4, 1] {
+            player.soloChannel = channel
+            let heard = try render(player, channels: 1, blocks: 6)[0].suffix(12_000)
+            precondition(player.soloChannel == channel && abs(frequency(heard) - tone(channel)) < 10, "\(frequency(heard)) Hz")
+            precondition(abs((heard.max() ?? 0) - 0.4) < 0.03, "Solo changed the level: \(heard.max() ?? 0)")
+        }
+        player.stop()
+        for (rate, semitones) in [(1.0, 0), (1.0, 12)] {
+            let output = root.appendingPathComponent("solo \(semitones).wav")
+            _ = try renderAudio(url, settings: RenderSettings(rate: rate, semitones: semitones, channel: 3), to: output)
+            let file = try AVAudioFile(forReading: output)
+            let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 96000)!
+            try file.read(into: buffer)
+            let heard = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))[24_000..<72_000]
+            precondition(file.processingFormat.channelCount == 1 && file.length == 96000)
+            precondition(abs(frequency(heard) - tone(3) * pow(2, Double(semitones) / 12)) < 10, "\(frequency(heard)) Hz")
+        }
+        print("PASS: single channels of a six-channel file in the preview and in exports")
+    }
+
+    private nonisolated static func tone(_ channel: Int) -> Double { Double(channel + 1) * 200 }
+    private nonisolated static func frequency(_ samples: ArraySlice<Float>) -> Double {
+        Double(zip(samples, samples.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count) * 48000 / Double(samples.count)
     }
 
     @MainActor
@@ -208,7 +255,7 @@ struct PreviewInspectionCheck {
         print("PASS: native preview applies above-unity gain, limits peaks and fades back below unity")
     }
 
-    private static func render(_ player: PitchedPreviewPlayback, channels: Int, blocks: Int) throws -> [[Float]] {
+    private nonisolated static func render(_ player: PitchedPreviewPlayback, channels: Int, blocks: Int) throws -> [[Float]] {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: AVAudioChannelCount(channels))!
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)!
         var samples = [[Float]](repeating: [], count: channels)

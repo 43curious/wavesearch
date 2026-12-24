@@ -5,6 +5,7 @@ import AppKit
 /// the played-envelope mask follow the 40 ms playback tick.
 struct WaveformView: View {
     let data: WaveformData?
+    let isAnalyzing: Bool
     let position: PlaybackPosition
     let onSeek: (Double) -> Void
     let dragPayloadProvider: (Double, Double) async throws -> WaveformDragPayload
@@ -42,8 +43,8 @@ struct WaveformView: View {
                     PlayheadLine(position: position, size: geometry.size)
                 } else {
                     HStack(spacing: 8) {
-                        InlineSpinner(size: 13, lineWidth: 1.5)
-                        Text("Analyzing waveform…")
+                        if isAnalyzing { InlineSpinner(size: 13, lineWidth: 1.5) }
+                        Text(isAnalyzing ? "Analyzing waveform…" : "Waveform unavailable")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                     }

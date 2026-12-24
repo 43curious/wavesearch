@@ -8,6 +8,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Listen to one channel alone and export it as a mono file. The channel menu
+  shows the recorder's track names ("Boom", "Lav 1") or the speakers of surround
+  files (`WS_CAP_CHANNEL_NAMES`).
 - **Share Tags with Your Team** keeps the tags and collections of a library in
   step for everyone who opens the same folder on a file server. Nothing else to
   install; favourites stay personal (`WS_CAP_SHARED_TAGS`, schema 23).
@@ -505,6 +508,8 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- macOS shows **Waveform unavailable** when a sound cannot be analyzed, instead of
+  staying on **Analyzing waveform…**.
 - Decode WAV files whose last, odd-length chunk lacks its pad byte.
 - Broad searches no longer stop at 256 results. Both apps load every match while
   scrolling, show how many there are, and say when nothing contains the words and

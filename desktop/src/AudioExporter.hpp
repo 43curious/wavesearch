@@ -18,6 +18,7 @@ struct RenderSettings {
     double fadeOutSeconds = 0.0;
     int sampleRate = 0; // 0 keeps the file's own.
     int bits = 24;
+    int channel = -1; // Writes only this one, as mono.
 };
 
 struct RenderJob {

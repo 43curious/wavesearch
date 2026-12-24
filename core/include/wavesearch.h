@@ -37,6 +37,7 @@ extern "C" {
 #define WS_CAP_WAV_EXPORT        (UINT64_C(1) << 24)
 #define WS_CAP_METADATA_EDIT     (UINT64_C(1) << 25)
 #define WS_CAP_SHARED_TAGS       (UINT64_C(1) << 26)
+#define WS_CAP_CHANNEL_NAMES     (UINT64_C(1) << 27)
 // Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -175,6 +176,10 @@ void ws_export_destroy(void *writer);
 // creatorId, sourceId. Returned text is freed with ws_selects_json_free_v1;
 // NULL reports an error. Other formats fail with MetadataNotEditable.
 char *ws_metadata_read_v1(const char *path);
+// A JSON array with one string for each channel of a WAV (WS_CAP_CHANNEL_NAMES):
+// the recorder's iXML track name, else its speaker ("L", "LFE"), else "". Other
+// formats give an empty array. Freed like the text above.
+char *ws_channel_names_v1(const char *path);
 // The Universal Category System name for these fields, without an extension.
 // Parts they lack come from the file's present name; fails with
 // IncompleteUCSName when neither gives a category.

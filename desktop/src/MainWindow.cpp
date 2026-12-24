@@ -493,6 +493,21 @@ QWidget* MainWindow::buildWorkspace() {
     pitchBox_->setSuffix(tr(" st"));
     pitchBox_->setKeyboardTracking(false);
     connect(pitchBox_, &QDoubleSpinBox::valueChanged, player_, &PreviewPlayer::setPitch);
+    channelBox_ = new QComboBox(workspace);
+    channelBox_->setAccessibleName(tr("Channel"));
+    channelBox_->setToolTip(tr("Listen to one channel alone, such as a single microphone"));
+    channelBox_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); // Track names can be long.
+    channelBox_->setMinimumContentsLength(9);
+    channelBox_->hide();
+    connect(channelBox_, &QComboBox::activated, player_, [this](int index) { player_->setSoloChannel(index - 1); });
+    connect(player_, &PreviewPlayer::soloChannelChanged, this, [this](int channel) { channelBox_->setCurrentIndex(channel + 1); });
+    connect(player_, &PreviewPlayer::channelsChanged, this, [this](const QStringList& names) {
+        channelBox_->clear();
+        channelBox_->addItem(tr("All channels"));
+        for (qsizetype i = 0; i < names.size(); ++i)
+            channelBox_->addItem(names[i].isEmpty() ? tr("Channel %1").arg(i + 1) : QStringLiteral("%1 · %2").arg(i + 1).arg(names[i]));
+        channelBox_->setVisible(!names.isEmpty());
+    });
     favouriteButton_ = new QPushButton(tr("Favourite"), workspace);
     favouriteButton_->setCheckable(true);
     favouriteButton_->setEnabled(false);
@@ -512,7 +527,7 @@ QWidget* MainWindow::buildWorkspace() {
         settings_.setValue(QStringLiteral("volume"), value);
     });
     volume->setValue(settings_.value(QStringLiteral("volume"), 80).toInt());
-    for (QWidget* control : std::initializer_list<QWidget*>{playButton_, loop, spectrogramButton_, rate, pitchBox_, favouriteButton_, selects, reveal})
+    for (QWidget* control : std::initializer_list<QWidget*>{playButton_, loop, spectrogramButton_, rate, pitchBox_, channelBox_, favouriteButton_, selects, reveal})
         transport->addWidget(control);
     transport->addStretch(1);
     transport->addWidget(timeLabel_);
@@ -890,7 +905,7 @@ void MainWindow::exportSelection() {
         jobs.front().endSeconds = marked->second * duration;
         summary = tr("%1, from %2 to %3 s").arg(summary, QLocale().toString(jobs.front().startSeconds, 'f', 2), QLocale().toString(jobs.front().endSeconds, 'f', 2));
     }
-    ExportDialog dialog(summary, player_->playbackRate(), player_->pitch(), settings_, this);
+    ExportDialog dialog(summary, player_->playbackRate(), player_->pitch(), sounds.size() == 1 ? player_->soloChannel() : -1, settings_, this);
     if (dialog.exec() != QDialog::Accepted) return;
     exportAction_->setText(tr("Cancel Export"));
     exporter_->start(std::move(jobs), dialog.renderSettings(), dialog.folder());

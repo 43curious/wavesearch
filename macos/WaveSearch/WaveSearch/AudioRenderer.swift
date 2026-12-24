@@ -9,6 +9,8 @@ nonisolated struct RenderSettings: Equatable, Sendable {
     /// 0 keeps the file's own sample rate.
     var sampleRate = 0.0
     var bits: UInt32 = 24
+    /// Writes only this channel, as mono.
+    var channel: Int?
 
     var changesSound: Bool { rate != 1 || semitones != 0 }
 }
@@ -31,15 +33,21 @@ nonisolated enum RenderError: LocalizedError {
 /// unit, and writes it with the core. Returns how many samples clipped.
 nonisolated func renderAudio(_ source: URL, range: ClosedRange<Double> = 0...1, settings: RenderSettings, to destination: URL) throws -> UInt64 {
     let input = try AVAudioFile(forReading: source, commonFormat: .pcmFormatFloat32, interleaved: false)
-    let format = input.processingFormat
     guard input.length > 0 else { throw CocoaError(.fileReadCorruptFile) }
+    var format = input.processingFormat
+    if let channel = settings.channel {
+        guard (0..<Int(format.channelCount)).contains(channel),
+              let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1) else { throw CocoaError(.featureUnsupported) }
+        format = mono
+    }
     let first = min(input.length - 1, max(0, AVAudioFramePosition(Double(input.length) * range.lowerBound)))
     let last = min(input.length, max(first + 1, AVAudioFramePosition(ceil(Double(input.length) * range.upperBound))))
     let sampleRate = settings.sampleRate > 0 ? settings.sampleRate : format.sampleRate
 
     var next = settings.changesSound
-        ? try pitchedFrames(of: input, from: first, to: last, settings: settings)
+        ? try pitchedFrames(of: input, from: first, to: last, settings: settings, format: format)
         : try plainFrames(of: input, from: first, to: last)
+    if !settings.changesSound, let channel = settings.channel { next = try extracted(channel, of: next, format: format) }
     if sampleRate != format.sampleRate { next = try converted(next, from: format, to: sampleRate) }
 
     let handle = try source.path.withCString { path in
@@ -99,9 +107,18 @@ nonisolated private func plainFrames(of file: AVAudioFile, from first: AVAudioFr
     }
 }
 
+nonisolated private func extracted(_ channel: Int, of source: @escaping FrameSource, format: AVAudioFormat) throws -> FrameSource {
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32_768) else { throw CocoaError(.fileReadUnknown) }
+    return {
+        guard let input = try source(), let planes = input.floatChannelData else { return nil }
+        buffer.frameLength = input.frameLength
+        buffer.floatChannelData![0].update(from: planes[channel], count: Int(input.frameLength))
+        return buffer
+    }
+}
+
 nonisolated private func pitchedFrames(of file: AVAudioFile, from first: AVAudioFramePosition, to last: AVAudioFramePosition,
-                                       settings: RenderSettings) throws -> FrameSource {
-    let format = file.processingFormat
+                                       settings: RenderSettings, format: AVAudioFormat) throws -> FrameSource {
     guard format.channelCount <= 2 else { throw RenderError.tooManyChannels }
     guard PitchedPreviewPlayback.isAvailable, last - first <= AVAudioFramePosition(UInt32.max) else { throw RenderError.unavailable }
     let engine = AVAudioEngine()
@@ -110,11 +127,22 @@ nonisolated private func pitchedFrames(of file: AVAudioFile, from first: AVAudio
     engine.attach(node)
     engine.attach(pitch)
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
-    engine.connect(node, to: pitch, format: format)
+    let matrix = try settings.channel.map { _ in try ChannelMatrix(channels: Int(file.processingFormat.channelCount)) }
+    if let matrix {
+        engine.attach(matrix.unit)
+        engine.connect(node, to: matrix.unit, format: file.processingFormat)
+        engine.connect(matrix.unit, to: pitch, format: format)
+    } else {
+        engine.connect(node, to: pitch, format: format)
+    }
     engine.connect(pitch, to: engine.mainMixerNode, format: format)
     try PitchedPreviewPlayback.configure(pitch, channels: format.channelCount)
     pitch.rate = Float(settings.rate)
     pitch.pitch = Float(settings.semitones * 100)
+    if let channel = settings.channel {
+        engine.prepare()
+        try matrix?.solo(channel)
+    }
     try engine.start()
     node.scheduleSegment(file, startingFrame: first, frameCount: AVAudioFrameCount(last - first), at: nil)
     node.play()

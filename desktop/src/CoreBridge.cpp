@@ -394,6 +394,10 @@ std::optional<std::string> Engine::readMetadata(const std::string& path, std::st
     return takeText(ws_metadata_read_v1(path.c_str()), errorOut, "Failed to read metadata");
 }
 
+std::optional<std::string> Engine::channelNames(const std::string& path) {
+    return takeText(ws_channel_names_v1(path.c_str()), nullptr, "");
+}
+
 std::optional<std::string> Engine::ucsName(const std::string& path, const std::string& json) {
     return takeText(ws_metadata_ucs_name_v1(path.c_str(), json.c_str()), nullptr, "");
 }

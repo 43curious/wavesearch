@@ -12,6 +12,7 @@ nonisolated final class PitchedPreviewPlayback: PreviewPlayback, @unchecked Send
     private let pitchUnit: AVAudioUnitTimePitch
     private let limiter: AVAudioUnitEffect
     private let file: AVAudioFile
+    private let matrix: ChannelMatrix?
     private var fadeTimer: Timer?
     private var limiterGainDB: Float = 0
     private var epoch: UInt64 = 0
@@ -40,7 +41,8 @@ nonisolated final class PitchedPreviewPlayback: PreviewPlayback, @unchecked Send
         }
     }
 
-    init(url: URL, offline: Bool = false) throws {
+    /// `channel` plays alone, from a file with any number of them.
+    init(url: URL, channel: Int? = nil, offline: Bool = false) throws {
         guard Self.isAvailable else { throw CocoaError(.featureUnsupported) }
         if !offline {
             var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -52,7 +54,13 @@ nonisolated final class PitchedPreviewPlayback: PreviewPlayback, @unchecked Send
         }
         file = try AVAudioFile(forReading: url)
         guard file.length > 0, file.processingFormat.sampleRate > 0,
-              file.processingFormat.channelCount <= 2 else { throw CocoaError(.fileReadUnsupportedScheme) }
+              channel != nil || file.processingFormat.channelCount <= 2,
+              (0..<Int(file.processingFormat.channelCount)).contains(channel ?? 0),
+              let mono = AVAudioFormat(standardFormatWithSampleRate: file.processingFormat.sampleRate, channels: 1)
+        else { throw CocoaError(.fileReadUnsupportedScheme) }
+        matrix = channel == nil ? nil : try ChannelMatrix(channels: Int(file.processingFormat.channelCount))
+        soloed = channel
+        let format = channel == nil ? file.processingFormat : mono
         engine = AVAudioEngine()
         node = AVAudioPlayerNode()
         pitchUnit = AVAudioUnitTimePitch()
@@ -63,14 +71,21 @@ nonisolated final class PitchedPreviewPlayback: PreviewPlayback, @unchecked Send
         engine.attach(pitchUnit)
         engine.attach(limiter)
         if offline {
-            try engine.enableManualRenderingMode(.offline, format: file.processingFormat, maximumFrameCount: 4096)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
         }
-        engine.connect(node, to: pitchUnit, format: file.processingFormat)
-        engine.connect(pitchUnit, to: limiter, format: file.processingFormat)
-        engine.connect(limiter, to: engine.mainMixerNode, format: file.processingFormat)
+        if let matrix {
+            engine.attach(matrix.unit)
+            engine.connect(node, to: matrix.unit, format: file.processingFormat)
+            engine.connect(matrix.unit, to: pitchUnit, format: format)
+        } else {
+            engine.connect(node, to: pitchUnit, format: format)
+        }
+        engine.connect(pitchUnit, to: limiter, format: format)
+        engine.connect(limiter, to: engine.mainMixerNode, format: format)
 
-        try Self.configure(pitchUnit, channels: file.processingFormat.channelCount)
+        try Self.configure(pitchUnit, channels: format.channelCount)
         engine.prepare()
+        if let channel { try matrix?.solo(channel) }
     }
 
     /// Exports use the same setting, so they sound like the preview.
@@ -81,6 +96,17 @@ nonisolated final class PitchedPreviewPlayback: PreviewPlayback, @unchecked Send
         let status = AudioUnitSetParameter(pitchUnit.audioUnit, kNewTimePitchParam_EnableSpectralCoherence,
                                            kAudioUnitScope_Global, 0, 0, 0)
         guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    }
+
+    var channelCount: Int { Int(file.processingFormat.channelCount) }
+    private var soloed: Int?
+    /// Another channel can take over while it plays; all of them need a new player.
+    var soloChannel: Int? {
+        get { soloed }
+        set {
+            guard let matrix, let newValue, (0..<channelCount).contains(newValue), (try? matrix.solo(newValue)) != nil else { return }
+            soloed = newValue
+        }
     }
 
     var duration: TimeInterval { Double(file.length) / file.processingFormat.sampleRate }

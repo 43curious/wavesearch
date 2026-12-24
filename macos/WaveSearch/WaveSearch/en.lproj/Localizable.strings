@@ -35,6 +35,7 @@
 "Add to Favourites" = "Add to Favourites";
 "Add your first library" = "Add your first library";
 "Agree and download" = "Agree and download";
+"All" = "All";
 "All Libraries" = "All Libraries";
 "Analyzing %@ and finding matches…" = "Analyzing %@ and finding matches…";
 "Analyzing waveform" = "Analyzing waveform";
@@ -81,6 +82,8 @@
 "Change File" = "Change File";
 "Change Files" = "Change Files";
 "Changed %@ of %@ files." = "Changed %@ of %@ files.";
+"Channel" = "Channel";
+"Channel %@" = "Channel %@";
 "Channels" = "Channels";
 "Check Integrity" = "Check Integrity";
 "Checking free disk space…" = "Checking free disk space…";
@@ -245,6 +248,7 @@
 "Light" = "Light";
 "Link to Selected Sound" = "Link to Selected Sound";
 "Linked reference; existing annotations were merged." = "Linked reference; existing annotations were merged.";
+"Listen to one channel alone, such as a single microphone" = "Listen to one channel alone, such as a single microphone";
 "Load More" = "Load More";
 "Local model will load when policy allows" = "Local model will load when policy allows";
 "Loop" = "Loop";
@@ -276,6 +280,7 @@
 "ONNX Runtime resolves outside its installation." = "ONNX Runtime resolves outside its installation.";
 "ONNX Runtime · MIT and third-party notices" = "ONNX Runtime · MIT and third-party notices";
 "Off" = "Off";
+"Only the channel playing (%@)" = "Only the channel playing (%@)";
 "Open DaVinci Resolve Studio and set External scripting to Local in Preferences > System > General" = "Open DaVinci Resolve Studio and set External scripting to Local in Preferences > System > General";
 "Open Settings" = "Open Settings";
 "Open a timeline in %@ first" = "Open a timeline in %@ first";

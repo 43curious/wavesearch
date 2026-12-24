@@ -32,6 +32,8 @@ nonisolated final class PreviewTestPlayback: PreviewPlayback {
     var supportsPitch: Bool { true }
     var numberOfLoops = 0
     var volume: Float = 1
+    var channelCount: Int { 3 }
+    var soloChannel: Int?
     private let clock: PreviewTestClock
     private let name: String
     private let acceptsPlayback: Bool
@@ -40,10 +42,11 @@ nonisolated final class PreviewTestPlayback: PreviewPlayback {
     private var running = false
     private var speed: Float = 1
 
-    init(name: String, clock: PreviewTestClock, acceptsPlayback: Bool = true) {
+    init(name: String, clock: PreviewTestClock, acceptsPlayback: Bool = true, soloChannel: Int? = nil) {
         self.name = name
         self.clock = clock
         self.acceptsPlayback = acceptsPlayback
+        self.soloChannel = soloChannel
     }
 
     var currentTime: TimeInterval {

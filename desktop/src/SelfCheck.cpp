@@ -216,9 +216,39 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
 
         // The rendered copy replaces the source and keeps the timeline.
         window.pitchBox_->setValue(-5);
-        check(waitFor([&] { return player.shifted_ && player.durationMs() > 2'900 && player.durationMs() < 3'100; }), "pitch shift keeps the duration", playerError);
+        check(waitFor([&] { return player.rendered_ && player.durationMs() > 2'900 && player.durationMs() < 3'100; }), "pitch shift keeps the duration", playerError);
         window.pitchBox_->setValue(0);
-        check(waitFor([&] { return !player.shifted_ && player.durationMs() > 2'900; }), "original pitch returns", playerError);
+        check(waitFor([&] { return !player.rendered_ && player.durationMs() > 2'900; }), "original pitch returns", playerError);
+
+        check(waitFor([&] { return window.channelBox_->count() == 3; }) && window.channelBox_->itemText(2) == QStringLiteral("2 · R"), "channels are named", window.channelBox_->itemText(2));
+        window.channelBox_->setCurrentIndex(2);
+        emit window.channelBox_->activated(2);
+        check(waitFor([&] { return player.rendered_ && player.durationMs() > 2'900 && player.durationMs() < 3'100; }) && player.soloChannel() == 1, "one channel plays alone", playerError);
+        {
+            const auto right = [&](const QString& path, int channel) {
+                std::vector<float> samples;
+                const auto result = decodePcm(path, [&](const float* input, qint64 frames, const PcmInfo& info) {
+                    for (qint64 frame = 0; frame < frames; ++frame) samples.push_back(input[frame * info.channels + channel]);
+                    return true;
+                }, [] { return false; });
+                return std::pair(result.info.channels, samples);
+            };
+            const QString copy = scratch.path() + QStringLiteral("/copy.wav");
+            QFile file(copy);
+            check(file.open(QIODevice::WriteOnly) && file.write(player.rendered_->data()) > 0, "solo copy kept");
+            file.close();
+            const auto source = right(rainPath, 1), heard = right(copy, 0);
+            check(heard.first == 1 && heard.second == source.second, "the solo copy is the second channel");
+            RenderSettings settings;
+            settings.bits = 32;
+            settings.channel = 1;
+            const auto exported = renderAudio({rainPath, QStringLiteral("solo")}, settings, scratch.path(), [] { return false; });
+            check(right(exported.path, 0) == heard, "one channel exports as mono", exported.error);
+            settings.channel = 2;
+            check(renderAudio({rainPath, QStringLiteral("none")}, settings, scratch.path(), [] { return false; }).path.isEmpty(), "a missing channel is an error");
+        }
+        player.setSoloChannel(-1);
+        check(waitFor([&] { return !player.rendered_ && player.durationMs() > 2'900; }) && window.channelBox_->currentIndex() == 0, "all channels return", playerError);
 
         window.toggleFavourite();
         check(waitFor([&] { return window.selects_.favourites.contains(rain.fileId) && window.favouriteButton_->isChecked(); }, 5'000), "favourite saved", status());

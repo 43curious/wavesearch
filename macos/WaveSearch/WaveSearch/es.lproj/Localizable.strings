@@ -35,6 +35,7 @@
 "Add to Favourites" = "Añadir a favoritos";
 "Add your first library" = "Añade tu primera biblioteca";
 "Agree and download" = "Aceptar y descargar";
+"All" = "Todos";
 "All Libraries" = "Todas las bibliotecas";
 "Analyzing %@ and finding matches…" = "Analizando %@ y buscando coincidencias…";
 "Analyzing waveform" = "Analizando la forma de onda";
@@ -81,6 +82,8 @@
 "Change File" = "Cambiar archivo";
 "Change Files" = "Cambiar archivos";
 "Changed %@ of %@ files." = "%@ de %@ archivos cambiados.";
+"Channel" = "Canal";
+"Channel %@" = "Canal %@";
 "Channels" = "Canales";
 "Check Integrity" = "Comprobar integridad";
 "Checking free disk space…" = "Comprobando el espacio libre en disco…";
@@ -245,6 +248,7 @@
 "Light" = "Claro";
 "Link to Selected Sound" = "Vincular al sonido seleccionado";
 "Linked reference; existing annotations were merged." = "Referencia vinculada; se han combinado las anotaciones existentes.";
+"Listen to one channel alone, such as a single microphone" = "Escucha un solo canal, por ejemplo un micrófono";
 "Load More" = "Cargar más";
 "Local model will load when policy allows" = "El modelo local se cargará cuando lo permita la política";
 "Loop" = "Bucle";
@@ -276,6 +280,7 @@
 "ONNX Runtime resolves outside its installation." = "ONNX Runtime apunta fuera de su instalación.";
 "ONNX Runtime · MIT and third-party notices" = "ONNX Runtime · MIT y avisos de terceros";
 "Off" = "Desactivado";
+"Only the channel playing (%@)" = "Solo el canal que suena (%@)";
 "Open DaVinci Resolve Studio and set External scripting to Local in Preferences > System > General" = "Abre DaVinci Resolve Studio y pon Scripts externos en Local en Preferencias > Sistema > General";
 "Open Settings" = "Abrir Ajustes";
 "Open a timeline in %@ first" = "Abre antes una línea de tiempo en %@";

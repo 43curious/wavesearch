@@ -36,8 +36,8 @@ local CLAP semantic search.
 - **Search your libraries.** Search filenames and WAV/MP3/FLAC/Ogg metadata,
   filter by duration or UCS category, browse folders, and keep favourites.
 - **Preview and compare.** Play audio, seek through channel waveforms, inspect
-  LUFS/sample peak, adjust preview pitch, view a sampled spectrogram, and find
-  similar sounds or duplicate families.
+  LUFS/sample peak, adjust preview pitch, play one channel alone, view a sampled
+  spectrogram, and find similar sounds or duplicate families.
 - **Keep working while indexing.** Searchable snapshots appear before optional
   background refinement finishes.
 - **Keep control of your files.** Choose original-file imports or persistent
@@ -101,8 +101,8 @@ The `xcframework` build step requires a macOS host. Linux and Windows share a
    **Space** to play/pause when the search field is not focused.
    Drag to select a range or set **i / o** at the playhead; **Return** plays
    from its in point and stops at its out point. The column beside the waveform
-   holds **Loop**, **Spectrogram**, **Rate** (0.5×–2×), **Pitch**, the range,
-   loudness and **Copy for Editor**. Click outside a range to clear it.
+   holds **Loop**, **Spectrogram**, **Rate** (0.5×–2×), **Pitch**, **Channel**
+   (one microphone or speaker alone), the range, loudness and **Copy for Editor**. Click outside a range to clear it.
    The clock menu beside the search field keeps saved and recent searches.
 4. Drag a result into your editor. To drag a waveform range, select it first,
    release the mouse, then drag from inside the selection.
@@ -110,8 +110,8 @@ The `xcframework` build step requires a macOS host. Linux and Windows share a
    is installed and places the sound at its playhead, on a free track. Resolve
    needs the Studio edition with **Preferences → System → General → External
    scripting** set to **Local**.
-   **Export…** writes what you hear to new WAV files: the range, rate and pitch,
-   optional fades, 16-bit, 24-bit or 32-bit float, and another sample rate if you
+   **Export…** writes what you hear to new WAV files: the range, channel, rate and
+   pitch, optional fades, 16-bit, 24-bit or 32-bit float, and another sample rate if you
    want one. It works on several sounds at once and never replaces a file.
    **Edit Metadata…** writes descriptions, keywords and UCS categories into your
    WAV files and can give them their UCS names. It changes the original files,
