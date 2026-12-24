@@ -132,10 +132,10 @@ int main() {
         WS_CHECK(meta->bitDepth == 16u);
 
         // Portable selects: favourites, tags, collections, rename, JSON export.
-        WS_CHECK(engine.setFavourite(hit.fileId, true, &error));
-        WS_CHECK(engine.editTag(hit.fileId, "impact", true, &error));
+        WS_CHECK(engine.setFavourite({hit.fileId}, true, &error));
+        WS_CHECK(engine.editTag({hit.fileId}, "impact", true, &error));
         WS_CHECK(engine.renameSelects(WS_SELECTS_TAG, "impact", "metal-impact", &error));
-        WS_CHECK(engine.editCollection(hit.fileId, "trailer", 100, 900, true, &error));
+        WS_CHECK(engine.editCollection({hit.fileId}, "trailer", 100, 900, true, &error));
 
         auto favs = engine.page(query, {.scope = WS_PAGE_FAVOURITES});
         WS_CHECK(favs.files.size() == 1);

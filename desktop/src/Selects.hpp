@@ -15,6 +15,7 @@ struct SavedCollection {
     QString name;
     qint64 startMs = -1; // -1 for the whole file.
     qint64 endMs = -1;
+    bool operator==(const SavedCollection&) const = default;
 };
 
 struct FileSelects {

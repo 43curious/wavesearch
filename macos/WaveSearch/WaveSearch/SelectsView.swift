@@ -70,19 +70,25 @@ struct SelectsView: View {
             .disabled(!canEdit)
 
             if let file = search.selectedFile {
-                GroupBox("Selected: \(file.name)") {
+                let files = search.selectedFiles
+                GroupBox(files.count > 1 ? "Selected: \(LocalizedText.count(files.count, .sounds))" : "Selected: \(file.name)") {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             TextField("Tag", text: $tag).accessibilityLabel("New tag")
-                            Button("Add Tag") { store.editSelects(file: file, kind: UInt32(WS_SELECTS_TAG), name: tag) }
-                                .disabled(tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Group {
+                                Button("Add Tag") { store.editSelects(files: files, kind: UInt32(WS_SELECTS_TAG), name: tag) }
+                                if files.count > 1 {
+                                    Button("Remove Tag") { store.editSelects(files: files, kind: UInt32(WS_SELECTS_TAG), name: tag, enabled: false) }
+                                }
+                            }
+                            .disabled(tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         HStack {
                             TextField("Collection", text: $collection).accessibilityLabel("Collection name")
                             Toggle("Selected range", isOn: $savesRange)
-                                .disabled(player.currentFile?.id != file.id || player.selection == nil || player.duration <= 0)
-                            Button("Add to Collection") { addCollection(file) }
-                                .disabled(collection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (savesRange && savedRange == nil))
+                                .disabled(files.count > 1 || player.currentFile?.id != file.id || player.selection == nil || player.duration <= 0)
+                            Button("Add to Collection") { addCollection(files) }
+                                .disabled(collection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (usesRange && savedRange == nil))
                         }
                     }
                     .padding(6)
@@ -208,8 +214,11 @@ struct SelectsView: View {
         return SelectsMembership(name: collection, start_ms: Int64(start), end_ms: Int64(end))
     }
 
-    private func addCollection(_ file: SoundFile) {
-        store.editSelects(file: file, kind: UInt32(WS_SELECTS_COLLECTION), name: collection, range: savesRange ? savedRange : nil)
+    /// A range belongs to one sound.
+    private var usesRange: Bool { savesRange && search.selectedIDs.count < 2 }
+
+    private func addCollection(_ files: [SoundFile]) {
+        store.editSelects(files: files, kind: UInt32(WS_SELECTS_COLLECTION), name: collection, range: usesRange ? savedRange : nil)
     }
 
     private func canPreview(_ file: SoundFile) -> Bool {

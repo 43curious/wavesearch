@@ -960,10 +960,10 @@ pub fn selectsSeed(allocator: std.mem.Allocator, bytes: []const u8) !void {
     defer mutex.unlock();
     try (selects.Catalog{ .handle = try handleLocked() }).seedFavourites(allocator, bytes);
 }
-pub fn selectsEdit(file_id: i32, kind: selects.Kind, name: []const u8, start: i64, end: i64, enabled: bool) !void {
+pub fn selectsEdit(file_ids: []const i32, kind: selects.Kind, name: []const u8, start: i64, end: i64, enabled: bool) !void {
     lock();
     defer mutex.unlock();
-    try (selects.Catalog{ .handle = try handleLocked() }).edit(file_id, kind, name, start, end, enabled);
+    try (selects.Catalog{ .handle = try handleLocked() }).edit(file_ids, kind, name, start, end, enabled);
 }
 pub fn selectsRename(kind: selects.Kind, old_name: []const u8, new_name: []const u8) !void {
     lock();

@@ -113,7 +113,7 @@ struct LocalizationCheck {
             precondition(after == before, "A rejected import changed saved annotations")
         }
         do {
-            try PortableSelects.edit(file: -1, kind: UInt32(WS_SELECTS_TAG), name: "bad\0name", range: nil, enabled: true)
+            try PortableSelects.edit(files: [-1], kind: UInt32(WS_SELECTS_TAG), name: "bad\0name", range: nil, enabled: true)
             preconditionFailure("NUL in a tag name was accepted")
         } catch {
             precondition(error.localizedDescription == (spanish ? "Usa un nombre de etiqueta o colección más corto y no vacío." : "Use a shorter, non-empty tag or collection name."))

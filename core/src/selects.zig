@@ -200,7 +200,8 @@ pub const Catalog = struct {
         try done(stmt);
     }
 
-    pub fn edit(self: Catalog, file_id: i32, kind: Kind, name: []const u8, start: i64, end: i64, enabled: bool) !void {
+    /// Changes the same annotation of every file, or of none.
+    pub fn edit(self: Catalog, file_ids: []const i32, kind: Kind, name: []const u8, start: i64, end: i64, enabled: bool) !void {
         if (kind != .favourite) try validateName(name);
         if (kind != .collection and (start != -1 or end != -1)) return error.InvalidSelectsRange;
         try validateRange(start, end);
@@ -208,9 +209,12 @@ pub const Catalog = struct {
         defer arena.deinit();
         try self.exec("BEGIN IMMEDIATE;");
         errdefer self.exec("ROLLBACK;") catch {};
-        const source = try self.boundSource(arena.allocator(), file_id);
-        const id = source.id orelse try self.insert(arena.allocator(), source);
-        if (kind == .favourite) try self.setFavourite(id, enabled) else try self.membership(id, kind, name, start, end, enabled);
+        for (file_ids) |file_id| {
+            _ = arena.reset(.retain_capacity);
+            const source = try self.boundSource(arena.allocator(), file_id);
+            const id = source.id orelse if (enabled) try self.insert(arena.allocator(), source) else continue;
+            if (kind == .favourite) try self.setFavourite(id, enabled) else try self.membership(id, kind, name, start, end, enabled);
+        }
         try self.validateCapacity();
         try self.exec("COMMIT;");
     }

@@ -18,7 +18,7 @@ struct SearchWorkspaceView: View {
             Group {
                 if let file = search.selectedFile {
                     Divider()
-                    PlayerPanel(file: file, store: store)
+                    PlayerPanel(file: file, store: store, selectionCount: search.selectedIDs.count)
                 } else {
                     Divider()
                     PreviewPlaceholder()
@@ -35,7 +35,9 @@ private struct ResultsTableHeader: View {
 
     private var summary: String {
         if search.isApproximate, !search.isExampleSearch { return String(localized: "Closest matches: \(search.total.formatted())") }
-        return LocalizedText.count(search.total, .sounds)
+        let total = LocalizedText.count(search.total, .sounds)
+        guard search.selectedIDs.count > 1 else { return total }
+        return String(localized: "\(search.selectedIDs.count.formatted()) of \(total) selected")
     }
 
     private func title(_ name: LocalizedStringKey, _ sort: ResultSort) -> some View {
@@ -86,13 +88,14 @@ private struct ResultsList: View {
     let store: AppStore
     @ObservedObject var search: SearchState
     let resultsFocused: FocusState<Bool>.Binding
-    @State private var selection: Int?
+    @State private var selection: Set<Int> = []
 
     var body: some View {
         ScrollViewReader { proxy in
             List(selection: $selection) {
                 ForEach(search.results) { file in
-                    ResultRow(file: file, isSelected: search.selectedFile?.id == file.id,
+                    ResultRow(file: file, isSelected: search.selectedIDs.contains(file.id),
+                              selectionCount: search.selectedIDs.contains(file.id) ? search.selectedIDs.count : 1,
                               location: search.libraryLocation(for: file), store: store)
                         .tag(file.id)
                         .id(file.id)
@@ -100,7 +103,8 @@ private struct ResultsList: View {
                         .simultaneousGesture(TapGesture(count: 2).onEnded {
                             store.selectFile(file, autoplay: true)
                         })
-                        .onDrag { itemProviderForAudioImport(file) }
+                        // Unlike onDrag, this drags every selected row.
+                        .itemProvider { itemProviderForAudioImport(file) }
                 }
                 if search.canBrowseMore {
                     Button("Load More") { store.loadMore() }
@@ -120,15 +124,13 @@ private struct ResultsList: View {
                 }
             }
             // Native List owns selection during rendering; publish changes after it.
-            .onChange(of: selection) { _, id in
-                guard let id, search.selectedFile?.id != id,
-                      let file = search.results.first(where: { $0.id == id }) else { return }
-                store.selectFile(file)
+            .onChange(of: selection) { _, ids in
+                if ids.isEmpty { selection = search.selectedIDs } else { store.selectRows(ids) }
             }
-            .onAppear { selection = search.selectedFile?.id }
+            .onAppear { selection = search.selectedIDs }
+            .onChange(of: search.selectedIDs) { _, ids in selection = ids }
             .onChange(of: search.selectedFile?.id) { _, id in
-                selection = id
-                if let id { proxy.scrollTo(id, anchor: .center) }
+                if let id, search.selectedIDs.count < 2 { proxy.scrollTo(id, anchor: .center) }
             }
         }
     }
@@ -139,15 +141,17 @@ private struct ResultsList: View {
 private struct ResultRow: View {
     let file: SoundFile
     let isSelected: Bool
+    let selectionCount: Int
     let location: String
     let store: AppStore
     @ObservedObject private var selects: SelectsState
     @ObservedObject private var metadataSignal: AudioMetadataSignal
     private let metadataStore = AudioMetadataStore.shared
 
-    init(file: SoundFile, isSelected: Bool, location: String, store: AppStore) {
+    init(file: SoundFile, isSelected: Bool, selectionCount: Int, location: String, store: AppStore) {
         self.file = file
         self.isSelected = isSelected
+        self.selectionCount = selectionCount
         self.location = location
         self.store = store
         _selects = ObservedObject(wrappedValue: store.selects)
@@ -235,13 +239,20 @@ private struct ResultRow: View {
 
     @ViewBuilder
     private var rowActions: some View {
-        Button("Play Preview") { store.selectFile(file, autoplay: true) }
-        Button("Find Similar Sounds") { store.searchByExample(file) }
-        Button(store.isFavourite(file) ? "Remove from Favourites" : "Add to Favourites") {
-            store.toggleFavourite(file)
+        if selectionCount == 1 {
+            Button("Play Preview") { store.selectFile(file, autoplay: true) }
+            Button("Find Similar Sounds") { store.searchByExample(file) }
+        } else {
+            Text(LocalizedText.count(selectionCount, .sounds))
         }
-        Button("Tags and Collections…") { store.selectFile(file); store.showsSelects = true }
-        Button("Reveal in Finder") { NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "") }
+        Button(store.search.targets(of: file).allSatisfy(store.isFavourite) ? "Remove from Favourites" : "Add to Favourites") {
+            store.toggleFavourites(store.search.targets(of: file))
+        }
+        Button("Tags and Collections…") {
+            if !store.search.selectedIDs.contains(file.id) { store.selectFile(file) }
+            store.showsSelects = true
+        }
+        Button("Reveal in Finder") { store.reveal(store.search.targets(of: file)) }
     }
 
     var body: some View {

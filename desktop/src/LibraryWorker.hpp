@@ -47,9 +47,9 @@ public:
     void browse(const BrowseRequest& request);
     void loadCategories(int folderId);
     void loadSelects();
-    void setFavourite(int fileId, bool enabled);
-    void editTag(int fileId, const QString& tag, bool enabled);
-    void editCollection(int fileId, const SavedCollection& collection, bool enabled);
+    void setFavourite(const std::vector<int>& fileIds, bool enabled);
+    void editTag(const std::vector<int>& fileIds, const QString& tag, bool enabled);
+    void editCollection(const std::vector<int>& fileIds, const SavedCollection& collection, bool enabled);
     void renameSelects(uint32_t kind, const QString& from, const QString& to);
     void exportSelectsJson(const QString& destination);
     void importSelectsJson(const QString& source);

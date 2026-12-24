@@ -5,29 +5,31 @@
 
 #include <QDialog>
 #include <QLineEdit>
+#include <QList>
 #include <QListWidget>
 #include <QPushButton>
 #include <QString>
 #include <optional>
+#include <vector>
 #include <utility>
 
 namespace ws::ui {
 
-/// Edits the selected sound's tags and collections, and every name in use.
+/// Edits the selected sounds' tags and collections, and every name in use.
 /// The owner applies each request and answers with setSelects.
 class SelectsDialog final : public QDialog {
     Q_OBJECT
 
 public:
-    /// `rangeMs` is the current preview range, saved with new collections.
-    SelectsDialog(const std::optional<ws::SoundFile>& selectedFile, std::optional<std::pair<qint64, qint64>> rangeMs,
+    /// `rangeMs` is the preview range of the only sound, saved with new collections.
+    SelectsDialog(const std::vector<ws::SoundFile>& sounds, std::optional<std::pair<qint64, qint64>> rangeMs,
                   QWidget* parent = nullptr);
 
     void setSelects(const Selects& selects);
 
 signals:
-    void tagEdited(int fileId, const QString& tag, bool enabled);
-    void collectionEdited(int fileId, const ws::ui::SavedCollection& collection, bool enabled);
+    void tagEdited(const QString& tag, bool enabled);
+    void collectionEdited(const ws::ui::SavedCollection& collection, bool enabled);
     void renameRequested(uint32_t kind, const QString& from, const QString& to);
     void browseRequested(uint32_t kind, const QString& name);
     void rangeRequested(qint64 startMs, qint64 endMs);
@@ -37,11 +39,11 @@ signals:
 private:
     void updateButtons();
 
-    const int fileId_;
+    QList<int> fileIds_;
     const std::optional<std::pair<qint64, qint64>> rangeMs_;
     QLineEdit* tagEdit_ = nullptr;
     QLineEdit* collectionEdit_ = nullptr;
-    QListWidget* saved_ = nullptr; // The selected sound's annotations.
+    QListWidget* saved_ = nullptr; // The selected sounds' annotations.
     QListWidget* names_ = nullptr; // Every tag and collection in the catalog.
     QPushButton* removeButton_ = nullptr;
     QPushButton* useRangeButton_ = nullptr;

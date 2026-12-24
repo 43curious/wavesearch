@@ -32,8 +32,11 @@ extension AppStore {
         return selects.favouritePaths.contains(file.url.standardizedFileURL.path)
     }
 
-    func toggleFavourite(_ file: SoundFile) {
-        editSelects(file: file, kind: UInt32(WS_SELECTS_FAVOURITE), name: "", enabled: !isFavourite(file))
+    func toggleFavourite(_ file: SoundFile) { toggleFavourites([file]) }
+
+    /// Marks every sound unless all of them already are.
+    func toggleFavourites(_ files: [SoundFile]) {
+        editSelects(files: files, kind: UInt32(WS_SELECTS_FAVOURITE), name: "", enabled: !files.allSatisfy(isFavourite))
     }
 
     func applySelects(_ document: SelectsDocument) {
@@ -85,8 +88,14 @@ extension AppStore {
     func waitForSelects() async { await selectsTask?.value }
 
     func editSelects(file: SoundFile, kind: UInt32, name: String, range: SelectsMembership? = nil, enabled: Bool = true) {
+        editSelects(files: [file], kind: kind, name: name, range: range, enabled: enabled)
+    }
+
+    func editSelects(files: [SoundFile], kind: UInt32, name: String, range: SelectsMembership? = nil, enabled: Bool = true) {
+        let ids = files.map { Int32($0.id) }
+        guard !ids.isEmpty else { return }
         performSelects {
-            try PortableSelects.edit(file: Int32(file.id), kind: kind, name: name, range: range, enabled: enabled)
+            try PortableSelects.edit(files: ids, kind: kind, name: name, range: range, enabled: enabled)
             return String(localized: "Saved in the catalog.")
         }
     }

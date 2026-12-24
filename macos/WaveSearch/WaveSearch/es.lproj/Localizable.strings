@@ -7,6 +7,7 @@
 "%@ is searchable; background refinement follows the selected mode" = "Ya puedes buscar en %@; el refinamiento en segundo plano seguirá el modo seleccionado";
 "%@ items/min · %@ active processing" = "%@ elementos/min · %@ de procesamiento activo";
 "%@ of %@" = "%@ de %@";
+"%@ of %@ selected" = "%@ de %@ seleccionados";
 "%@ · %@" = "%@ · %@";
 "%@ · %@ skipped" = "%@ · %@ omitidos";
 "%@ · %u" = "%@ · %u";
@@ -93,6 +94,8 @@
 "Collection name" = "Nombre de la colección";
 "Collections" = "Colecciones";
 "Complete" = "Completo";
+"Copied for editor: %@ files" = "Copiados para el editor: %@ archivos";
+"Copy %@ for Editor" = "Copiar %@ para el editor";
 "Copy a file URL using your editor import preference; selected ranges are trimmed only in Copy files to Exports mode" = "Copia una URL de archivo según la preferencia de importación; los rangos seleccionados solo se recortan en el modo Copiar archivos a Exports";
 "Copy files to Exports" = "Copiar archivos a Exports";
 "Copy for Editor" = "Copiar para el editor";

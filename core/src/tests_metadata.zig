@@ -1355,7 +1355,7 @@ test "metadata extractor refresh updates search_text and duration_ms while prese
     const wav_path = try fixture.path("refresh_clip.wav");
     defer allocator.free(wav_path);
     try support.legacy_waveforms.saveWaveformCacheBlob(wav_path, "WWF2");
-    try db.selectsEdit(file_id, .tag, "keepme", -1, -1, true);
+    try db.selectsEdit(&.{file_id}, .tag, "keepme", -1, -1, true);
     db.close();
 
     // Simulate an older extractor with zero duration and an obsolete token in search_text.

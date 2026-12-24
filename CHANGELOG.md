@@ -8,6 +8,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Selecting several sounds in both apps to drag, copy, reveal, tag, collect or
+  mark as favourites together. A batch edit changes every sound or none
+  (`WS_CAP_SELECTS_BATCH`, `ws_selects_edit_v2`).
 - Sorting by name, duration, sample rate or modification date in both apps: click a
   column header, again to reverse it, and once more for relevance. The order is
   remembered (`WS_CAP_SEARCH_PAGES`, `ws_search_page_v1`, catalog schema 22).

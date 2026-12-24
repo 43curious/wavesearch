@@ -95,12 +95,12 @@ nonisolated enum PortableSelects {
         return Data(String(cString: json).utf8)
     }
 
-    static func edit(file: Int32, kind: UInt32, name: String, range: SelectsMembership?, enabled: Bool) throws {
+    static func edit(files: [Int32], kind: UInt32, name: String, range: SelectsMembership?, enabled: Bool) throws {
         guard !name.utf8.contains(0) else {
             throw NSError(domain: "WaveSearch.Selects", code: 2,
                           userInfo: [NSLocalizedDescriptionKey: String(localized: "Use a shorter, non-empty tag or collection name.")])
         }
-        let result = name.withCString { ws_selects_edit_v1(file, kind, $0, range?.start_ms ?? -1, range?.end_ms ?? -1, enabled ? 1 : 0) }
+        let result = name.withCString { ws_selects_edit_v2(files, UInt32(files.count), kind, $0, range?.start_ms ?? -1, range?.end_ms ?? -1, enabled ? 1 : 0) }
         guard result == 0 else { throw failure() }
     }
 

@@ -167,9 +167,10 @@ public:
     std::vector<CategoryFacet> categories(int folderId = -1) const;
     std::optional<RefinementStatus> refinementStatus() const;
 
-    bool setFavourite(int fileId, bool enabled, std::string* errorOut = nullptr);
-    bool editTag(int fileId, const std::string& tag, bool enabled, std::string* errorOut = nullptr);
-    bool editCollection(int fileId, const std::string& name, int64_t startMs, int64_t endMs,
+    /// Each edit applies to every file, or to none.
+    bool setFavourite(const std::vector<int>& fileIds, bool enabled, std::string* errorOut = nullptr);
+    bool editTag(const std::vector<int>& fileIds, const std::string& tag, bool enabled, std::string* errorOut = nullptr);
+    bool editCollection(const std::vector<int>& fileIds, const std::string& name, int64_t startMs, int64_t endMs,
                         bool enabled, std::string* errorOut = nullptr);
     bool renameSelects(uint32_t kind, const std::string& oldName, const std::string& newName,
                        std::string* errorOut = nullptr);

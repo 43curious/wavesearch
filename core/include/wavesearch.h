@@ -32,6 +32,7 @@ extern "C" {
 #define WS_CAP_ENGINE_HANDLE     (UINT64_C(1) << 19)
 #define WS_CAP_SCAN_ISSUES       (UINT64_C(1) << 20)
 #define WS_CAP_SEARCH_PAGES      (UINT64_C(1) << 21)
+#define WS_CAP_SELECTS_BATCH     (UINT64_C(1) << 22)
 // Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -133,8 +134,12 @@ int ws_selects_seed_favourites_v1(const char *json, uint64_t length);
 // Edit one indexed file. name required for tags/collections (1..128 UTF-8 bytes).
 // start/end=-1 means whole file; ranges only for collections, 0<=start<end<=INT32_MAX.
 // enabled must be 0/1. All edits return 0 success, -1 error; no source file I/O.
+WS_SUPERSEDED("ws_selects_edit_v2")
 int ws_selects_edit_v1(int file_id, uint32_t kind, const char *name,
                       int64_t start_ms, int64_t end_ms, int enabled);
+// WS_CAP_SELECTS_BATCH: the same edit for 1...100000 files, all or none.
+int ws_selects_edit_v2(const int *file_ids, uint32_t count, uint32_t kind, const char *name,
+                       int64_t start_ms, int64_t end_ms, int enabled);
 // WS_CAP_SELECTS_RENAME: rename a tag/collection across all saved references.
 // Names are byte-exact, non-empty UTF-8 (1..128 bytes). Existing destination
 // names merge; distinct ranges survive. Same/absent names are successful no-ops.

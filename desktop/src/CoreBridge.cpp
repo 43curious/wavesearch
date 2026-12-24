@@ -344,25 +344,25 @@ std::optional<RefinementStatus> Engine::refinementStatus() const {
     };
 }
 
-bool Engine::setFavourite(int fileId, bool enabled, std::string* errorOut) {
-    if (ws_selects_edit_v1(fileId, WS_SELECTS_FAVOURITE, "", -1, -1, enabled ? 1 : 0) != 0) {
+bool Engine::setFavourite(const std::vector<int>& fileIds, bool enabled, std::string* errorOut) {
+    if (ws_selects_edit_v2(fileIds.data(), static_cast<uint32_t>(fileIds.size()), WS_SELECTS_FAVOURITE, "", -1, -1, enabled ? 1 : 0) != 0) {
         assignError(errorOut, "Failed to update favourite");
         return false;
     }
     return true;
 }
 
-bool Engine::editTag(int fileId, const std::string& tag, bool enabled, std::string* errorOut) {
-    if (ws_selects_edit_v1(fileId, WS_SELECTS_TAG, tag.c_str(), -1, -1, enabled ? 1 : 0) != 0) {
+bool Engine::editTag(const std::vector<int>& fileIds, const std::string& tag, bool enabled, std::string* errorOut) {
+    if (ws_selects_edit_v2(fileIds.data(), static_cast<uint32_t>(fileIds.size()), WS_SELECTS_TAG, tag.c_str(), -1, -1, enabled ? 1 : 0) != 0) {
         assignError(errorOut, "Failed to update tag");
         return false;
     }
     return true;
 }
 
-bool Engine::editCollection(int fileId, const std::string& name, int64_t startMs, int64_t endMs,
+bool Engine::editCollection(const std::vector<int>& fileIds, const std::string& name, int64_t startMs, int64_t endMs,
                             bool enabled, std::string* errorOut) {
-    if (ws_selects_edit_v1(fileId, WS_SELECTS_COLLECTION, name.c_str(), startMs, endMs, enabled ? 1 : 0) != 0) {
+    if (ws_selects_edit_v2(fileIds.data(), static_cast<uint32_t>(fileIds.size()), WS_SELECTS_COLLECTION, name.c_str(), startMs, endMs, enabled ? 1 : 0) != 0) {
         assignError(errorOut, "Failed to update collection");
         return false;
     }

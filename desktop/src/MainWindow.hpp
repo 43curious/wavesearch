@@ -66,6 +66,9 @@ private:
     void openSelectsDialog();
     void selectRow(int row, bool autoplay = false);
     void toggleFavourite();
+    /// The selected rows in list order, or the sound in the player.
+    std::vector<SoundFile> selection() const;
+    std::vector<int> selectedIds() const;
     void addLibraryFolder();
     void removeSelectedLibrary();
     void showSkippedFiles(int folderId);

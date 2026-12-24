@@ -14,7 +14,25 @@ final class SearchState: ObservableObject {
     @Published fileprivate(set) var total = 0
     @Published fileprivate(set) var isApproximate = false
     @Published var order = ResultOrder()
-    @Published var selectedFile: SoundFile?
+    /// The sound in the player, one of the selected rows.
+    @Published var selectedFile: SoundFile? {
+        didSet {
+            guard let id = selectedFile?.id else { selectedIDs = []; return }
+            if !selectedIDs.contains(id) { selectedIDs = [id] }
+        }
+    }
+    @Published fileprivate(set) var selectedIDs: Set<Int> = []
+
+    /// Every selected sound in list order.
+    var selectedFiles: [SoundFile] {
+        guard selectedIDs.count > 1 else { return selectedFile.map { [$0] } ?? [] }
+        return results.filter { selectedIDs.contains($0.id) }
+    }
+
+    /// What an action on `file` applies to: the selection when it is part of it.
+    func targets(of file: SoundFile) -> [SoundFile] {
+        selectedIDs.contains(file.id) ? selectedFiles : [file]
+    }
     @Published var isSearching = false
     @Published var selectedFolderId: Int?
     @Published var exampleSource: SearchRequest.ExampleSource?
@@ -215,7 +233,19 @@ extension AppStore {
     func selectFile(_ file: SoundFile, autoplay: Bool? = nil) {
         guard canUseLibrary else { return }
         selectedFile = file
+        if search.selectedIDs != [file.id] { search.selectedIDs = [file.id] }
         PlayerController.shared.load(file, autoplay: autoplay)
+    }
+
+    /// Selects the rows a click or Shift-arrow chose. The last one added goes to the player.
+    func selectRows(_ ids: Set<Int>) {
+        guard canUseLibrary, !ids.isEmpty, ids != search.selectedIDs else { return }
+        let added = ids.subtracting(search.selectedIDs)
+        let keepsCurrent = added.count != 1 && selectedFile.map { ids.contains($0.id) } == true
+        if !keepsCurrent, let file = results.first(where: { added.count == 1 ? added.contains($0.id) : ids.contains($0.id) }) {
+            selectFile(file, autoplay: ids.count > 1 ? false : nil)
+        }
+        search.selectedIDs = ids
     }
 
     func chooseSearchExample() {
@@ -289,13 +319,19 @@ extension AppStore {
         PlayerController.shared.playFromSelectionStart()
     }
 
-    func revealSelectedResult() {
-        guard let selectedFile else { return }
-        NSWorkspace.shared.selectFile(selectedFile.path, inFileViewerRootedAtPath: "")
+    func revealSelectedResult() { reveal(search.selectedFiles) }
+
+    func reveal(_ files: [SoundFile]) {
+        guard !files.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(files.map(\.url))
     }
 
     private func applyResults(_ files: [SoundFile], deferAutoSelect: Bool = false) {
         results = files
+        if search.selectedIDs.count > 1 {
+            let loaded = search.selectedIDs.intersection(files.map(\.id))
+            if loaded != search.selectedIDs { search.selectedIDs = loaded }
+        }
 
         if let selectedFile, files.contains(selectedFile) {
             return

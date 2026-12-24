@@ -11,6 +11,7 @@ const Fixture = support.Fixture;
 const writeWav = support.writeWav;
 const openFixture = support.openFixture;
 const rawExec = support.rawExec;
+const rawScalar = support.rawScalar;
 
 test "portable selects round trip moves missing references ranges and conflict merges" {
     const selects = @import("selects.zig");
@@ -22,17 +23,26 @@ test "portable selects round trip moves missing references ranges and conflict m
     try search.indexFolderWithOptions(allocator, 1, first.root, .{ .deep = true });
     const one = (try db.inspectFile("one.wav")).?;
     const two = (try db.inspectFile("two.wav")).?;
-    try db.selectsEdit(@intCast(one.id), .favourite, "", -1, -1, true);
-    try db.selectsEdit(@intCast(one.id), .tag, "lluvia 東京", -1, -1, true);
-    try db.selectsEdit(@intCast(one.id), .collection, "Proyecto café", 100, 500, true);
-    try db.selectsEdit(@intCast(two.id), .tag, "missing reference", -1, -1, true);
+    try db.selectsEdit(&.{@intCast(one.id)}, .favourite, "", -1, -1, true);
+    try db.selectsEdit(&.{@intCast(one.id)}, .tag, "lluvia 東京", -1, -1, true);
+    try db.selectsEdit(&.{@intCast(one.id)}, .collection, "Proyecto café", 100, 500, true);
+    try db.selectsEdit(&.{@intCast(two.id)}, .tag, "missing reference", -1, -1, true);
     const before = try db.selectsExport(allocator);
     defer allocator.free(before);
     const merge = try db.selectsImport(allocator, before);
     try std.testing.expectEqual(@as(u32, 2), merge.merged);
     try std.testing.expectEqual(@as(u32, 0), merge.imported);
-    try std.testing.expectError(error.InvalidSelectsRange, db.selectsEdit(@intCast(one.id), .collection, "Bad", 100, 90, true));
-    try std.testing.expectError(error.InvalidSelectsName, db.selectsEdit(@intCast(one.id), .tag, "", -1, -1, true));
+    // A batch applies to every file or, when one is missing, to none.
+    const both = [_]i32{ @intCast(one.id), @intCast(two.id) };
+    const count_tags = "SELECT COUNT(*) FROM user_tags WHERE name='both'";
+    try std.testing.expectError(error.SelectsFileMissing, db.selectsEdit(&.{ both[0], 9999 }, .tag, "both", -1, -1, true));
+    try std.testing.expectEqual(0, try rawScalar(first.db_path, count_tags));
+    try db.selectsEdit(&both, .tag, "both", -1, -1, true);
+    try std.testing.expectEqual(2, try rawScalar(first.db_path, count_tags));
+    try db.selectsEdit(&both, .tag, "both", -1, -1, false);
+    try std.testing.expectEqual(0, try rawScalar(first.db_path, count_tags));
+    try std.testing.expectError(error.InvalidSelectsRange, db.selectsEdit(&.{@intCast(one.id)}, .collection, "Bad", 100, 90, true));
+    try std.testing.expectError(error.InvalidSelectsName, db.selectsEdit(&.{@intCast(one.id)}, .tag, "", -1, -1, true));
     try first.tmp.dir.rename("one.wav", first.tmp.dir, "moved.wav", io);
     try first.tmp.dir.deleteFile(io, "two.wav");
     try search.indexFolderWithOptions(allocator, 1, first.root, .{ .deep = true });
@@ -107,7 +117,7 @@ test "portable selects round trip moves missing references ranges and conflict m
     const backup = try second.path("selects-backup.sqlite");
     defer allocator.free(backup);
     try db.backup.backupTo(backup);
-    try db.selectsEdit(rows[0].file_id, .favourite, "", -1, -1, false);
+    try db.selectsEdit(&.{rows[0].file_id}, .favourite, "", -1, -1, false);
     try db.backup.restoreFrom(backup);
     const restored = try db.selectsExport(allocator);
     defer allocator.free(restored);
@@ -124,12 +134,12 @@ test "renaming annotations merges exact duplicates and retains unresolved refere
     try search.indexFolder(allocator, 1, fixture.root);
     const file = (try db.inspectFile("sound.wav")).?;
     const id: i32 = @intCast(file.id);
-    try db.selectsEdit(id, .favourite, "", -1, -1, true);
-    for ([_][]const u8{ "Old 雨", "New 東京", "café", "cafe\u{301}" }) |name| try db.selectsEdit(id, .tag, name, -1, -1, true);
-    try db.selectsEdit(id, .collection, "Old", -1, -1, true);
-    try db.selectsEdit(id, .collection, "Old", 100, 500, true);
-    try db.selectsEdit(id, .collection, "New", 100, 500, true);
-    try db.selectsEdit(id, .collection, "New", 200, 600, true);
+    try db.selectsEdit(&.{id}, .favourite, "", -1, -1, true);
+    for ([_][]const u8{ "Old 雨", "New 東京", "café", "cafe\u{301}" }) |name| try db.selectsEdit(&.{id}, .tag, name, -1, -1, true);
+    try db.selectsEdit(&.{id}, .collection, "Old", -1, -1, true);
+    try db.selectsEdit(&.{id}, .collection, "Old", 100, 500, true);
+    try db.selectsEdit(&.{id}, .collection, "New", 100, 500, true);
+    try db.selectsEdit(&.{id}, .collection, "New", 200, 600, true);
     _ = try db.selectsImport(allocator, "{\"version\":1,\"sources\":[{\"path\":\"/missing/rain.wav\",\"favourite\":true,\"tags\":[\"Old 雨\"],\"collections\":[{\"name\":\"Old\",\"start_ms\":10,\"end_ms\":20}]}]}");
     const before = try db.selectsExport(allocator);
     defer allocator.free(before);
@@ -221,8 +231,8 @@ test "removing saved references clears only their annotations and retains legacy
     const seed = try std.json.Stringify.valueAlloc(allocator, &[_][]const u8{ path, "/missing/café.wav", "/missing/retained.wav" }, .{});
     defer allocator.free(seed);
     try db.selectsSeed(allocator, seed);
-    try db.selectsEdit(@intCast(original.id), .tag, "雨 café", -1, -1, true);
-    try db.selectsEdit(@intCast(original.id), .collection, "Proyecto", 100, 500, true);
+    try db.selectsEdit(&.{@intCast(original.id)}, .tag, "雨 café", -1, -1, true);
+    try db.selectsEdit(&.{@intCast(original.id)}, .collection, "Proyecto", 100, 500, true);
     const before = try db.selectsExport(allocator);
     defer allocator.free(before);
     var parsed = try std.json.parseFromSlice(selects.Document, allocator, before, .{});
@@ -316,10 +326,10 @@ test "tag: filters require every named user tag in lexical, filter-only and hybr
     const soft = (try db.inspectFile("rain_soft.wav")).?;
     const hard = (try db.inspectFile("rain_hard.wav")).?;
     const door = (try db.inspectFile("door.wav")).?;
-    try db.selectsEdit(@intCast(soft.id), .tag, "Keeper", -1, -1, true);
-    try db.selectsEdit(@intCast(soft.id), .tag, "Field Rec", -1, -1, true);
-    try db.selectsEdit(@intCast(hard.id), .tag, "keeper", -1, -1, true);
-    try db.selectsEdit(@intCast(door.id), .tag, "Field Rec", -1, -1, true);
+    try db.selectsEdit(&.{@intCast(soft.id)}, .tag, "Keeper", -1, -1, true);
+    try db.selectsEdit(&.{@intCast(soft.id)}, .tag, "Field Rec", -1, -1, true);
+    try db.selectsEdit(&.{@intCast(hard.id)}, .tag, "keeper", -1, -1, true);
+    try db.selectsEdit(&.{@intCast(door.id)}, .tag, "Field Rec", -1, -1, true);
 
     var rows: [8]main_c.WSResult = undefined;
     try std.testing.expectEqual(@as(usize, 2), try search.search(allocator, "rain tag:keeper", null, &rows, rows.len));

@@ -8,6 +8,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace ws::ui {
 
@@ -39,15 +40,17 @@ void refill(QListWidget* list, Fill fill) {
 }
 } // namespace
 
-SelectsDialog::SelectsDialog(const std::optional<ws::SoundFile>& selectedFile,
+SelectsDialog::SelectsDialog(const std::vector<ws::SoundFile>& sounds,
                              std::optional<std::pair<qint64, qint64>> rangeMs, QWidget* parent)
-    : QDialog(parent), fileId_(selectedFile ? selectedFile->fileId : 0), rangeMs_(rangeMs) {
+    : QDialog(parent), rangeMs_(rangeMs) {
+    for (const auto& sound : sounds) fileIds_.append(sound.fileId);
     setWindowTitle(tr("Tags, Collections & Selects"));
     resize(520, 560);
     auto* root = new QVBoxLayout(this);
 
-    auto* soundBox = new QGroupBox(selectedFile ? QString::fromStdString(selectedFile->name) : tr("No sound selected"), this);
-    soundBox->setEnabled(fileId_ > 0);
+    auto* soundBox = new QGroupBox(sounds.empty() ? tr("No sound selected")
+        : sounds.size() == 1 ? QString::fromStdString(sounds.front().name) : tr("%1 sounds selected").arg(sounds.size()), this);
+    soundBox->setEnabled(!sounds.empty());
     auto* soundLayout = new QVBoxLayout(soundBox);
     auto* form = new QFormLayout();
     const auto addRow = [&](const QString& label, const QString& placeholder, const QString& action) {
@@ -66,7 +69,7 @@ SelectsDialog::SelectsDialog(const std::optional<ws::SoundFile>& selectedFile,
     };
     const auto [tagEdit, addTag] = addRow(tr("Tag:"), tr("Tag name (e.g. metal, keeper)"), tr("Add Tag"));
     const auto [collectionEdit, addCollection] =
-        addRow(tr("Collection:"), tr("Collection name (e.g. Trailer)"), rangeMs_ ? tr("Add Range") : tr("Add Sound"));
+        addRow(tr("Collection:"), tr("Collection name (e.g. Trailer)"), rangeMs_ ? tr("Add Range") : sounds.size() > 1 ? tr("Add Sounds") : tr("Add Sound"));
     tagEdit_ = tagEdit;
     collectionEdit_ = collectionEdit;
     soundLayout->addLayout(form);
@@ -75,7 +78,7 @@ SelectsDialog::SelectsDialog(const std::optional<ws::SoundFile>& selectedFile,
             tr("New collections save the preview range, %1–%2 s.").arg(seconds(rangeMs_->first), seconds(rangeMs_->second)), soundBox));
     }
     saved_ = new QListWidget(soundBox);
-    saved_->setAccessibleName(tr("Tags and collections of this sound"));
+    saved_->setAccessibleName(tr("Tags and collections of the selection"));
     soundLayout->addWidget(saved_);
     auto* savedRow = new QHBoxLayout();
     removeButton_ = new QPushButton(tr("Remove"), soundBox);
@@ -113,20 +116,20 @@ SelectsDialog::SelectsDialog(const std::optional<ws::SoundFile>& selectedFile,
     connect(names_, &QListWidget::currentItemChanged, this, &SelectsDialog::updateButtons);
     connect(names_, &QListWidget::itemDoubleClicked, browseButton_, &QPushButton::click);
     connect(addTag, &QPushButton::clicked, this, [this] {
-        emit tagEdited(fileId_, tagEdit_->text().trimmed(), true);
+        emit tagEdited(tagEdit_->text().trimmed(), true);
         tagEdit_->clear();
     });
     connect(addCollection, &QPushButton::clicked, this, [this] {
         SavedCollection collection{collectionEdit_->text().trimmed()};
         if (rangeMs_) std::tie(collection.startMs, collection.endMs) = *rangeMs_;
-        emit collectionEdited(fileId_, collection, true);
+        emit collectionEdited(collection, true);
         collectionEdit_->clear();
     });
     connect(removeButton_, &QPushButton::clicked, this, [this] {
         const auto* item = saved_->currentItem();
         const QString name = item->data(kNameRole).toString();
-        if (item->data(kKindRole).toUInt() == WS_SELECTS_TAG) emit tagEdited(fileId_, name, false);
-        else emit collectionEdited(fileId_, {name, item->data(kStartRole).toLongLong(), item->data(kEndRole).toLongLong()}, false);
+        if (item->data(kKindRole).toUInt() == WS_SELECTS_TAG) emit tagEdited(name, false);
+        else emit collectionEdited({name, item->data(kStartRole).toLongLong(), item->data(kEndRole).toLongLong()}, false);
     });
     connect(useRangeButton_, &QPushButton::clicked, this, [this] {
         const auto* item = saved_->currentItem();
@@ -160,7 +163,14 @@ SelectsDialog::SelectsDialog(const std::optional<ws::SoundFile>& selectedFile,
 
 void SelectsDialog::setSelects(const Selects& selects) {
     refill(saved_, [&] {
-        const FileSelects file = selects.files.value(fileId_);
+        // Everything that at least one of the sounds has.
+        FileSelects file;
+        for (const int id : std::as_const(fileIds_)) {
+            const FileSelects one = selects.files.value(id);
+            for (const auto& tag : one.tags) if (!file.tags.contains(tag)) file.tags.append(tag);
+            for (const auto& collection : one.collections)
+                if (std::ranges::find(file.collections, collection) == file.collections.end()) file.collections.push_back(collection);
+        }
         for (const auto& tag : file.tags) addEntry(saved_, tr("Tag: %1").arg(tag), WS_SELECTS_TAG, tag);
         for (const auto& collection : file.collections) {
             const QString range = collection.startMs < 0 ? tr("whole sound")

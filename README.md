@@ -227,6 +227,10 @@ Results start with the best matches and load as you scroll. Click **Name**,
 **Duration**, **Sample Rate** or **Modified** to sort all of them, again to reverse
 the order, and once more to return to relevance.
 
+Select several sounds with **⌘** or **⇧** (**Ctrl** or **Shift** on Linux and
+Windows) to drag, copy, tag or mark them as favourites together. The last one you
+add plays in the preview.
+
 WAV metadata search includes `bext`, `iXML`, XMP and `LIST/INFO` before or after
 audio data. UTF-8 descriptions remain searchable without XML tag noise.
 Indexed WAV/AIFF technical metadata also avoids repeated native inspection while

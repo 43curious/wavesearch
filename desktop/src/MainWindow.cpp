@@ -142,10 +142,14 @@ void MainWindow::connectWorker() {
                 } else {
                     QHash<int, QString> names;
                     for (const auto& library : libraries_) names.insert(library.id, library.name);
-                    const int selected = selectedFile_ ? selectedFile_->fileId : 0;
+                    const auto selected = selection();
                     resultsModel_->setResults(std::move(page.files), names);
-                    // Keep the selection when a refresh still shows the same sound.
-                    if (const int row = resultsModel_->rowOf(selected); row >= 0) resultsView_->selectRow(row);
+                    // Keep the selection when a refresh still shows the same sounds.
+                    if (const int row = selectedFile_ ? resultsModel_->rowOf(selectedFile_->fileId) : -1; row >= 0) resultsView_->selectRow(row);
+                    for (const auto& file : selected) {
+                        if (const int row = resultsModel_->rowOf(file.fileId); row >= 0)
+                            resultsView_->selectionModel()->select(resultsModel_->index(row, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+                    }
                 }
                 if (libraries_.isEmpty()) statusLabel_->setText(tr("Add a library to start"));
                 else if (page.approximate) statusLabel_->setText(tr("%1 that come close; nothing has these words").arg(soundCount(static_cast<int>(total_))));
@@ -319,7 +323,7 @@ QWidget* MainWindow::buildWorkspace() {
     resultsView_->setAccessibleName(tr("Results"));
     resultsView_->setModel(resultsModel_);
     resultsView_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    resultsView_->setSelectionMode(QAbstractItemView::SingleSelection);
+    resultsView_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     resultsView_->setDragEnabled(true);
     resultsView_->setDragDropMode(QAbstractItemView::DragOnly);
     resultsView_->setAlternatingRowColors(true);
@@ -339,6 +343,12 @@ QWidget* MainWindow::buildWorkspace() {
     descending_ = settings_.value(QStringLiteral("sortDescending"), false).toBool();
     connect(resultsView_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& current, const QModelIndex&) { if (current.isValid()) selectRow(current.row()); });
+    connect(resultsView_->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
+        const auto count = static_cast<int>(resultsView_->selectionModel()->selectedRows().size());
+        if (count > 1) statusLabel_->setText(tr("%1 of %2 selected").arg(QLocale().toString(count), soundCount(static_cast<int>(total_))));
+        else if (count == 1) statusLabel_->setText(soundCount(static_cast<int>(total_)));
+        updateFavouriteButton();
+    });
     connect(resultsView_, &QTableView::doubleClicked, this, [this](const QModelIndex& index) { selectRow(index.row(), true); });
     connect(resultsView_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
         const auto* bar = resultsView_->verticalScrollBar();
@@ -347,7 +357,7 @@ QWidget* MainWindow::buildWorkspace() {
     connect(resultsView_, &QTableView::customContextMenuRequested, this, [this](const QPoint& position) {
         const QModelIndex index = resultsView_->indexAt(position);
         if (!index.isValid()) return;
-        selectRow(index.row());
+        if (!resultsView_->selectionModel()->isRowSelected(index.row())) resultsView_->selectRow(index.row());
         QMenu menu(this);
         menu.addAction(tr("Play Preview"), player_, &PreviewPlayer::playFromSelectionStart);
         menu.addAction(tr("Find Similar Sounds"), this, &MainWindow::triggerSimilarSearch);
@@ -652,18 +662,20 @@ void MainWindow::triggerSimilarSearch() {
 void MainWindow::openSelectsDialog() {
     std::optional<std::pair<qint64, qint64>> range;
     const auto duration = static_cast<double>(player_->durationMs());
-    if (const auto selection = waveform_->selection(); selection && duration > 0) {
-        range = std::pair(static_cast<qint64>(selection->first * duration), static_cast<qint64>(selection->second * duration));
+    const auto sounds = selection();
+    const auto ids = selectedIds();
+    if (const auto marked = waveform_->selection(); marked && duration > 0 && sounds.size() == 1) {
+        range = std::pair(static_cast<qint64>(marked->first * duration), static_cast<qint64>(marked->second * duration));
         if (range->second <= range->first) range.reset();
     }
-    SelectsDialog dialog(selectedFile_, range, this);
+    SelectsDialog dialog(sounds, range, this);
     selectsDialog_ = &dialog;
     dialog.setSelects(selects_);
-    connect(&dialog, &SelectsDialog::tagEdited, this, [this](int id, const QString& tag, bool enabled) {
-        onWorker([=](LibraryWorker& w) { w.editTag(id, tag, enabled); });
+    connect(&dialog, &SelectsDialog::tagEdited, this, [this, ids](const QString& tag, bool enabled) {
+        onWorker([=](LibraryWorker& w) { w.editTag(ids, tag, enabled); });
     });
-    connect(&dialog, &SelectsDialog::collectionEdited, this, [this](int id, const SavedCollection& collection, bool enabled) {
-        onWorker([=](LibraryWorker& w) { w.editCollection(id, collection, enabled); });
+    connect(&dialog, &SelectsDialog::collectionEdited, this, [this, ids](const SavedCollection& collection, bool enabled) {
+        onWorker([=](LibraryWorker& w) { w.editCollection(ids, collection, enabled); });
     });
     connect(&dialog, &SelectsDialog::renameRequested, this, [this](uint32_t kind, const QString& from, const QString& to) {
         onWorker([=](LibraryWorker& w) { w.renameSelects(kind, from, to); });
@@ -706,16 +718,35 @@ void MainWindow::selectRow(int row, bool autoplay) {
     player_->load(file->fileId, QString::fromStdString(file->path), autoplay);
 }
 
+std::vector<SoundFile> MainWindow::selection() const {
+    QList<int> rows;
+    for (const auto& index : resultsView_->selectionModel()->selectedRows()) rows.append(index.row());
+    std::sort(rows.begin(), rows.end());
+    std::vector<SoundFile> files;
+    for (const int row : std::as_const(rows)) files.push_back(*resultsModel_->fileAt(row));
+    // The sound in the player may have left the list.
+    if (files.empty() && selectedFile_) files.push_back(*selectedFile_);
+    return files;
+}
+
+std::vector<int> MainWindow::selectedIds() const {
+    std::vector<int> ids;
+    for (const auto& file : selection()) ids.push_back(file.fileId);
+    return ids;
+}
+
 void MainWindow::updateFavouriteButton() {
-    favouriteButton_->setEnabled(selectedFile_.has_value());
-    favouriteButton_->setChecked(selectedFile_ && selects_.favourites.contains(selectedFile_->fileId));
+    const auto ids = selectedIds();
+    favouriteButton_->setEnabled(!ids.empty());
+    favouriteButton_->setChecked(!ids.empty() && std::ranges::all_of(ids, [this](int id) { return selects_.favourites.contains(id); }));
 }
 
 void MainWindow::toggleFavourite() {
-    if (!selectedFile_) return;
-    const int id = selectedFile_->fileId;
-    const bool enabled = !selects_.favourites.contains(id);
-    onWorker([=](LibraryWorker& w) { w.setFavourite(id, enabled); });
+    const auto ids = selectedIds();
+    if (ids.empty()) return;
+    // Marks every sound unless all of them already are.
+    const bool enabled = !std::ranges::all_of(ids, [this](int id) { return selects_.favourites.contains(id); });
+    onWorker([=](LibraryWorker& w) { w.setFavourite(ids, enabled); });
 }
 
 bool MainWindow::addLibrary(const QString& path, QString* problem) {

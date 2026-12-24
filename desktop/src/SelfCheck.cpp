@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHeaderView>
+#include <QMimeData>
 #include <QProcess>
 #include <QSslSocket>
 #include <QTemporaryDir>
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <memory>
 
 namespace ws::ui {
 
@@ -199,13 +201,28 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         window.toggleFavourite();
         check(waitFor([&] { return window.selects_.favourites.contains(rain.fileId) && window.favouriteButton_->isChecked(); }, 5'000), "favourite saved", status());
         window.onWorker([id = rain.fileId](LibraryWorker& w) {
-            w.editTag(id, QStringLiteral("keeper"), true);
-            w.editCollection(id, {QStringLiteral("Trailer"), 500, 1500}, true);
+            w.editTag({id}, QStringLiteral("keeper"), true);
+            w.editCollection({id}, {QStringLiteral("Trailer"), 500, 1500}, true);
         });
         check(finds(QStringLiteral("tag:keeper"), QStringLiteral("Heavy Rain.wav")), "tags are searchable");
         check(waitFor([&] { return window.selects_.files.value(rain.fileId).collections.size() == 1; }, 5'000), "collections keep their range");
         window.onWorker([](LibraryWorker& w) { w.renameSelects(WS_SELECTS_COLLECTION, QStringLiteral("Trailer"), QStringLiteral("Teaser")); });
         check(waitFor([&] { return window.selects_.collections.contains(QStringLiteral("Teaser")); }, 5'000), "collections rename", status());
+
+        // Several sounds drag and change together, and survive a refresh.
+        window.searchEdit_->clear();
+        waitFor([&] { return settled() && model.rowCount() == expected; }, 5'000);
+        window.resultsView_->selectAll();
+        const std::unique_ptr<QMimeData> dragged(model.mimeData(window.resultsView_->selectionModel()->selectedIndexes()));
+        check(dragged->urls().size() == expected, "several sounds drag together", QString::number(dragged->urls().size()));
+        window.toggleFavourite(); // One of them already is.
+        check(waitFor([&] { return window.selects_.favourites.size() == expected && window.favouriteButton_->isChecked(); }, 5'000), "several favourites saved", status());
+        window.browse(window.shown_);
+        check(waitFor(settled) && static_cast<int>(window.selection().size()) == expected, "a refresh keeps the selection", status());
+        window.toggleFavourite();
+        check(waitFor([&] { return window.selects_.favourites.isEmpty(); }, 5'000), "several favourites removed", status());
+        window.resultsView_->selectRow(model.rowOf(rain.fileId));
+        window.toggleFavourite();
 
         window.refinement_->setMode(WS_REFINEMENT_MODE_COMPLETE);
         const auto refined = [&] {
@@ -265,7 +282,7 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         const QString backup = scratch.filePath(QStringLiteral("copia ñ.sqlite"));
         window.onWorker([backup](LibraryWorker& w) { w.createBackup(backup); });
         check(waitFor([&] { return QFile::exists(backup) && status().contains(backup); }), "backup created", status());
-        window.onWorker([id = rain.fileId](LibraryWorker& w) { w.editTag(id, QStringLiteral("keeper"), false); });
+        window.onWorker([id = rain.fileId](LibraryWorker& w) { w.editTag({id}, QStringLiteral("keeper"), false); });
         check(waitFor([&] { return !window.selects_.tags.contains(QStringLiteral("keeper")); }, 5'000), "tag removed", status());
         window.restoreBackup(backup);
         check(!window.centralWidget()->isEnabled(), "window waits for the restore");

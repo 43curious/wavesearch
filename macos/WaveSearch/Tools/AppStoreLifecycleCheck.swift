@@ -139,7 +139,8 @@ struct AppStoreLifecycleCheck {
         store.query = "rain"
         store.selectedFolderId = 1
         store.selectedFile = SoundFile(id: 1, folderId: 1, path: "/fixture/rain.wav", name: "rain.wav", durationMs: 0, contentHash: 1)
-        precondition(storeChanges == 0 && searchChanges == 4, "SearchState must publish search mutations without invalidating AppStore")
+        // The query, the folder with its location, and the sound with its row.
+        precondition(storeChanges == 0 && searchChanges == 5, "SearchState must publish search mutations without invalidating AppStore")
         await store.shutdown()
         print("PASS: AppStore state slices isolate search, sidebar, selects, recovery and settings mutations")
     }
@@ -711,11 +712,11 @@ struct AppStoreLifecycleCheck {
         let file = SoundFile(id: 1, folderId: 1, path: source.path, name: "source.wav", durationMs: 43, contentHash: 1)
         // Capture publication without requiring the system pasteboard service.
         var published: URL?
-        let clipboard = AudioImportClipboard(writeURL: { published = $0; return true })
-        clipboard.copy(file: file, range: 0.25...0.75, behavior: .keepInPlace)
+        let clipboard = AudioImportClipboard(writeURLs: { published = $0.first; return true })
+        clipboard.copy(files: [file], range: 0.25...0.75, behavior: .keepInPlace)
         while clipboard.isCopying { await Task.yield() }
         precondition(published == source, "Keyboard copy must retain the full original URL in keep-in-place mode")
-        clipboard.copy(file: file, range: 0.25...0.75, behavior: .copyToExports)
+        clipboard.copy(files: [file], range: 0.25...0.75, behavior: .copyToExports)
         while clipboard.isCopying { await Task.yield() }
         let output = published!
         defer { try? FileManager.default.removeItem(at: output) }
@@ -723,17 +724,17 @@ struct AppStoreLifecycleCheck {
         precondition(clip.length == 1024 && clip.fileFormat.streamDescription.pointee.mBitsPerChannel == 24,
                      "Keyboard copy must export the same PCM24 range as dragging")
         published = nil
-        clipboard.copy(file: file, range: nil, behavior: .keepInPlace)
+        clipboard.copy(files: [file], range: nil, behavior: .keepInPlace)
         clipboard.cancel()
         await Task.yield()
         precondition(published == nil, "Canceled selection must not replace the clipboard")
-        clipboard.copy(file: file, range: nil, behavior: .keepInPlace)
+        clipboard.copy(files: [file], range: nil, behavior: .keepInPlace)
         await BlockingWorkRegistry.hostFiles.suspendAndDrain()
         BlockingWorkRegistry.hostFiles.resume()
         while clipboard.isCopying { await Task.yield() }
         precondition(published == nil, "Work from an older library generation must not replace the clipboard")
         var stillSelected = true
-        clipboard.copy(file: file, range: nil, behavior: .keepInPlace, canPublish: { stillSelected })
+        clipboard.copy(files: [file], range: nil, behavior: .keepInPlace, canPublish: { stillSelected })
         stillSelected = false
         while clipboard.isCopying { await Task.yield() }
         precondition(published == nil, "A changed selection must reject publication even before its view disappears")
@@ -875,9 +876,15 @@ struct AppStoreLifecycleCheck {
         await store.waitForSearch()
         precondition(store.results.map(\.id) == files.map(\.id) && !store.canBrowseMore, "Pages were missing or duplicated")
         precondition(store.search.total == 213)
+        store.selectRows([2, 5])
+        precondition(store.search.selectedFiles.map(\.id) == [2, 5] && store.search.targets(of: files[1]).count == 2)
+        store.selectRows([2, 5, 9])
+        precondition(store.selectedFile?.id == 9, "The row added last goes to the player")
+        precondition(store.search.targets(of: files[6]).map(\.id) == [7], "Actions on another row leave the selection alone")
         for expected in ["date true", "date false", "relevance false"] {
             store.sortResults(by: .date)
             await store.waitForSearch()
+            precondition(store.search.selectedIDs == [2, 5, 9], "A refresh keeps the selection")
             precondition(events.count(expected) == (expected.hasPrefix("rel") ? 2 : 1) && store.results.count == 200, "Sorting restarts from the first page")
         }
         await store.shutdown()

@@ -52,7 +52,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -503,7 +503,13 @@ pub export fn ws_selects_seed_favourites_v1(json: ?[*]const u8, length: u64) c_i
 pub export fn ws_selects_edit_v1(file_id: c_int, kind: u32, name: ?[*:0]const u8, start_ms: i64, end_ms: i64, enabled: c_int) c_int {
     const k = std.enums.fromInt(selects.Kind, kind) orelse return fail("InvalidSelectsKind");
     if (file_id <= 0 or (enabled != 0 and enabled != 1) or (k != .favourite and name == null)) return fail("InvalidSelectsEdit");
-    return cStatus(db.selectsEdit(file_id, k, if (name) |ptr| std.mem.span(ptr) else "", start_ms, end_ms, enabled == 1));
+    return cStatus(db.selectsEdit(&.{file_id}, k, if (name) |ptr| std.mem.span(ptr) else "", start_ms, end_ms, enabled == 1));
+}
+pub export fn ws_selects_edit_v2(file_ids: ?[*]const c_int, count: u32, kind: u32, name: ?[*:0]const u8, start_ms: i64, end_ms: i64, enabled: c_int) c_int {
+    const k = std.enums.fromInt(selects.Kind, kind) orelse return fail("InvalidSelectsKind");
+    const ids = (file_ids orelse return fail("InvalidSelectsEdit"))[0..count];
+    if (count == 0 or count > selects.MAX_SOURCES or (enabled != 0 and enabled != 1) or (k != .favourite and name == null)) return fail("InvalidSelectsEdit");
+    return cStatus(db.selectsEdit(ids, k, if (name) |ptr| std.mem.span(ptr) else "", start_ms, end_ms, enabled == 1));
 }
 pub export fn ws_selects_rename_v1(kind: u32, old_name: ?[*:0]const u8, new_name: ?[*:0]const u8) c_int {
     const k = std.enums.fromInt(selects.Kind, kind) orelse return fail("InvalidSelectsKind");

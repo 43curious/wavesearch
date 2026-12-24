@@ -114,21 +114,21 @@ void LibraryWorker::finishEdit(bool ok, const std::string& error, const QString&
     loadSelects(); // Also after a failure, so the interface returns to the saved state.
 }
 
-void LibraryWorker::setFavourite(int fileId, bool enabled) {
+void LibraryWorker::setFavourite(const std::vector<int>& fileIds, bool enabled) {
     std::string error;
-    const bool ok = engine_.setFavourite(fileId, enabled, &error);
+    const bool ok = engine_.setFavourite(fileIds, enabled, &error);
     finishEdit(ok, error);
 }
 
-void LibraryWorker::editTag(int fileId, const QString& tag, bool enabled) {
+void LibraryWorker::editTag(const std::vector<int>& fileIds, const QString& tag, bool enabled) {
     std::string error;
-    const bool ok = engine_.editTag(fileId, tag.toStdString(), enabled, &error);
+    const bool ok = engine_.editTag(fileIds, tag.toStdString(), enabled, &error);
     finishEdit(ok, error);
 }
 
-void LibraryWorker::editCollection(int fileId, const SavedCollection& collection, bool enabled) {
+void LibraryWorker::editCollection(const std::vector<int>& fileIds, const SavedCollection& collection, bool enabled) {
     std::string error;
-    const bool ok = engine_.editCollection(fileId, collection.name.toStdString(), collection.startMs, collection.endMs, enabled, &error);
+    const bool ok = engine_.editCollection(fileIds, collection.name.toStdString(), collection.startMs, collection.endMs, enabled, &error);
     finishEdit(ok, error);
 }
 

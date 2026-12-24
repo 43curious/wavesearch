@@ -110,6 +110,7 @@ struct PlayerPanel: View {
     let file: SoundFile
     /// Not observed: the workspace is already disabled while the library is unusable.
     let store: AppStore
+    var selectionCount = 1
     @ObservedObject private var player = PlayerController.shared
     @StateObject private var clipboard = AudioImportClipboard()
     @State private var showsSpectrum = false
@@ -227,11 +228,11 @@ struct PlayerPanel: View {
             Spacer(minLength: 0)
 
             Button {
-                clipboard.copy(file: file, range: player.selection) {
+                clipboard.copy(files: store.search.targets(of: file), range: selectionCount > 1 ? nil : player.selection) {
                     store.canUseLibrary && store.selectedFile == file
                 }
             } label: {
-                Label("Copy for Editor", systemImage: "doc.on.clipboard")
+                Label(selectionCount > 1 ? "Copy \(selectionCount.formatted()) for Editor" : "Copy for Editor", systemImage: "doc.on.clipboard")
                     .frame(maxWidth: .infinity)
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
