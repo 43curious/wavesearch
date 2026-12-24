@@ -456,6 +456,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Windows rescans no longer rewrite nested file paths with mixed `/` and `\`
+  separators, which broke path lookups and forced per-row path updates (#40).
+- CI installs the pinned Zig compiler from community mirrors, checked only
+  against `.zig-checksums`, so a slow ziglang.org no longer fails every job.
 - Bundled Zig's `compiler_rt` (`bundle_compiler_rt = true`) in `core/build.zig`
   static library targets (`macLibrary` and `lib`) so universal macOS `x86_64`
   Xcode Release builds and non-Zig static linkers resolve Zig runtime helpers

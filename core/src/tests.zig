@@ -888,7 +888,7 @@ test "compact staging preserves retained analysis, moves roots and removes only 
     try std.testing.expectEqual(@as(i64, 1), (try db.waveforms.waveformCacheStatus()).universal_count);
     var results: [1]main_c.WSResult = undefined;
     try std.testing.expectEqual(@as(usize, 1), try search.search(allocator, "bronze bell", 1, &results, results.len));
-    try std.testing.expectEqualStrings("/new/nested/keep.wav", std.mem.sliceTo(&results[0].path, 0));
+    try std.testing.expectEqualStrings("/new/nested" ++ std.fs.path.sep_str ++ "keep.wav", std.mem.sliceTo(&results[0].path, 0));
     try std.testing.expectEqual(@as(i32, 1000), results[0].duration_ms);
     var ambiguous = try db.IndexStage.init(1, null);
     defer ambiguous.deinit();
@@ -1100,8 +1100,10 @@ test "derived counters survive rollback source changes and checked compaction wi
     try std.testing.expectEqual(@as(i64, 1), (try db.embeddings.semanticStatus()).embedded_count);
     try rawExec(fixture.db_path, "UPDATE catalog_stats SET universal_bytes=universal_bytes+1000;");
     try std.testing.expect((try db.backup.integrityCheck(true)).errors_found > 0);
-    const damaged = try fixture.path("damaged-counts.db");
+    const damaged = try fixture.path("recuentos dañados.db");
     defer allocator.free(damaged);
+    // Saving over an earlier backup replaces it.
+    try db.backup.backupTo(damaged);
     try db.backup.backupTo(damaged);
     try db.backup.restoreFrom(damaged);
     try std.testing.expectEqual(@as(i64, 9), (try db.waveforms.waveformCacheStatus()).universal_bytes);
@@ -1228,7 +1230,7 @@ test "sampled identities verify complete bytes instead of confirming different m
     bytes[9 * 1024 * 1024 + 12345] = 0;
     try fixture.tmp.dir.writeFile(io, .{ .sub_path = "sounds/replacement.wav", .data = bytes });
     {
-        const replacement = try fixture.tmp.dir.openFile(io, "sounds/replacement.wav", .{});
+        const replacement = try fixture.tmp.dir.openFile(io, "sounds/replacement.wav", .{ .mode = .read_write });
         defer replacement.close(io);
         try replacement.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = a.mtime_ns } } });
     }
@@ -1328,7 +1330,7 @@ test "verified rename retains ID, embeddings, fingerprints and retimed waveform 
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
     var output: main_c.WSResult = undefined;
     try std.testing.expectEqual(@as(c_int, 1), main_c.ws_file_lookup_v1(@intCast(old.id), &output));
-    try std.testing.expect(std.mem.endsWith(u8, std.mem.sliceTo(&output.path, 0), "/nested/new.wav"));
+    try std.testing.expect(std.mem.endsWith(u8, std.mem.sliceTo(&output.path, 0), std.fs.path.sep_str ++ "nested" ++ std.fs.path.sep_str ++ "new.wav"));
     try std.testing.expectEqual(@as(c_int, 0), main_c.ws_file_lookup_v1(2_000_000_000, &output));
     try openFixture(&fixture);
     try std.testing.expectEqual(old.id, (try db.inspectFile("nested/new.wav")).?.id);
@@ -1496,10 +1498,13 @@ test "replaced or unavailable scan roots cannot publish deletions" {
     Hooks.failure = null;
     @import("audio_file.zig").Testing.after_read = Hooks.replaceRoot;
     defer @import("audio_file.zig").Testing.after_read = null;
-    try std.testing.expectError(error.FileChangedDuringScan, search.indexFolderWithOptions(allocator, 1, root, .{ .fast = true }));
-    try std.testing.expect(Hooks.fired and Hooks.failure == null);
+    // Windows refuses to rename a folder while the scan holds it open.
+    const locked = @import("builtin").os.tag == .windows;
+    const scan = search.indexFolderWithOptions(allocator, 1, root, .{ .fast = true });
+    if (locked) try scan else try std.testing.expectError(error.FileChangedDuringScan, scan);
+    try std.testing.expect(Hooks.fired and (Hooks.failure != null) == locked);
     try std.testing.expectEqual(old.id, (try db.inspectFile("keep.wav")).?.id);
-    try std.testing.expectEqual(@as(c_int, 1), try db.countForFolder(1));
+    try std.testing.expectEqual(@as(c_int, if (locked) 2 else 1), try db.countForFolder(1));
 }
 
 test "subtree rescans publish changes below their directories and retain the rest" {
@@ -1570,6 +1575,7 @@ test "subtree rescans publish changes below their directories and retain the res
 }
 
 test "single-insert publication, subtree-scoped staging, and root-unchanged retention" {
+    const sep = std.fs.path.sep_str;
     var fixture = try Fixture.init();
     defer fixture.deinit();
     try openFixture(&fixture);
@@ -1579,7 +1585,7 @@ test "single-insert publication, subtree-scoped staging, and root-unchanged rete
     const gen_before = try rawScalar(fixture.db_path, "SELECT generation FROM catalog_stats WHERE singleton=1");
     try db.applyFolderIndex(1, &.{
         .{
-            .path = "/lib/a/AIRBlow_wind.wav",
+            .path = "/lib" ++ sep ++ "a" ++ sep ++ "AIRBlow_wind.wav",
             .relative_path = "a/AIRBlow_wind.wav",
             .name = "AIRBlow_wind.wav",
             .search_text = "a air blow wind wav wind",
@@ -1592,7 +1598,7 @@ test "single-insert publication, subtree-scoped staging, and root-unchanged rete
             .mtime_ns = 100,
         },
         .{
-            .path = "/lib/b/hit.wav",
+            .path = "/lib" ++ sep ++ "b" ++ sep ++ "hit.wav",
             .relative_path = "b/hit.wav",
             .name = "hit.wav",
             .search_text = "b hit wav",
@@ -1630,8 +1636,8 @@ test "single-insert publication, subtree-scoped staging, and root-unchanged rete
     try moved.retainUnchanged("a/AIRBlow_wind.wav");
     try moved.retainUnchanged("b/hit.wav");
     try moved.publishAtRoot("/moved-lib", null);
-    try std.testing.expect((try db.lookupFile(0, "/moved-lib/a/AIRBlow_wind.wav")) != null);
-    try std.testing.expect((try db.lookupFile(0, "/moved-lib/b/hit.wav")) != null);
+    try std.testing.expect((try db.lookupFile(0, "/moved-lib" ++ sep ++ "a" ++ sep ++ "AIRBlow_wind.wav")) != null);
+    try std.testing.expect((try db.lookupFile(0, "/moved-lib" ++ sep ++ "b" ++ sep ++ "hit.wav")) != null);
     try std.testing.expectEqual(@as(u32, 0), (try db.backup.integrityCheck(true)).errors_found);
 }
 

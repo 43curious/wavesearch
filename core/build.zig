@@ -143,6 +143,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .error_tracing = true, // Failures in safe builds name the error and line.
     });
     configureModule(b, test_mod);
     const tests = b.addTest(.{ .root_module = test_mod });

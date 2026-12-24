@@ -33,62 +33,39 @@ if h.hexdigest() != expected:
 PY
 }
 
-pinned_checksum=""
-if [ -f "$checksums_file" ]; then
-    pinned_checksum="$(python3 - "$version" "$platform" "$checksums_file" <<'PY'
-import sys
-version, platform, path = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(path) as f:
-    for raw in f:
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split()
-        if len(parts) == 3 and parts[0] == version and parts[1] == platform:
-            print(parts[2].lower())
-            break
-PY
-)"
-    pinned_checksum="$(printf '%s' "$pinned_checksum" | tr -d '\r')"
+checksum="$(tr -d '\r' < "$checksums_file" | awk -v v="$version" -v p="$platform" '$1 == v && $2 == p { print tolower($3); exit }')"
+if [ -z "$checksum" ]; then
+    echo "No pinned SHA-256 for Zig $version $platform in .zig-checksums" >&2
+    exit 1
 fi
 
-archive="$RUNNER_TEMP/zig.$ext"
+name="zig-$platform-$version.$ext"
+archive="$RUNNER_TEMP/$name"
 cache_dir="${WS_ZIG_CACHE_DIR:-}"
-cached_archive="$cache_dir/zig-$version-$platform.$ext"
+cached_archive="$cache_dir/$name"
 
-use_cached=0
-# Never trust a checksum stored inside the mutable cache directory. A cached
-# archive is only accepted when it matches the repo-pinned SHA-256 digest.
-if [ -n "$cache_dir" ] && [ -n "$pinned_checksum" ] && [ -f "$cached_archive" ]; then
-    if verify_sha256 "$pinned_checksum" "$cached_archive" >/dev/null 2>&1; then
-        archive="$cached_archive"
-        use_cached=1
-    else
-        echo "Cached Zig archive failed pinned SHA-256 verification; discarding." >&2
-        rm -f "$cached_archive"
-    fi
-fi
-
-if [ "$use_cached" -eq 0 ]; then
-    curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 300 --proto '=https' --tlsv1.2 \
-        https://ziglang.org/download/index.json -o "$RUNNER_TEMP/zig-index.json"
-    python3 - "$version" "$platform" "$RUNNER_TEMP/zig-index.json" > "$RUNNER_TEMP/zig-release.txt" <<'PY'
-import json, sys
-with open(sys.argv[3]) as source:
-    release = json.load(source)[sys.argv[1]][sys.argv[2]]
-print(release["tarball"], release["shasum"].lower())
-PY
-    read -r url checksum < "$RUNNER_TEMP/zig-release.txt"
-    url="$(printf '%s' "$url" | tr -d '\r')"
-    checksum="$(printf '%s' "$checksum" | tr -d '\r')"
-    if [ -n "$pinned_checksum" ] && [ "$checksum" != "$pinned_checksum" ]; then
-        echo "Upstream Zig index checksum does not match pinned .zig-checksums" >&2
+# Only the repo-pinned digest is trusted, so neither a mutable cache nor a
+# mirror can supply a different compiler.
+if [ -n "$cache_dir" ] && [ -f "$cached_archive" ] && verify_sha256 "$checksum" "$cached_archive"; then
+    archive="$cached_archive"
+else
+    # Community mirrors from https://ziglang.org/download/community-mirrors.txt.
+    # ziglang.org has no uptime guarantee and asks automation to prefer them.
+    downloaded=0
+    for base in https://pkg.earth/zig https://pkg.hexops.org/zig https://zig.linus.dev/zig \
+        https://zig.squirl.dev "https://ziglang.org/download/$version"; do
+        echo "Downloading $base/$name"
+        if curl --fail --silent --show-error --location --connect-timeout 10 --max-time 240 \
+            --speed-limit 100000 --speed-time 20 --proto '=https' --tlsv1.2 "$base/$name" -o "$archive" &&
+            verify_sha256 "$checksum" "$archive"; then
+            downloaded=1
+            break
+        fi
+    done
+    if [ "$downloaded" -eq 0 ]; then
+        echo "No source provided a verified Zig $version archive" >&2
         exit 1
     fi
-    expected_checksum="${pinned_checksum:-$checksum}"
-    curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 300 --proto '=https' --tlsv1.2 \
-        "$url" -o "$archive"
-    verify_sha256 "$expected_checksum" "$archive"
     if [ -n "$cache_dir" ]; then
         mkdir -p "$cache_dir"
         cp "$archive" "$cached_archive"

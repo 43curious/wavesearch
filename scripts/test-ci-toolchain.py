@@ -2,7 +2,6 @@
 """Exercise verified CI compiler selection with local archives and no network."""
 import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import shutil
@@ -44,13 +43,19 @@ class CIToolchainCheck(unittest.TestCase):
 import os, shutil, sys
 from pathlib import Path
 root = Path(os.environ['WS_TEST_INPUT'])
-if 'https://ziglang.org/download/index.json' in sys.argv:
-    source = root / 'index.json'
-elif 'https://example.invalid/zig.tar.xz' in sys.argv:
-    source = root / 'archive.tar.xz'
-else:
+output = Path(sys.argv[sys.argv.index('-o') + 1])
+url = next(value for value in sys.argv if value.startswith('https://'))
+if not url.endswith('/' + output.name):
     raise SystemExit('Unexpected download')
-shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
+with open(root / 'downloads', 'a') as log:
+    log.write(url + '\\n')
+attempt = len((root / 'downloads').read_text().splitlines())
+if attempt <= int(os.environ.get('WS_TEST_TIMEOUTS', 0)):
+    raise SystemExit(28)
+if attempt <= int(os.environ.get('WS_TEST_CORRUPT', 0)):
+    output.write_bytes(b'corrupt')
+else:
+    shutil.copyfile(root / 'archive.tar.xz', output)
 """)
         curl.chmod(0o755)
 
@@ -73,14 +78,7 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
             entry = tarfile.TarInfo("zig-release/zig")
             entry.mode, entry.size = 0o755, len(compiler)
             output.addfile(entry, io.BytesIO(compiler))
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        self.release = {"tarball": "https://example.invalid/zig.tar.xz", "shasum": digest}
-        self.write_index()
-        self.write_checksums(digest)
-
-    def write_index(self):
-        platforms = {key: self.release for key in TEST_PLATFORMS}
-        (self.root / "index.json").write_text(json.dumps({VERSION: platforms}))
+        self.write_checksums(hashlib.sha256(archive.read_bytes()).hexdigest())
 
     def write_checksums(self, digest):
         lines = [f"{VERSION} {platform} {digest}\n" for platform in TEST_PLATFORMS]
@@ -114,11 +112,20 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
         self.assertEqual((self.root / "compiler.log").read_text().strip(), "verified")
         self.assertTrue((project / "macos/WaveSearch/WaveSearch/WaveSearchKit.xcframework").is_dir())
 
-    def test_corrupt_archive_does_not_publish_compiler(self):
-        self.release["shasum"] = "0" * 64
-        self.write_index()
+    def test_failing_and_corrupt_mirrors_fall_through_to_a_verified_archive(self):
+        self.environment.update(WS_TEST_TIMEOUTS="1", WS_TEST_CORRUPT="2")
+        result = self.setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        downloads = (self.root / "downloads").read_text().splitlines()
+        self.assertEqual(len(downloads), 3)
+        self.assertEqual(len(set(downloads)), 3)
+        self.assertTrue((self.runner / "wavesearch-zig/zig").is_file())
+
+    def test_unverified_archives_do_not_publish_compiler(self):
         self.write_checksums("0" * 64)
         self.assertNotEqual(self.setup().returncode, 0)
+        # Every source was tried, ending with the official one.
+        self.assertIn("https://ziglang.org/", (self.root / "downloads").read_text().splitlines()[-1])
         self.assertEqual(self.env_file.read_text(), "")
         self.assertEqual(self.path_file.read_text(), "")
 
@@ -142,12 +149,9 @@ shutil.copyfile(source, sys.argv[sys.argv.index('-o') + 1])
         second = self.setup()
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertTrue((self.runner / "wavesearch-zig/zig").is_file())
-        # Poison the cached archive AND write a matching fake .sha256 sidecar:
-        # setup-ci-zig.sh must validate against the repo-pinned checksum only.
+        # A poisoned cache must be checked against the repo-pinned digest.
         for tarball in cache_dir.glob("*.tar.xz"):
             tarball.write_bytes(b"corrupt")
-            fake_sha = hashlib.sha256(b"corrupt").hexdigest()
-            tarball.with_suffix("").with_suffix(".sha256").write_text(fake_sha + "\n")
         shutil.rmtree(self.runner / "wavesearch-zig")
         self.env_file.write_text("")
         self.path_file.write_text("")

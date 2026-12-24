@@ -36,13 +36,13 @@ cold-storage or foreground-latency acceptance.
 
 Each job reads the exact release from [`.zig-version`](../.zig-version) and its
 repo-pinned SHA-256 checksums from [`.zig-checksums`](../.zig-checksums). On a
-cache miss, it looks up the platform archive in the
-[official Zig release index](https://ziglang.org/download/index.json) over
-TLS 1.2+, confirms the upstream checksum matches `.zig-checksums`, verifies
-SHA-256 before extraction (including Zip-Slip path containment on Windows), and
-checks the executable's version. Cached archives are verified only against
-`.zig-checksums` from the Git checkout—never against checksums stored inside
-the mutable cache directory. Updating the pin requires updating both
+cache miss, it tries several
+[community mirrors](https://ziglang.org/download/community-mirrors.txt) over
+TLS 1.2+ and then ziglang.org, moving on when a source fails, stalls or sends
+different bytes. It verifies SHA-256 before extraction (including Zip-Slip path
+containment on Windows) and checks the executable's version. Only the
+`.zig-checksums` digest from the Git checkout is trusted, for downloads and
+cached archives alike. Updating the pin requires updating both
 `.zig-version` and `.zig-checksums`.
 Setup publishes the verified executable's absolute path as `ZIG` through
 `GITHUB_ENV`, as well as adding its directory to `GITHUB_PATH`. Make, the native
