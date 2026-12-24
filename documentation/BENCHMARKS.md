@@ -91,15 +91,13 @@ zig build perf -- 1000000 ../.perf/million.sqlite
 
 The harness creates one million deterministic file rows through the production
 schema and FTS triggers, then measures 30 warm runs for exact lexical search,
-typo/trigram search, first-page folder listing, and streaming waveform extraction
-from a generated 60-second 48 kHz WAV. ReleaseSafe budgets are:
+typo/trigram search and first-page folder listing. ReleaseSafe budgets are:
 
 | Measurement | Budget |
 |---|---:|
 | Exact search p95 | <= 100 ms |
 | Typo/trigram search p95 | <= 250 ms |
 | Folder page p95 | <= 100 ms |
-| 60-second WAV waveform p95 | <= 150 ms |
 | Process peak RSS | <= 512 MiB |
 
 Reference host: Apple M5 Pro, 24 GiB RAM, macOS 26.5.2 arm64, Zig 0.16.0,
@@ -112,6 +110,9 @@ typo_ms p50=108.861 p95=133.030
 folder_ms p50=0.229 p95=2.396
 waveform60s_ms p50=33.031 p95=34.701
 ```
+
+The waveform line timed the RMS preview that [ABI 2](C_API.md#changes-in-abi-2)
+removed; the gate below measures its replacement.
 
 All defined budgets passed. ONNX Runtime/model memory is intentionally excluded
 from this dependency-free metadata benchmark. Semantic retrieval now streams

@@ -544,10 +544,8 @@ ws_acoustic_index_pending_v2
 ws_clap_index_pending_v2
 ```
 
-`WSWaveformWorkItem`, lease-bearing `WSWaveformWorkClaim`, and
-`WSWaveformCacheStatus` are versioned with `struct_size`. The superseded v1 work calls and the legacy `ws_waveform`/path-keyed cache
-live in `main_c_superseded.zig`; see
-[superseded entry points](C_API.md#superseded-entry-points). Zig now owns WVT3 validation, serialization, μ-law, tier reduction,
+The lease-bearing `WSWaveformWorkClaim` and `WSWaveformCacheStatus` are versioned
+with `struct_size`. Zig owns WVT3 validation, serialization, μ-law, tier reduction,
 and a portable streaming Float32 analyzer on both macOS and Linux. Codec
 decoding remains in the host; macOS uses AVFoundation and streams its PCM
 through the same analyzer.

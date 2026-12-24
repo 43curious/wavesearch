@@ -147,7 +147,7 @@ final class BackgroundRefinementCoordinator {
         }
     }
 
-    /// Await before ws_deinit(). Cancellation of the caller does not skip draining.
+    /// Await before closing the engine. Cancellation of the caller does not skip draining.
     func stopAndDrain() async {
         stop()
         await drainTask?.value

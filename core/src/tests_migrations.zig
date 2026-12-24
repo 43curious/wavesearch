@@ -116,17 +116,17 @@ test "v8 migration preserves legacy waveform and adds current derived schemas" {
     try openFixture(&fixture);
     const files = [_]db.ScannedFile{.{ .path = "/v8.wav", .relative_path = "v8.wav", .name = "v8.wav", .search_text = "v8 wav", .duration_ms = 1, .content_hash = 8, .file_size = 8, .mtime_ns = 8 }};
     try db.applyFolderIndex(8, &files);
-    try db.waveforms.saveWaveform(files[0].path, &.{ 0.25, 0.5 });
+    try support.legacy_waveforms.saveWaveform(files[0].path, &.{ 0.25, 0.5 });
     db.close();
     try rawExec(fixture.db_path, @import("selects.zig").dropForTests ++ @import("category_schema.zig").dropForTests ++ @import("metadata_schema.zig").dropForTests ++ @import("storage_schema.zig").dropForTests ++ @import("refinement_schema.zig").dropForTests ++ @import("schema_optimizations.zig").dropForTests);
     try rawExec(fixture.db_path, "DROP TRIGGER waveform_analysis_source_changed;DROP TRIGGER waveform_files_ai;DROP TRIGGER waveform_tier_rescan_au;DROP TRIGGER waveform_claim_source_changed;DROP TRIGGER waveform_claim_file_ad;DROP TABLE waveform_failures;DROP TABLE waveform_cache_state;DROP TABLE waveform_tiers;DROP TABLE waveform_analyses;PRAGMA user_version=8;");
     try openFixture(&fixture);
     try std.testing.expectEqual(db.SCHEMA_VERSION, try db.schemaVersion());
-    const legacy = (try db.waveforms.getWaveform(allocator, files[0].path)).?;
+    const legacy = (try support.legacy_waveforms.getWaveform(files[0].path)).?;
     defer allocator.free(legacy);
     try std.testing.expectEqualSlices(f32, &.{ 0.25, 0.5 }, legacy);
-    try db.waveforms.saveWaveformCacheBlob(files[0].path, "WWF2");
-    try std.testing.expectEqual(@as(?usize, 4), try db.waveforms.waveformCacheBlobSize(files[0].path, 1024));
+    try support.legacy_waveforms.saveWaveformCacheBlob(files[0].path, "WWF2");
+    try std.testing.expectEqual(@as(?usize, 4), try support.legacy_waveforms.waveformCacheBlobSize(files[0].path, 1024));
 }
 
 test "v9 migration invalidates legacy analysis and adds current derived schemas" {
@@ -135,13 +135,13 @@ test "v9 migration invalidates legacy analysis and adds current derived schemas"
     try openFixture(&fixture);
     const files = [_]db.ScannedFile{.{ .path = "/v9.wav", .relative_path = "v9.wav", .name = "v9.wav", .search_text = "v9 wav", .duration_ms = 1, .content_hash = 9, .file_size = 9, .mtime_ns = 9 }};
     try db.applyFolderIndex(9, &files);
-    try db.waveforms.saveWaveformCacheBlob(files[0].path, "WWF2-old");
+    try support.legacy_waveforms.saveWaveformCacheBlob(files[0].path, "WWF2-old");
     db.close();
     try rawExec(fixture.db_path, @import("selects.zig").dropForTests ++ @import("category_schema.zig").dropForTests ++ @import("metadata_schema.zig").dropForTests ++ @import("storage_schema.zig").dropForTests ++ @import("refinement_schema.zig").dropForTests ++ @import("schema_optimizations.zig").dropForTests);
     try rawExec(fixture.db_path, "DROP TRIGGER waveform_analysis_source_changed;DROP TRIGGER waveform_files_ai;DROP TRIGGER waveform_tier_rescan_au;DROP TRIGGER waveform_claim_source_changed;DROP TRIGGER waveform_claim_file_ad;DROP TABLE waveform_failures;DROP TABLE waveform_cache_state;DROP TABLE waveform_tiers;CREATE TRIGGER waveform_analysis_source_changed AFTER UPDATE OF file_size,mtime_ns,content_hash ON files BEGIN DELETE FROM waveform_analyses WHERE file_id=new.id; END;PRAGMA user_version=9;");
     try openFixture(&fixture);
     try std.testing.expectEqual(db.SCHEMA_VERSION, try db.schemaVersion());
-    try std.testing.expectEqual(@as(?usize, null), try db.waveforms.waveformCacheBlobSize(files[0].path, 1024));
+    try std.testing.expectEqual(@as(?usize, null), try support.legacy_waveforms.waveformCacheBlobSize(files[0].path, 1024));
     const status = try db.waveforms.waveformCacheStatus();
     try std.testing.expectEqual(@as(i64, 1), status.pending_count);
     try std.testing.expectEqual(@as(i64, 256 * 1024 * 1024), status.detailed_budget_bytes);
@@ -200,7 +200,7 @@ test "v3 migration directly to current schema preserves id waveform and content 
     const refreshed = (try db.inspectFile("Impact.wav")).?;
     try std.testing.expectEqual(@as(i64, 123), refreshed.file_size);
     try std.testing.expectEqual(@as(i64, 456), refreshed.mtime_ns);
-    const legacy_waveform = (try db.waveforms.getWaveform(allocator, "/old/Impact.wav")).?;
+    const legacy_waveform = (try support.legacy_waveforms.getWaveform("/old/Impact.wav")).?;
     defer allocator.free(legacy_waveform);
     try std.testing.expectEqual(@as(f32, 1.0), legacy_waveform[0]);
 }

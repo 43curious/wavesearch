@@ -15,7 +15,7 @@ a cursor initialized to zero, supply a ready-queue bitmask, and execute the
 selected step after applying foreground/system admission rules. The sequence
 weights waveforms twice as much as acoustic or semantic work (2:1:1), skips
 unavailable queues, and gives every continuously ready queue a turn within
-four selections. It neither opens the catalog nor requires `ws_init`.
+four selections. It neither opens the catalog nor requires an open engine.
 
 The macOS host keeps separate folder cursors for acoustic and semantic work.
 One shared cursor with alternating queues could otherwise send acoustic work

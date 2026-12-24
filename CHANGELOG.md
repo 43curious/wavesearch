@@ -29,7 +29,7 @@ explicitly assigned. Entries describe changes, not planned features.
   `scripts/package-desktop.sh`, which also runs the app's new `--self-check` from
   the packaged files. Checks and the desktop release workflow share it (#40).
 - Homebrew Cask template in `packaging/homebrew/wavesearch.rb` for `0.0.1`
-  alpha (#27) and an ABI-1 host usage matrix in `documentation/C_API.md` (#44).
+  alpha (#27).
 - [Showcase page](documentation/showcase/index.html) presenting the app, with an
   in-browser demo of search (including bilingual vocabulary, accent folding and
   prefix `cat:` filtering), keyboard-accessible waveform and spectrogram preview
@@ -877,6 +877,10 @@ changelog/agent documentation added afterward.
 
 ### Removed
 
+- C API entry points that no maintained host called, with `WS_ABI_VERSION` now 2:
+  `ws_init`/`ws_deinit`, the superseded search, listing, indexing and waveform-work
+  forms, `ws_waveform` and the path-keyed waveform cache. Remaining signatures and
+  layouts are unchanged; see [the replacements](documentation/C_API.md#changes-in-abi-2) (#44).
 - Native **Show Tab Bar** and **Show All Tabs** commands by disabling automatic
   window tabbing. WaveSearch's library tabs remain available.
 - Repeated library/count summaries beside search and above the results.

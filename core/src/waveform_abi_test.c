@@ -15,8 +15,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern int ws_legacy_abi_test(void);
-
 static void ws_smoke_remove(const char *path) {
 #if defined(_WIN32)
     DeleteFileA(path);
@@ -71,7 +69,7 @@ static int ws_thin_host_smoke_test(void) {
 
     engine = ws_engine_create_v1();
     if (!engine || ws_engine_open_v1(engine, database) != 0) { status = 73; goto cleanup; }
-    // A second engine handle must be rejected while the first is open (ABI 1).
+    // A second engine handle must be rejected while the first is open.
     WSEngine *other = ws_engine_create_v1();
     if (!other) { status = 74; goto cleanup; }
     int dup_open = ws_engine_open_v1(other, database);
@@ -152,8 +150,6 @@ int main(void) {
     if (ws_spectrum_column_v1(spectrum_planes, 1, 1024, spectrum_bins, 514) != 0) return 64;
     for (int i = 0; i < 513; ++i) if (spectrum_bins[i] != -100.0f) return 65;
     if (spectrum_bins[513] != 42.0f) return 66;
-    int legacy_status = ws_legacy_abi_test();
-    if (legacy_status != 0) return legacy_status;
     if (ws_abi_version() != WS_ABI_VERSION ||
         (ws_capabilities() & required_caps) != required_caps) return 32;
 

@@ -180,3 +180,56 @@ pub fn rawExec(path: []const u8, sql: [*:0]const u8) !void {
     try db.registerVectorFunctions(handle.?);
     if (c.sqlite3_exec(handle, sql, null, null, null) != c.SQLITE_OK) return error.RawExecFailed;
 }
+
+/// Rows that ABI-1 hosts wrote. Nothing writes them now, but migrations,
+/// rescans and clearing the cache still have to handle them.
+pub const legacy_waveforms = struct {
+    pub fn getWaveform(path: []const u8) !?[]f32 {
+        db.lock();
+        defer db.mutex.unlock();
+        const stmt = try db.prepareLocked("SELECT waveform FROM files WHERE path=? AND waveform IS NOT NULL");
+        defer _ = c.sqlite3_finalize(stmt);
+        try db.bindText(stmt, 1, path);
+        if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return null;
+        const blob = c.sqlite3_column_blob(stmt, 0) orelse return null;
+        const byte_len: usize = @intCast(c.sqlite3_column_bytes(stmt, 0));
+        if (byte_len == 0 or byte_len % @sizeOf(f32) != 0) return null;
+        const result = try allocator.alloc(f32, byte_len / @sizeOf(f32));
+        @memcpy(std.mem.sliceAsBytes(result), @as([*]const u8, @ptrCast(blob))[0..byte_len]);
+        return result;
+    }
+
+    pub fn saveWaveform(path: []const u8, samples: []const f32) !void {
+        db.lock();
+        defer db.mutex.unlock();
+        const stmt = try db.prepareLocked("UPDATE files SET waveform=? WHERE path=?");
+        defer _ = c.sqlite3_finalize(stmt);
+        const bytes = std.mem.sliceAsBytes(samples);
+        if (c.sqlite3_bind_blob(stmt, 1, bytes.ptr, @intCast(bytes.len), db.ws_sqlite_transient()) != c.SQLITE_OK) return error.BindFailed;
+        try db.bindText(stmt, 2, path);
+        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.StepFailed;
+    }
+
+    pub fn waveformCacheBlobSize(path: []const u8, max_bytes: usize) !?usize {
+        db.lock();
+        defer db.mutex.unlock();
+        const stmt = try db.prepareLocked("SELECT length(a.blob) FROM waveform_analyses a JOIN files f ON f.id=a.file_id WHERE f.path=?");
+        defer _ = c.sqlite3_finalize(stmt);
+        try db.bindText(stmt, 1, path);
+        if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return null;
+        const byte_len = c.sqlite3_column_int64(stmt, 0);
+        if (byte_len <= 0 or byte_len > max_bytes) return error.InvalidWaveformCacheBlob;
+        return @intCast(byte_len);
+    }
+
+    pub fn saveWaveformCacheBlob(path: []const u8, bytes: []const u8) !void {
+        if (bytes.len == 0 or bytes.len > 64 * 1024 * 1024) return error.InvalidWaveformCacheBlob;
+        db.lock();
+        defer db.mutex.unlock();
+        const stmt = try db.prepareLocked("INSERT INTO waveform_analyses(file_id,blob) SELECT id,? FROM files WHERE path=? ON CONFLICT(file_id) DO UPDATE SET blob=excluded.blob");
+        defer _ = c.sqlite3_finalize(stmt);
+        if (c.sqlite3_bind_blob(stmt, 1, bytes.ptr, @intCast(bytes.len), db.ws_sqlite_transient()) != c.SQLITE_OK) return error.BindFailed;
+        try db.bindText(stmt, 2, path);
+        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.StepFailed;
+    }
+};

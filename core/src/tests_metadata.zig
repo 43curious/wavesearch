@@ -1331,7 +1331,7 @@ test "metadata extractor refresh updates search_text and duration_ms while prese
     _ = try @import("acoustic.zig").indexPending(allocator, 1, 0);
     const wav_path = try fixture.path("refresh_clip.wav");
     defer allocator.free(wav_path);
-    try db.waveforms.saveWaveformCacheBlob(wav_path, "WWF2");
+    try support.legacy_waveforms.saveWaveformCacheBlob(wav_path, "WWF2");
     try db.selectsEdit(file_id, .tag, "keepme", -1, -1, true);
     db.close();
 

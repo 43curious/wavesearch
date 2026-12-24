@@ -7,7 +7,7 @@ No API invokes host callbacks or dispatches onto a host executor.
 
 ## Compatibility negotiation
 
-Call `ws_abi_version()` before `ws_init()` and require equality with
+Call `ws_abi_version()` before opening an engine and require equality with
 `WS_ABI_VERSION`. This integer identifies the C calling/layout contract, separately
 from the app version, database schema, model identity and waveform codec.
 
@@ -20,7 +20,8 @@ if (ws_abi_version() != WS_ABI_VERSION ||
     /* Reject this library before opening the catalog. */
     return 1;
 }
-if (ws_init(database_path) != 0) {
+WSEngine *engine = ws_engine_create_v1();
+if (!engine || ws_engine_open_v1(engine, database_path) != 0) {
     /* Copy ws_last_error_message() on this thread. */
     return 1;
 }
@@ -56,8 +57,7 @@ which copies a file's full UTF-8 path without the 1024-byte `WSResult.path`
 limit (call with `out_buf = NULL, capacity = 0` to query the required length).
 `WS_CAP_ENGINE_HANDLE` adds the opaque `WSEngine` lifecycle handle
 (`ws_engine_create_v1`, `ws_engine_open_v1`, `ws_engine_close_v1`,
-`ws_engine_destroy_v1`), enforcing single-active-catalog exclusivity while
-preserving ABI-1 compatibility.
+`ws_engine_destroy_v1`). Only one handle can hold an open catalog at a time.
 
 Additive functions and capability bits retain the ABI version. Existing function
 signatures, struct layouts, capability-bit assignments and ownership semantics
@@ -73,57 +73,31 @@ and shared libraries with pkg-config metadata (`zig build shared-lib`:
 
 ## Superseded entry points
 
-These ABI-1 functions remain exported and behave as before, but the header
-marks them with `WS_SUPERSEDED`, so clang and GCC warn when a caller uses them.
-Define `WS_ALLOW_SUPERSEDED` before including the header to silence the
-warnings, for example in a deliberate compatibility test. The macOS app and the
-repository's Swift checks use only the replacements. Removing these functions
-would be an incompatible change that requires a new `WS_ABI_VERSION` and the
-retirement of `legacy_abi_test.c`.
+When a newer form replaces an entry point, the old one keeps working within the
+same ABI version and the header marks it with `WS_SUPERSEDED`, so compilers warn
+when a caller uses it (define `WS_ALLOW_SUPERSEDED` to silence that). Removing it
+requires a new `WS_ABI_VERSION`. ABI 2 has none.
 
-| Superseded | Use instead | Adds |
-| --- | --- | --- |
-| `ws_index_folder` | `ws_index_folder_ex` | Fast/deep modes |
-| `ws_search` | `ws_search_v2` | Request cancellation, lexical-only stage |
-| `ws_list_folder` | `ws_list_folder_page_v2` (or `ws_list_folder_v2`) | Keyset pages, cancellation |
-| `ws_search_by_example` | `ws_search_by_example_v2` | Request cancellation |
-| `ws_search_by_example_pcm` | `ws_search_by_example_pcm_v2` | Request cancellation |
-| `ws_acoustic_index_pending` | `ws_acoustic_index_pending_v2` | Refinement-generation cancellation |
-| `ws_clap_index_pending` | `ws_clap_index_pending_v2` | Refinement-generation cancellation |
-| `ws_waveform_work_claim` | `ws_waveform_work_claim_v2` | Claim token for renew/release |
-| `ws_waveform_work_fail` | `ws_waveform_work_fail_v2` | Claim-token check |
+### Changes in ABI 2
 
-`ws_waveform` and the path-keyed `ws_waveform_cache_size/load/store` are not
-marked. The app no longer calls them, but they have no exact replacement:
-`ws_waveform` returns RMS values, while the streaming analyzer produces
-extrema tiers.
+ABI 2 removed the entry points that no maintained host called. The remaining
+signatures and struct layouts are unchanged from ABI 1.
 
-These superseded and legacy exports live in `core/src/main_c_superseded.zig`,
-which forwards to the maintained implementations in `main_c.zig`.
+| Removed | Use instead |
+| --- | --- |
+| `ws_init`, `ws_deinit` | `ws_engine_create_v1`/`open_v1`, `ws_engine_close_v1`/`destroy_v1` |
+| `ws_index_folder` | `ws_index_folder_ex` |
+| `ws_search` | `ws_search_v2` |
+| `ws_list_folder` | `ws_list_folder_page_v2` or `ws_list_folder_v2` |
+| `ws_search_by_example`, `ws_search_by_example_pcm` | The `_v2` forms, with request cancellation |
+| `ws_acoustic_index_pending`, `ws_clap_index_pending` | The `_v2` forms, with the refinement generation |
+| `ws_waveform_work_claim`, `ws_waveform_work_fail`, `WSWaveformWorkItem` | The `_v2` forms, with a claim token |
+| `ws_waveform` | `ws_waveform_analyzer_*`: extrema tiers and loudness instead of RMS values |
+| `ws_waveform_cache_size`, `ws_waveform_cache_load`, `ws_waveform_cache_store` | `ws_waveform_tier_size`, `ws_waveform_tier_load`, `ws_waveform_tiers_store` |
 
-### Host usage matrix (ABI 1)
-
-| Export family | macOS (`macos/`) | Linux/Windows (`desktop/`) | Notes for ABI v2 (#44) |
-| --- | --- | --- | --- |
-| `ws_abi_version`, `ws_capabilities`, `ws_last_error_message` | Yes | Yes | Retain |
-| `ws_engine_*_v1` | Yes | Yes | Thread `WSEngine *` through all catalog/provider calls |
-| `ws_init`, `ws_deinit` | Tests only | No | Retire at ABI v2 in favor of `WSEngine *` |
-| `ws_index_folder_ex`, `ws_index_subtrees_v1`, `ws_cancel_*`, `ws_operation_status`, `ws_folder_count`, `ws_remove_folder` | Yes | Yes | Retain (engine-scoped) |
-| `ws_query_*`, `ws_search_v2`, `ws_search_needs_refinement`, `ws_list_folder_page_v2` | Yes | Yes | Retain (engine-scoped) |
-| `ws_file_lookup_*`, `ws_file_path_v1`, `ws_file_metadata_v1`, `ws_file_identity_v1`, `ws_category_list_v1`, `ws_file_category_v1` | Yes | Yes | Retain (engine-scoped) |
-| `ws_selects_*_v1` | Yes | Yes | Retain (engine-scoped) |
-| `ws_search_by_example_v2`, `ws_search_by_example_pcm_v2`, `ws_search_by_example_id_v1`, `ws_acoustic_*` | Yes | Yes | Retain (engine-scoped) |
-| `ws_clap_*`, `ws_semantic_*`, `ws_refinement_*` | Yes | Yes | Retain (engine-scoped); `ws_search_with_embedding` kept for external embedders |
-| `ws_host_audio_*` | Yes | Yes | Retain (engine-scoped) |
-| `ws_waveform_analyzer_*`, `ws_waveform_result_*`, `ws_waveform_tier_*`, `ws_waveform_work_*_v2`, `ws_waveform_cache_status/clear`, `ws_spectrum_column_v1` | Yes | Yes | Retain |
-| `ws_waveform`, `ws_waveform_cache_size/load/store` | No | No | Retire at ABI v2 |
-| `ws_backup_*`, `ws_integrity_check`, `ws_duplicate_*`, `ws_fingerprint_storage_repack_v1` | Yes | Yes | Retain (engine-scoped) |
-| `WS_SUPERSEDED` exports in `main_c_superseded.zig` | No | No | Remove at ABI v2 |
-
-The next
-`WS_ABI_VERSION` removes that file, `legacy_abi_test.c`, and code only they use:
-the legacy waveform identity in `catalog_waveforms.zig`, and `audio.waveform`
-once the perf tool stops timing it.
+Catalog and provider state is still process-wide: `WSEngine` controls the lifecycle,
+and the other calls use whichever engine is open. Opening several catalogs at once
+would need the handle in every catalog call, and so another ABI version.
 
 Other exports the macOS app does not call are kept deliberately for other
 hosts and tools: `ws_abi_version`/`ws_capabilities` (negotiation for dynamic
@@ -196,13 +170,12 @@ host admission, a UI-latency guarantee, or lifecycle isolation between calls.
 | Family | Initialization and lifetime | Concurrency and blocking |
 | --- | --- | --- |
 | ABI/capabilities; refinement queue selection | No catalog needed. Caller owns the queue cursor. | Queries are constant; synchronize each cursor in the host. |
-| `ws_init`, `ws_deinit`, `ws_backup_restore` | Exclusive host lifecycle transition. `ws_init` opens/creates one SQLite catalog, replacing any previous one; it can migrate schema and unloads the provider. Restore also unloads the provider. | Stop admission and drain all catalog/provider calls before entering. Internal mutation/database locks are not a whole-host drain. |
+| `ws_engine_open_v1`/`close_v1`/`destroy_v1`, `ws_backup_restore` | Exclusive host lifecycle transition. Open creates or opens one SQLite catalog; it can migrate schema and unloads the provider. Restore also unloads the provider. | Stop admission and drain all catalog/provider calls before entering. Internal mutation/database locks are not a whole-host drain. |
 | Scan, remove, backup-create, CLAP load/unload, model-set, acoustic/semantic refinement, cache-clear | Require the catalog. Retain source permissions until calls finish. Drain waveform producers before cache-clear and clear host memory caches afterward. | These mutations share a core mutation mutex. A scan holds it through walking/staging/publication; old snapshots remain searchable. Host should admit bounded work instead of queueing many blocked calls. |
 | Search/list, semantic embeddings/status, acoustic groups/status, file identity, waveform cache/tier/work operations, integrity, backup-compact, fingerprint repack | Require the catalog. Cache/work/source identities must match current rows; work claims are leases, not owning memory handles. | Main SQLite connection has a mutex; semantic retrieval has a serialized reusable reader. Index staging/publication uses a separate connection. Multi-call sequences are not transactions. Compaction and repacking can perform substantial work without the outer mutation mutex. |
 | Query handles and request-aware search/list/duplicate/repack | Create/destroy do not require a catalog. Data operations require it. One fresh handle per logical request; sequential lexical/hybrid reuse is allowed. | One operation at a time per handle, with concurrent `ws_query_cancel`. Different handles are independent; catalog/provider locks can still serialize work. Cancellation is sticky. Join calls and cancellers before destroy. NULL cancel/destroy are harmless. |
 | Scan/refinement cancellation, operation status, refinement generation | No catalog needed. Generation and operation counters are process-global. | Atomic status/cancel calls do not acquire the mutation mutex. `ws_cancel_indexing` requests cancellation of scans and derived work; `ws_cancel_refinement` affects derived work only. Status snapshots are informational, not admission/drain barriers. |
 | Exact duplicate verification/count | Require catalog and readable source files; no source ownership transfers. | May read complete files. Request-aware verification supports local cancellation; the legacy count has no query handle. Keep file access until return. Hash equality alone is not byte identity. |
-| Legacy `ws_waveform` | Can decode without an open catalog; uses the catalog as a best-effort cache when open. | Synchronous file/DSP work runs outside the mutation lock; cache publication checks catalog/source identity. Drain it with other source/catalog work. |
 | Streaming waveform analyzer | No catalog needed. `create` returns an owned analyzer; `finish` returns a separately owned immutable result. Destroy both exactly once. | Sequential create/push/finish on each analyzer; finish at most once. Concurrent cancel is allowed. Join push/finish and cancellers before destroy. PCM and plane arrays are borrowed only during push. |
 | Host-decoded refinement (`ws_host_audio_*`) | Requires the catalog. `begin` returns an owned session; `finish` or `cancel` frees it exactly once. `set_enabled` is process-global. | Sequential push/finish per session; push does no catalog I/O. Next/fail/finish take the mutation mutex, and finish may run inference. Finish observes refinement cancellation through its expected generation. |
 | Waveform results | No catalog needed. Create/deserialize copy input into a library-owned handle. Results outlive their analyzer and can survive catalog shutdown. | Immutable handles allow concurrent info/copy/serialize calls with separate output buffers. Join all readers before result-destroy. NULL analyzer/result destroy is harmless. |
@@ -262,7 +235,7 @@ not drain other host filesystem/database work or pending dispatches.
 3. Join actual blocking calls and concurrent cancellers. An OS read or native
    inference call may finish before cancellation is observed. Keep request
    handles, input/output buffers and security-scoped file access alive throughout.
-4. Destroy query/analyzer handles after their users finish. Call `ws_deinit()`
+4. Destroy query/analyzer handles after their users finish. Close the engine
    exclusively, then release catalog/source resources. Independently owned
    waveform results can be destroyed later, after their own readers finish.
 

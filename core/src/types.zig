@@ -148,18 +148,6 @@ pub const WSOperationStatus = extern struct {
     failed_operations: u64,
 };
 
-pub const WS_WAVEFORM_WORK_VERSION: u32 = 1;
-pub const WSWaveformWorkItem = extern struct {
-    struct_size: u32,
-    version: u32,
-    file_id: c_int,
-    reserved: u32,
-    content_hash: i64,
-    file_size: i64,
-    mtime_ns: i64,
-    path: [1024]u8,
-};
-
 pub const WS_WAVEFORM_WORK_CLAIM_VERSION: u32 = 2;
 pub const WS_HOST_AUDIO_ITEM_VERSION: u32 = 1;
 pub const WS_HOST_AUDIO_FINGERPRINT: u32 = 1;

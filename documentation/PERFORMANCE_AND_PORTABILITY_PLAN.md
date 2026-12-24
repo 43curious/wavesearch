@@ -52,8 +52,7 @@ Swift paths below are relative to `macos/WaveSearch/WaveSearch/`; Zig paths are 
 - `LibraryFolder.isMissing` probed the filesystem during view evaluation and frequent policy polling, potentially blocking on disconnected/network storage.
 - Coordinator stop/canceled-load paths synchronously unloaded CLAP; teardown can wait for active provider references.
 - Core mutation, database, and provider lifecycle synchronization used yield-spinning even for long waits (`main_c.zig`, `db.zig`, `clap_provider.zig`). Indexing holds the mutation lock during filesystem traversal, so another mutation can wait on slow storage.
-- The legacy `ws_waveform` export holds that mutation lock across cache lookup, decoding/DSP, and cache save. Moving computation outside the lock requires revalidating source identity before publication.
-- App teardown must drain active and detached work before `ws_deinit` and before releasing security-scoped resources; cancellation alone is not proof of completion.
+- App teardown must drain active and detached work before closing the engine and before releasing security-scoped resources; cancellation alone is not proof of completion.
 
 ### Required fixes
 
@@ -162,7 +161,7 @@ Opening source audio during scrolling should be a fallback, not the normal path.
 - [x] Reduce redundant peak scans and high-channel-count scratch buffers in Accelerate loudness. Superseded: the Swift analyzer was removed; Zig scratch is bounded to 1,024-frame blocks.
 - [x] Avoid per-file loudness histogram setup: files shorter than one 400 ms gating block allocate no bins, and longer ones zero only the touched bin range.
 - Address acoustic candidate generation separately under I; this is a library-scaling concern, not merely a small DSP optimization.
-- [ ] Replace or migrate legacy `ws_waveform` callers: it uses fingerprint preprocessing, materializes the resampled timeline, and inherits a five-minute limit. Preserve RMS semantics for compatibility; the modern extrema analyzer is not a drop-in numerical replacement. ([#44](https://github.com/43curious/wavesearch/issues/44))
+- [x] Retire `ws_waveform` in ABI 2. Its RMS preview used fingerprint preprocessing and a five-minute limit; hosts use the streaming analyzer.
 - [x] Throttle temporary clip-export cleanup instead of scanning prior exports on every request. Obsolete: selected-range exports are persistent media now, so no prior-export scan runs per request.
 
 ## I. Bound acoustic candidate generation and refinement

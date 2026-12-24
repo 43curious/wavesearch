@@ -1,7 +1,6 @@
 const std = @import("std");
 const db = @import("db.zig");
 const search = @import("search.zig");
-const audio = @import("audio.zig");
 const types = @import("types.zig");
 const vector = @import("vector.zig");
 const clap_provider = @import("clap_provider.zig");
@@ -17,12 +16,6 @@ const cancellation = @import("cancellation.zig");
 const sync = @import("sync.zig");
 const query_cancel = @import("query.zig");
 const refinement_schedule = @import("refinement_schedule.zig");
-/// Superseded and legacy exports; see that file before adding to it.
-pub const superseded = @import("main_c_superseded.zig");
-comptime {
-    _ = superseded;
-}
-
 pub const WSResult = types.WSResult;
 pub const WSSelectsImportReport = types.WSSelectsImportReport;
 const selects = @import("selects.zig");
@@ -37,7 +30,6 @@ pub const WSExampleResult = types.WSExampleResult;
 pub const WSAcousticGroup = types.WSAcousticGroup;
 pub const WSOperationStatus = types.WSOperationStatus;
 pub const WSIntegrityReport = types.WSIntegrityReport;
-pub const WSWaveformWorkItem = types.WSWaveformWorkItem;
 pub const WSWaveformWorkClaim = types.WSWaveformWorkClaim;
 pub const WSHostAudioItem = types.WSHostAudioItem;
 pub const WSWaveformCacheStatus = types.WSWaveformCacheStatus;
@@ -52,7 +44,7 @@ var mutation_mutex: sync.Mutex = .{};
 threadlocal var last_error_buf: [256:0]u8 = @splat(0);
 
 pub export fn ws_abi_version() u32 {
-    return 1;
+    return @import("c").WS_ABI_VERSION;
 }
 
 pub export fn ws_capabilities() u64 {
@@ -80,7 +72,7 @@ pub fn setLastErrorMessage(message: []const u8) void {
     last_error_buf[len] = 0;
 }
 
-// ABI-1 status helpers: -1 records the diagnostic in the thread's last error.
+// Status helpers: -1 records the diagnostic in the thread's last error.
 pub fn fail(message: []const u8) c_int {
     setLastErrorMessage(message);
     return -1;
@@ -125,7 +117,7 @@ fn folderFilter(folder_id: c_int) ?c_int {
 }
 
 /// Installs a request as this thread's query cancellation scope until `end`,
-/// so later legacy calls on the thread stay independent of it.
+/// so later calls on the thread stay independent of it.
 const QueryScope = struct {
     previous: ?*query_cancel.Request,
 
@@ -185,6 +177,8 @@ pub export fn ws_engine_close_v1(engine: ?*Engine) c_int {
     lockMutations();
     defer mutation_mutex.unlock();
     if (!eng.open) return 0;
+    // Provider references can outlive their initiating API call while ONNX is
+    // running; detach and drain them before closing SQLite.
     clap_provider.unload();
     db.close();
     eng.open = false;
@@ -196,31 +190,6 @@ pub export fn ws_engine_destroy_v1(engine: ?*Engine) void {
     const eng = engine orelse return;
     _ = ws_engine_close_v1(eng);
     allocator.destroy(eng);
-}
-
-pub export fn ws_init(db_path: ?[*:0]const u8) c_int {
-    const path = db_path orelse return fail("NullDatabasePath");
-    lockMutations();
-    defer mutation_mutex.unlock();
-    if (active_engine) |current| {
-        current.open = false;
-        active_engine = null;
-    }
-    clap_provider.unload();
-    return cStatus(db.open(allocator, std.mem.span(path)));
-}
-
-pub export fn ws_deinit() void {
-    lockMutations();
-    defer mutation_mutex.unlock();
-    if (active_engine) |current| {
-        current.open = false;
-        active_engine = null;
-    }
-    // Provider references can outlive their initiating API call while ONNX is
-    // running; detach and drain them before closing SQLite.
-    clap_provider.unload();
-    db.close();
 }
 
 pub export fn ws_refinement_next_queue(cursor: ?*u32, ready_mask: u32) u32 {
@@ -339,7 +308,7 @@ const PARALLEL_SCAN_WORKERS = 4;
 
 pub export fn ws_index_folder_ex(folder_id: c_int, path: ?[*:0]const u8, flags: u32) c_int {
     if (flags & ~(WS_INDEX_DEEP | WS_INDEX_FAST | WS_INDEX_PARALLEL) != 0 or flags & (WS_INDEX_DEEP | WS_INDEX_FAST) == (WS_INDEX_DEEP | WS_INDEX_FAST)) return fail("InvalidIndexFlags");
-    return indexFolderExtended(folder_id, path, flags);
+    return indexFolderWithSubtrees(folder_id, path, flags, &.{});
 }
 
 /// Rescans only `relative_dirs` below `path`; see `WS_CAP_SUBTREE_SCAN`.
@@ -356,10 +325,6 @@ pub export fn ws_index_subtrees_v1(folder_id: c_int, path: ?[*:0]const u8, relat
 }
 
 const MAX_SUBTREES = 256;
-
-pub fn indexFolderExtended(folder_id: c_int, path: ?[*:0]const u8, flags: u32) c_int {
-    return indexFolderWithSubtrees(folder_id, path, flags, &.{});
-}
 
 fn indexFolderWithSubtrees(folder_id: c_int, path: ?[*:0]const u8, flags: u32, subtrees: []const []const u8) c_int {
     const path_ptr = path orelse return fail("NullFolderPath");
@@ -645,7 +610,7 @@ pub export fn ws_search_v2(request: ?*query_cancel.Request, query: ?[*:0]const u
 
 fn searchV2(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int, flags: u32) c_int {
     if (flags > 1) return fail("InvalidSearchFlags");
-    if (flags == 0) return searchV1(query, folder_id, out, max_results);
+    if (flags == 0) return searchHybrid(query, folder_id, out, max_results);
     const text = query orelse return fail("NullQuery");
     if (max_results < 0 or folder_id < -1 or (max_results > 0 and out == null)) return fail("InvalidSearchArguments");
     if (max_results == 0) return 0;
@@ -654,7 +619,7 @@ fn searchV2(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_resu
 }
 
 pub export fn ws_list_folder_v2(request: ?*query_cancel.Request, folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
-    return withQuery(request, listFolderV1, .{ folder_id, out, max_results });
+    return withQuery(request, listFolder, .{ folder_id, out, max_results });
 }
 
 pub export fn ws_list_folder_page_v2(request: ?*query_cancel.Request, folder_id: c_int, after_name: ?[*:0]const u8, after_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
@@ -671,14 +636,14 @@ fn listFolderPage(folder_id: c_int, after_name: ?[*:0]const u8, after_id: c_int,
 }
 
 pub export fn ws_search_by_example_v2(request: ?*query_cancel.Request, path: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
-    return withQuery(request, searchByExampleV1, .{ path, folder_id, out, max_results });
+    return withQuery(request, searchByExample, .{ path, folder_id, out, max_results });
 }
 
 pub export fn ws_search_by_example_pcm_v2(request: ?*query_cancel.Request, samples: ?[*]const f32, frames: u64, channels: u32, sample_rate: u32, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
-    return withQuery(request, searchByExamplePcmV1, .{ samples, frames, channels, sample_rate, folder_id, out, max_results });
+    return withQuery(request, searchByExamplePcm, .{ samples, frames, channels, sample_rate, folder_id, out, max_results });
 }
 
-pub fn searchV1(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
+fn searchHybrid(query: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
     const query_ptr = query orelse return fail("NullQuery");
     if (max_results < 0 or folder_id < -1) return fail("InvalidSearchArguments");
     if (max_results == 0) return 0;
@@ -737,18 +702,10 @@ pub export fn ws_refinement_generation() u64 {
 }
 
 pub export fn ws_clap_index_pending_v2(folder_id: c_int, max_files: c_int, expected_generation: u64) c_int {
-    return clapIndexPending(folder_id, max_files, expected_generation);
-}
-
-pub fn clapIndexPending(folder_id: c_int, max_files: c_int, expected_generation: ?u64) c_int {
     if (folder_id < -1 or max_files < 0) return fail("InvalidIndexArguments");
     lockMutations();
     defer mutation_mutex.unlock();
-    const result = if (expected_generation) |generation|
-        clap_provider.indexPendingExpected(allocator, folderFilter(folder_id), @intCast(max_files), generation)
-    else
-        clap_provider.indexPending(allocator, folderFilter(folder_id), @intCast(max_files));
-    const value = result catch |err| return failErr(err);
+    const value = clap_provider.indexPendingExpected(allocator, folderFilter(folder_id), @intCast(max_files), expected_generation) catch |err| return failErr(err);
     packSemanticBlocks();
     if (value.successful > std.math.maxInt(c_int)) return fail("IndexCountOverflow");
     return @intCast(value.successful);
@@ -813,7 +770,7 @@ pub export fn ws_semantic_status(out: ?*WSSemanticStatus) c_int {
     return 0;
 }
 
-pub fn listFolderV1(folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
+fn listFolder(folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_int {
     if (max_results < 0 or folder_id < 0) return fail("InvalidListArguments");
     if (max_results == 0) return 0;
     const out_ptr = out orelse return fail("NullResults");
@@ -821,18 +778,10 @@ pub fn listFolderV1(folder_id: c_int, out: ?[*]WSResult, max_results: c_int) c_i
 }
 
 pub export fn ws_acoustic_index_pending_v2(folder_id: c_int, max_files: c_int, expected_generation: u64) c_int {
-    return acousticIndexPending(folder_id, max_files, expected_generation);
-}
-
-pub fn acousticIndexPending(folder_id: c_int, max_files: c_int, expected_generation: ?u64) c_int {
     if (folder_id < -1 or max_files < 0) return fail("InvalidIndexArguments");
     lockMutations();
     defer mutation_mutex.unlock();
-    const result = if (expected_generation) |generation|
-        acoustic.indexPendingExpected(allocator, folderFilter(folder_id), @intCast(max_files), generation)
-    else
-        acoustic.indexPending(allocator, folderFilter(folder_id), @intCast(max_files));
-    const value = result catch |err| return failErr(err);
+    const value = acoustic.indexPendingExpected(allocator, folderFilter(folder_id), @intCast(max_files), expected_generation) catch |err| return failErr(err);
     if (value.successful > std.math.maxInt(c_int)) return fail("IndexCountOverflow");
     return @intCast(value.successful);
 }
@@ -867,7 +816,7 @@ fn validateExampleResults(out: ?[*]WSExampleResult, max_results: c_int) ?[*]WSEx
     return output;
 }
 
-pub fn searchByExampleV1(path: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
+fn searchByExample(path: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
     const path_ptr = path orelse return fail("NullAudioPath");
     if (folder_id < -1 or max_results < 0) return fail("InvalidSearchArguments");
     if (max_results == 0) return 0;
@@ -878,7 +827,7 @@ pub fn searchByExampleV1(path: ?[*:0]const u8, folder_id: c_int, out: ?[*]WSExam
     return @intCast(matches.len);
 }
 
-pub fn searchByExamplePcmV1(samples: ?[*]const f32, frames: u64, channels: u32, sample_rate: u32, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
+fn searchByExamplePcm(samples: ?[*]const f32, frames: u64, channels: u32, sample_rate: u32, folder_id: c_int, out: ?[*]WSExampleResult, max_results: c_int) c_int {
     const pcm = samples orelse return fail("NullPcm");
     if (frames == 0 or frames > std.math.maxInt(usize) or channels == 0 or channels > clap_audio.MAX_CHANNELS or sample_rate == 0 or frames > @as(u64, sample_rate) * clap_audio.MAX_EXTERNAL_PCM_SECONDS or folder_id < -1 or max_results < 0) return fail("InvalidPcmSearchArguments");
     if (max_results == 0) return 0;

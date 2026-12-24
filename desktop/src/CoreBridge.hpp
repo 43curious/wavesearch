@@ -93,7 +93,7 @@ private:
     WSQueryRequest* handle_ = nullptr;
 };
 
-/// RAII wrapper around ABI-1 WSEngine. Blocking methods must run off the UI
+/// RAII wrapper around WSEngine. Blocking methods must run off the UI
 /// thread; drain all workers before closing or destroying the engine.
 class Engine {
 public:

@@ -4,23 +4,6 @@ const clap_audio = @import("clap_audio.zig");
 const audio_file = @import("audio_file.zig");
 const sync = @import("sync.zig");
 
-pub fn waveform(path: []const u8, out: [*]f32, num_points: usize) !void {
-    if (num_points == 0) return;
-    if (audio_formats.isCoreDecodedPath(path)) {
-        try waveformFromWav(path, out, num_points);
-    } else {
-        placeholderWaveform(out, num_points);
-    }
-}
-
-pub fn appendMetadataText(allocator: std.mem.Allocator, out: *std.ArrayList(u8), path: []const u8) !void {
-    return appendMetadataTextIo(allocator, out, sync.blockingIo(), path);
-}
-
-pub fn appendMetadataTextIo(allocator: std.mem.Allocator, out: *std.ArrayList(u8), io: std.Io, path: []const u8) !void {
-    return appendMetadataTextIoSparse(allocator, out, io, path, @import("wav_metadata.zig").NORMAL_BUDGET);
-}
-
 /// Legacy prefix-reader reference for comparisons and byte-parser fuzzing.
 /// Production discovery uses the bounded sparse parser in wav_metadata.zig.
 pub fn appendMetadataTextFromFileLimit(allocator: std.mem.Allocator, out: *std.ArrayList(u8), reader: audio_file.Reader, max_read: usize) !void {
@@ -116,30 +99,4 @@ pub fn durationMsIo(io: std.Io, path: []const u8) !i32 {
 pub fn durationMsFromFile(reader: audio_file.Reader, path: []const u8) !i32 {
     if (!audio_formats.isCoreDecodedPath(path)) return 0;
     return clap_audio.durationMsFromFile(reader);
-}
-
-fn waveformFromWav(path: []const u8, out: [*]f32, num_points: usize) !void {
-    const samples = try clap_audio.decodeFingerprintFile(std.heap.c_allocator, sync.blockingIo(), path);
-    defer std.heap.c_allocator.free(samples);
-    for (0..num_points) |point| {
-        const first = point * samples.len / num_points;
-        const end = (point + 1) * samples.len / num_points;
-        if (end <= first) {
-            out[point] = @abs(samples[@min(first, samples.len - 1)]);
-            continue;
-        }
-        var energy: f64 = 0;
-        for (samples[first..end]) |sample| energy += @as(f64, sample) * sample;
-        out[point] = @floatCast(@sqrt(energy / @as(f64, @floatFromInt(end - first))));
-    }
-}
-
-fn placeholderWaveform(out: [*]f32, num_points: usize) void {
-    for (0..num_points) |i| {
-        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(num_points));
-        const v = @abs(std.math.sin(t * 12.0) * 0.6 +
-            std.math.sin(t * 7.3) * 0.3 +
-            std.math.sin(t * 23.0) * 0.1);
-        out[i] = v;
-    }
 }

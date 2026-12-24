@@ -8,10 +8,10 @@ extern "C" {
 #endif
 
 // Process-wide C ABI contract (independent of app/schema/model versions).
-// Check equality before ws_init, then require the capability bits your host uses.
+// Check equality before opening an engine, then require the capability bits your host uses.
 // Additive symbols/capabilities keep this version; incompatible changes bump it.
 // Existing layouts and signatures remain fixed; new layouts use new entry points.
-#define WS_ABI_VERSION 1u
+#define WS_ABI_VERSION 2u
 #define WS_CAP_QUERY_CANCELLATION (UINT64_C(1) << 0)
 #define WS_CAP_WAVEFORM_V1        (UINT64_C(1) << 1)
 #define WS_CAP_EXTERNAL_SEMANTIC  (UINT64_C(1) << 2)
@@ -32,7 +32,7 @@ extern "C" {
 #define WS_CAP_PARALLEL_SCAN     (UINT64_C(1) << 17)
 #define WS_CAP_LONG_PATHS        (UINT64_C(1) << 18)
 #define WS_CAP_ENGINE_HANDLE     (UINT64_C(1) << 19)
-// Allocation-free, thread-safe, valid before init and after deinit. Capabilities
+// Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
 uint32_t ws_abi_version(void);
@@ -54,7 +54,7 @@ uint32_t ws_abi_version(void);
 
 // Superseded entry points keep working within this ABI version, but compilers
 // warn on use; each names its replacement. See "Superseded entry points" in
-// documentation/C_API.md. Define WS_ALLOW_SUPERSEDED to silence the warnings.
+// documentation/C_API.md. None at present. Define WS_ALLOW_SUPERSEDED to silence the warnings.
 #if !defined(WS_ALLOW_SUPERSEDED) && (defined(__clang__) || defined(__GNUC__))
 #define WS_SUPERSEDED(replacement) __attribute__((deprecated("use " replacement)))
 #elif !defined(WS_ALLOW_SUPERSEDED) && defined(_MSC_VER)
@@ -66,7 +66,7 @@ uint64_t ws_capabilities(void);
 
 // WS_CAP_CORE_FORMATS: 1 when the core decodes path's format itself (by its
 // extension, ASCII case-insensitive); 0 when the host must supply decoded PCM
-// or the extension is not scanned. Pure, allocation-free, valid before ws_init.
+// or the extension is not scanned. Pure, allocation-free, valid with no open engine.
 int ws_core_decodes_path(const char *path);
 
 // Host contract (full API-family details: documentation/C_API.md):
@@ -239,15 +239,11 @@ typedef struct {
 // SSDs; it multiplies random reads on a hard drive. Publication is unchanged.
 #define WS_INDEX_PARALLEL 4u
 
-// Initialize the library. db_path is the path to the SQLite file (created if missing).
-int  ws_init(const char *db_path);
-void ws_deinit(void);
-
 // WS_CAP_ENGINE_HANDLE: opaque engine lifecycle handle wrapping the core
-// catalog/provider lifecycle for multiplatform hosts while preserving ABI-1
-// compatibility. Only one handle may hold an open catalog at a time in ABI 1;
-// opening a second returns -1 ("EngineAlreadyOpen"). Destroy closes an open
-// handle automatically; NULL destroy is harmless.
+// catalog/provider lifecycle. Open creates the SQLite file at db_path if it is
+// missing. Only one handle may hold an open catalog at a time; opening a second
+// returns -1 ("EngineAlreadyOpen"). Destroy closes an open handle automatically;
+// NULL destroy is harmless.
 typedef struct WSEngine WSEngine;
 WSEngine *ws_engine_create_v1(void);
 int ws_engine_open_v1(WSEngine *engine, const char *db_path);
@@ -255,11 +251,7 @@ int ws_engine_close_v1(WSEngine *engine);
 void ws_engine_destroy_v1(WSEngine *engine);
 
 // Index a folder. folder_id is your integer identifier for this folder.
-// Runs synchronously — call from a background thread.
-WS_SUPERSEDED("ws_index_folder_ex")
-int  ws_index_folder(int folder_id, const char *path);
-
-// Extended index operation. WS_INDEX_DEEP bypasses size/mtime reuse and hashes
+// Runs synchronously — call from a background thread. WS_INDEX_DEEP bypasses size/mtime reuse and hashes
 // every byte. The live index is published atomically only after a complete scan.
 int ws_index_folder_ex(int folder_id, const char *path, uint32_t flags);
 
@@ -291,7 +283,7 @@ int ws_operation_status(WSOperationStatus *out);
 // A continuously ready queue gets a turn within four selections. Hosts enforce
 // admission, backoff, cancellation/draining, and one-file step limits. This is
 // a step-count bound, not a wall-clock guarantee. Caller owns/synchronizes cursor.
-// Does not require ws_init; a null cursor returns 0.
+// Does not require an open engine; a null cursor returns 0.
 uint32_t ws_refinement_next_queue(uint32_t *cursor, uint32_t ready_mask);
 
 // WS_CAP_REFINEMENT_POLICY: portable admission policy, sliding-window ETA
@@ -341,7 +333,7 @@ typedef struct {
     uint32_t idle_seconds_remaining;
 } WSRefinementPolicyDecision;
 
-// Allocation-free, thread-safe, valid before ws_init. Returns 0 or -1 on
+// Allocation-free, thread-safe, valid with no open engine. Returns 0 or -1 on
 // invalid arguments/size/version/mode.
 int ws_refinement_policy_evaluate_v1(const WSRefinementPolicyInput *input,
                                      WSRefinementPolicyDecision *out);
@@ -411,12 +403,6 @@ int  ws_folder_count(int folder_id);
 // Remove a folder's files and all derived FTS/semantic/cache rows atomically.
 int  ws_remove_folder(int folder_id);
 
-// Search. folder_id = -1 to search all folders.
-// Writes up to max_results WSResult structs into out.
-// Returns count written, or -1 on error.
-WS_SUPERSEDED("ws_search_v2")
-int  ws_search(const char *query, int folder_id, WSResult *out, int max_results);
-
 // Request-local cancellation for synchronous worker-thread calls. Create before
 // dispatch; cancellation is sticky, thread-safe, and independent of other
 // requests, legacy searches, scans, and refinement. Use a fresh handle for each
@@ -426,7 +412,7 @@ int  ws_search(const char *query, int folder_id, WSResult *out, int max_results)
 // v2 calls return WS_QUERY_CANCELLED on cancellation; discard the output buffer.
 // Native inference/OS calls may finish before cancellation is observed. Copy
 // ws_last_error_message() on the calling worker immediately after a failure.
-// Drain all calls before ws_deinit(); cancellation is not a drain barrier.
+// Drain all calls before closing the engine; cancellation is not a drain barrier.
 #define WS_QUERY_CANCELLED (-2)
 #define WS_SEARCH_HYBRID 0u
 #define WS_SEARCH_LEXICAL_ONLY 1u
@@ -438,6 +424,8 @@ void ws_query_destroy(WSQueryRequest *request);
 int ws_search_needs_refinement(const char *query);
 // The handle retains a bounded lexical stage for reuse by a sequential hybrid
 // call with the same query/folder. Catalog mutation invalidates that stage.
+// folder_id = -1 searches all folders. Returns the count written, -1 on error or
+// WS_QUERY_CANCELLED.
 int ws_search_v2(WSQueryRequest *request, const char *query, int folder_id,
                  WSResult *out, int max_results, uint32_t flags);
 // Live keyset pages (<=1000 rows): null/0 starts, last name/ID continues.
@@ -445,10 +433,15 @@ int ws_search_v2(WSQueryRequest *request, const char *query, int folder_id,
 int ws_list_folder_page_v2(WSQueryRequest *request, int folder_id,
                            const char *after_name, int after_id,
                            WSResult *out, int max_results);
+// The first max_results files of one folder (not -1), in that order.
 int ws_list_folder_v2(WSQueryRequest *request, int folder_id,
                       WSResult *out, int max_results);
+// Find near-duplicates and semantic neighbors for a WAV example path.
+// Every out[i].struct_size must equal sizeof(WSExampleResult).
 int ws_search_by_example_v2(WSQueryRequest *request, const char *path, int folder_id,
                             WSExampleResult *out, int max_results);
+// The same from host-decoded finite interleaved float PCM, for formats that the
+// core does not decode.
 int ws_search_by_example_pcm_v2(WSQueryRequest *request, const float *samples,
                                 uint64_t frames, uint32_t channels, uint32_t sample_rate,
                                 int folder_id, WSExampleResult *out, int max_results);
@@ -466,13 +459,11 @@ int  ws_clap_load(const char *runtime_library_path, const char *model_dir,
                   int intra_op_threads);
 void ws_clap_unload(void);
 
+// Obtain an epoch immediately before dispatching refinement work. If refinement
+// is cancelled before that call registers, it fails with Cancelled.
+uint64_t ws_refinement_generation(void);
 // Embed pending WAV files for the loaded provider. folder_id=-1 selects all;
 // max_files=0 means all pending files. Returns successful embeddings or -1.
-WS_SUPERSEDED("ws_clap_index_pending_v2")
-int ws_clap_index_pending(int folder_id, int max_files);
-// Race-free scheduler variant: obtain an epoch immediately before dispatch.
-// If refinement is cancelled before this call registers, it returns Cancelled.
-uint64_t ws_refinement_generation(void);
 int ws_clap_index_pending_v2(int folder_id, int max_files,
                              uint64_t expected_generation);
 
@@ -494,12 +485,6 @@ int ws_search_with_embedding(const char *query, const float *query_vector,
 // Read active model identity, generation, embedded/pending/failed counts, and
 // whether the built-in CLAP provider is loaded. out->struct_size must be set.
 int ws_semantic_status(WSSemanticStatus *out);
-
-// List all files in a folder sorted alphabetically. folder_id must be valid (not -1).
-// Writes up to max_results WSResult structs into out.
-// Returns count written, or -1 on error.
-WS_SUPERSEDED("ws_list_folder_page_v2")
-int  ws_list_folder(int folder_id, WSResult *out, int max_results);
 
 #define WS_FILE_METADATA_CHANNELS (1u << 0)
 #define WS_FILE_METADATA_SAMPLE_RATE (1u << 1)
@@ -542,27 +527,11 @@ int ws_file_path_v1(int file_id, char *out_buf, uint64_t capacity,
                     uint64_t *out_required);
 
 // Generate/resume robust WAV acoustic fingerprints. max_files=0 means all.
-WS_SUPERSEDED("ws_acoustic_index_pending_v2")
-int ws_acoustic_index_pending(int folder_id, int max_files);
 int ws_acoustic_index_pending_v2(int folder_id, int max_files,
                                  uint64_t expected_generation);
 
 // Read fingerprint indexing status. out->struct_size must be set.
 int ws_acoustic_status(WSAcousticStatus *out);
-
-// Find near-duplicates and semantic neighbors for a WAV example path.
-// Every out[i].struct_size must equal sizeof(WSExampleResult).
-WS_SUPERSEDED("ws_search_by_example_v2")
-int ws_search_by_example(const char *path, int folder_id,
-                         WSExampleResult *out, int max_results);
-
-// Search from host-decoded finite interleaved float PCM. This enables optional
-// MP3/FLAC/AAC decoders without coupling the portable core to a codec library.
-WS_SUPERSEDED("ws_search_by_example_pcm_v2")
-int ws_search_by_example_pcm(const float *samples, uint64_t frames,
-                             uint32_t channels, uint32_t sample_rate,
-                             int folder_id, WSExampleResult *out,
-                             int max_results);
 
 // Resolve robust duplicate-family information for one indexed file.
 // out->struct_size must be initialized to sizeof(WSAcousticGroup).
@@ -580,16 +549,6 @@ int ws_acoustic_flush_groups_v1(void);
 // needed; independent calls may run concurrently. Inputs/output must not overlap.
 int ws_spectrum_column_v1(const float *const *planes, uint32_t channels,
                           uint32_t frames, float *out_db, uint32_t capacity);
-
-// Generate waveform data for a file.
-// Writes num_points float32 RMS values (0.0–1.0) into out_samples.
-int  ws_waveform(const char *path, float *out_samples, int num_points);
-
-// Opaque versioned waveform-analysis cache. Size returns zero on a miss.
-// Blobs are bounded to 64 MiB; their source signature is caller-validated.
-int64_t ws_waveform_cache_size(const char *path);
-int ws_waveform_cache_load(const char *path, uint8_t *out_bytes, uint64_t capacity);
-int ws_waveform_cache_store(const char *path, const uint8_t *bytes, uint64_t size);
 
 #define WS_WAVEFORM_TIER_UNIVERSAL 1u
 #define WS_WAVEFORM_TIER_DETAILED 2u
@@ -753,20 +712,8 @@ int ws_waveform_result_deserialize_wvt3_v1(const uint8_t *bytes,
                                            uint64_t size,
                                            WSWaveformResult **out_result);
 void ws_waveform_result_destroy(WSWaveformResult *result);
-#define WS_WAVEFORM_WORK_VERSION 1u
 #define WS_WAVEFORM_WORK_CLAIM_VERSION 2u
 #define WS_WAVEFORM_CACHE_STATUS_VERSION 1u
-
-typedef struct {
-    uint32_t struct_size;
-    uint32_t version;
-    int file_id;
-    uint32_t reserved;
-    int64_t content_hash;
-    int64_t file_size;
-    int64_t mtime_ns;
-    char path[1024];
-} WSWaveformWorkItem;
 
 // Lease-bearing v2 claim. Use renew during long analysis and release when a
 // cache hit made analysis unnecessary. V1 remains ABI-compatible for callers
@@ -850,16 +797,10 @@ int ws_waveform_tiers_store(int file_id, int64_t content_hash,
                             const uint8_t *universal, uint64_t universal_size,
                             const uint8_t *detailed, uint64_t detailed_size);
 int ws_waveform_tier_touch(int file_id, uint32_t tier);
-WS_SUPERSEDED("ws_waveform_work_claim_v2")
-int ws_waveform_work_claim(WSWaveformWorkItem *out);
 int ws_waveform_work_claim_v2(WSWaveformWorkClaim *out);
 int ws_waveform_work_renew(int file_id, uint64_t claim_token);
 int ws_waveform_work_release(int file_id, uint64_t claim_token);
 int ws_waveform_work_pending(void);
-WS_SUPERSEDED("ws_waveform_work_fail_v2")
-int ws_waveform_work_fail(int file_id, int64_t content_hash,
-                          int64_t file_size, int64_t mtime_ns,
-                          int permanent, const char *detail);
 int ws_waveform_work_fail_v2(int file_id, int64_t content_hash,
                              int64_t file_size, int64_t mtime_ns,
                              uint64_t claim_token, int permanent,

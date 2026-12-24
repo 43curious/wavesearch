@@ -33,8 +33,9 @@ struct WaveformBenchmark {
         let folder = URL(fileURLWithPath: path).deletingLastPathComponent().path
         let database = FileManager.default.temporaryDirectory.appendingPathComponent("wavesearch-waveform-benchmark-\(UUID().uuidString).sqlite").path
         defer { try? FileManager.default.removeItem(atPath: database) }
-        guard database.withCString({ ws_init($0) }) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        defer { ws_deinit() }
+        let engine = ws_engine_create_v1()
+        defer { ws_engine_destroy_v1(engine) }
+        guard database.withCString({ ws_engine_open_v1(engine, $0) }) == 0 else { throw CocoaError(.fileWriteUnknown) }
         guard folder.withCString({ ws_index_folder_ex(1, $0, UInt32(WS_INDEX_FAST)) }) == 0 else { throw CocoaError(.fileReadUnknown) }
 
         var rows = [WSResult](repeating: WSResult(), count: 10_000)

@@ -309,7 +309,9 @@ test "fingerprint indexing identifies resampled level-shifted and trimmed WAV va
     var abi_count: c_int = -1;
     const example_worker = try std.Thread.spawn(.{ .stack_size = 512 * 1024 }, struct {
         fn run(path: [*:0]const u8, results: *[4]main_c.WSExampleResult, count: *c_int) void {
-            count.* = main_c.superseded.ws_search_by_example(path, 1, results, results.len);
+            const request = main_c.ws_query_create() orelse return;
+            defer main_c.ws_query_destroy(request);
+            count.* = main_c.ws_search_by_example_v2(request, path, 1, results, results.len);
         }
     }.run, .{ source_z.ptr, &abi_results, &abi_count });
     example_worker.join();
@@ -332,7 +334,9 @@ test "fingerprint indexing identifies resampled level-shifted and trimmed WAV va
     abi_count = -1;
     const pcm_worker = try std.Thread.spawn(.{ .stack_size = 512 * 1024 }, struct {
         fn run(samples: []const f32, results: *[4]main_c.WSExampleResult, count: *c_int) void {
-            count.* = main_c.superseded.ws_search_by_example_pcm(samples.ptr, samples.len, 1, 48_000, 1, results, results.len);
+            const request = main_c.ws_query_create() orelse return;
+            defer main_c.ws_query_destroy(request);
+            count.* = main_c.ws_search_by_example_pcm_v2(request, samples.ptr, samples.len, 1, 48_000, 1, results, results.len);
         }
     }.run, .{ pcm, &abi_results, &abi_count });
     pcm_worker.join();

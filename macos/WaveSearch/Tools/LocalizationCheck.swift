@@ -58,8 +58,9 @@ struct LocalizationCheck {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wavesearch-localized-examples-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        precondition(root.appendingPathComponent("catalog.sqlite").path.withCString { ws_init($0) } == 0)
-        defer { ws_deinit() }
+        let engine = ws_engine_create_v1()
+        defer { ws_engine_destroy_v1(engine) }
+        precondition(root.appendingPathComponent("catalog.sqlite").path.withCString { ws_engine_open_v1(engine, $0) } == 0)
         for ext in ["wav", "mp3"] {
             let name = "Lluvia_雨.\(ext)"
             let input = root.appendingPathComponent(name)
@@ -79,8 +80,9 @@ struct LocalizationCheck {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wavesearch-localized-selects-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        precondition(root.appendingPathComponent("catalog.sqlite").path.withCString { ws_init($0) } == 0)
-        defer { ws_deinit() }
+        let engine = ws_engine_create_v1()
+        defer { ws_engine_destroy_v1(engine) }
+        precondition(root.appendingPathComponent("catalog.sqlite").path.withCString { ws_engine_open_v1(engine, $0) } == 0)
         _ = try PortableSelects.importData(Data(#"{"version":1,"sources":[{"path":"/synthetic/café.wav","favourite":true,"tags":["Before"]}]}"#.utf8))
         let before = try PortableSelects.exportData()
         let invalidDocument = spanish ? "Este no es un documento de selecciones de WaveSearch válido." : "This is not a valid WaveSearch selects document."

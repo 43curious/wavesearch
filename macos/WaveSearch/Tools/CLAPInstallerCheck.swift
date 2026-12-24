@@ -256,8 +256,9 @@ struct CLAPInstallerCheck {
     nonisolated static func lexicalFallback(base: URL, runtime: URL) async throws {
         try await Task.detached {
             let catalog = base.appendingPathComponent("lexical.sqlite")
-            precondition(catalog.path.withCString { ws_init($0) } == 0)
-            defer { ws_deinit() }
+            let engine = ws_engine_create_v1()
+            defer { ws_engine_destroy_v1(engine) }
+            precondition(catalog.path.withCString { ws_engine_open_v1(engine, $0) } == 0)
             let sources = base.appendingPathComponent("sounds")
             try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
             // Discoverable file: no decoder/model download is needed for filename search.
