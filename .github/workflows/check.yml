@@ -24,13 +24,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  desktop:
+    name: Desktop
+    uses: ./.github/workflows/desktop.yml
+
   check:
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Linux native core, C ABI and Qt 6 desktop
+          - name: Linux native core and C ABI
             os: ubuntu-24.04
           - name: Windows native core, C ABI and C++ bridge
             os: windows-latest
@@ -74,16 +78,6 @@ jobs:
       - name: Run native portable tests, C ABI checks and library build
         if: runner.os != 'Windows'
         run: make check-core
-
-      - name: Build and test shared Qt 6 desktop frontend on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake qt6-base-dev qt6-multimedia-dev
-          cmake -S desktop -B "$RUNNER_TEMP/desktop-build" -DCMAKE_BUILD_TYPE=Release \
-            -DWAVESEARCH_CORE_LIBRARY="$PWD/core/zig-out/lib/libwavesearch.a"
-          cmake --build "$RUNNER_TEMP/desktop-build" --parallel
-          ctest --test-dir "$RUNNER_TEMP/desktop-build" --output-on-failure
 
       - name: Run native Windows core tests, C ABI checks and C++ bridge test
         if: runner.os == 'Windows'

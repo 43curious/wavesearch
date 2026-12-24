@@ -168,9 +168,6 @@ int main() {
         WS_CHECK(status.has_value());
         WS_CHECK(status->acousticReady >= 1);
 
-        auto peaks = engine.waveformPreview(wavPath.string(), 32);
-        WS_CHECK(peaks.size() == 32);
-
         auto integrity = engine.integrityCheck(true, &error);
         WS_CHECK(integrity.has_value() && integrity->errorsFound == 0);
 

@@ -21,112 +21,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  linux_package:
+  validate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 5
     env:
       RELEASE_VERSION: ${{ inputs.version }}
       RELEASE_COMMIT: ${{ inputs.commit }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
-
       - name: Validate release metadata
         run: |
           [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
 
-      - name: Cache verified Zig archive
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/zig-cache
-          key: zig-archive-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.zig-version', '.zig-checksums') }}
-
-      - name: Install the pinned Zig release
-        env:
-          WS_ZIG_CACHE_DIR: ${{ runner.temp }}/zig-cache
-        run: bash scripts/setup-ci-zig.sh
-
-      - name: Install Qt 6 build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake qt6-base-dev qt6-multimedia-dev
-
-      - name: Run core checks and package Linux desktop archive
-        run: |
-          make check-core
-          bash scripts/package-desktop-linux.sh "$RELEASE_VERSION"
-
-      - name: Upload Linux desktop package
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: WaveSearch-${{ inputs.version }}-linux-x86_64
-          path: |
-            dist/WaveSearch-*-linux-*/WaveSearch-*.tar.gz
-            dist/WaveSearch-*-linux-*/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 14
-
-  windows_package:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      RELEASE_VERSION: ${{ inputs.version }}
-      RELEASE_COMMIT: ${{ inputs.commit }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
-
-      - name: Validate release metadata
-        shell: bash
-        run: |
-          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
-
-      - name: Cache verified Zig archive
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/zig-cache
-          key: zig-archive-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.zig-version', '.zig-checksums') }}
-
-      - name: Install the pinned Zig release
-        shell: bash
-        env:
-          WS_ZIG_CACHE_DIR: ${{ runner.temp }}/zig-cache
-        run: bash scripts/setup-ci-zig.sh
-
-      - name: Install Qt 6 for Windows (aqtinstall)
-        shell: bash
-        run: |
-          python3 -m pip install --no-cache-dir aqtinstall
-          python3 -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -m qtmultimedia -O "$RUNNER_TEMP/Qt"
-          echo "Qt6_DIR=$RUNNER_TEMP/Qt/6.8.3/msvc2022_64" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/Qt/6.8.3/msvc2022_64/bin" >> "$GITHUB_PATH"
-
-      - name: Run core checks and package Windows desktop archive
-        shell: pwsh
-        run: |
-          Push-Location core
-          & $env:ZIG fmt --check build.zig src
-          & $env:ZIG build test -Doptimize=safe --summary all
-          Pop-Location
-          pwsh -File scripts/package-desktop-windows.ps1 -Version "$env:RELEASE_VERSION"
-
-      - name: Upload Windows desktop package
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: WaveSearch-${{ inputs.version }}-windows-x86_64
-          path: |
-            dist/WaveSearch-*-windows-*/WaveSearch-*.zip
-            dist/WaveSearch-*-windows-*/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 14
+  packages:
+    needs: validate
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.commit }}

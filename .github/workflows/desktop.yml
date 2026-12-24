@@ -1,0 +1,97 @@
+name: Desktop packages
+
+# Shared by Checks and Release packages, so every change tests the same packages
+# that a release would ship.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'MAJOR.MINOR.PATCH'
+        type: string
+        default: '0.0.1'
+      ref:
+        description: 'Commit to build; empty uses the triggering commit'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: 6.10.3
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest image that runs each Qt kit keeps the glibc requirement low.
+          - { name: Linux x86_64, os: ubuntu-22.04, artifact: linux-x86_64, host: linux, arch: linux_gcc_64, kit: gcc_64 }
+          - { name: Linux arm64, os: ubuntu-24.04-arm, artifact: linux-aarch64, host: linux_arm64, arch: linux_gcc_arm64, kit: gcc_arm64 }
+          - { name: Windows x86_64, os: windows-2022, artifact: windows-x86_64, host: windows, arch: win64_msvc2022_64, kit: msvc2022_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Cache verified Zig archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zig-cache
+          key: zig-archive-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.zig-version', '.zig-checksums') }}
+
+      - name: Install the pinned Zig release
+        env:
+          WS_ZIG_CACHE_DIR: ${{ runner.temp }}/zig-cache
+        run: bash scripts/setup-ci-zig.sh
+
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ninja-build patchelf libgl1-mesa-dev libegl1 libpulse0 \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-render-util0 libxcb-util1 libxcb-xkb1 libxcb-shape0 libxcb-xinerama0
+
+      - name: Cache Qt
+        id: qt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qt
+          key: qt-${{ env.QT_VERSION }}-${{ matrix.arch }}-2
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.13'
+
+      - name: Install Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --quiet aqtinstall==3.3.0
+          python -m aqt install-qt ${{ matrix.host }} desktop "$QT_VERSION" ${{ matrix.arch }} \
+            -m qtmultimedia --outputdir "$RUNNER_TEMP/qt"
+
+      - name: Build, package and self-check the packages
+        env:
+          WS_VERSION: ${{ inputs.version }}
+        run: |
+          export QT_ROOT_DIR="$RUNNER_TEMP/qt/$QT_VERSION/${{ matrix.kit }}"
+          if [ "$RUNNER_OS" = Windows ]; then QT_ROOT_DIR="$(cygpath -m "$QT_ROOT_DIR")"; fi
+          bash scripts/package-desktop.sh "$WS_VERSION"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: WaveSearch-${{ matrix.artifact }}
+          path: dist/desktop/
+          if-no-files-found: warn
+          retention-days: 14

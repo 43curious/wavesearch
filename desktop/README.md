@@ -1,72 +1,93 @@
 # WaveSearch Desktop (Linux & Windows · Qt 6)
 
-Shared thin native desktop frontend for **Linux** and **Windows** built on
-**C++20**, **Qt 6** (Widgets + Multimedia), and WaveSearch's portable Zig core
-(`libwavesearch` + `core/include/wavesearch.h`).
+Shared native frontend for **Linux** and **Windows** built on **C++20**,
+**Qt 6.10+** (Widgets + Multimedia) and WaveSearch's portable Zig core
+(`libwavesearch` + `core/include/wavesearch.h`). The released macOS app is
+[`macos/WaveSearch`](../macos/WaveSearch); this app also builds on macOS for
+development, under a separate name and data folder.
+
+## Using it
+
+Add a library with **+ Add Library**. It is followed while the app is open, and
+marked *offline* while its drive is disconnected; an unplugged drive never
+removes its sounds from the catalog. Libraries cannot overlap.
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+K`, `/` | Search; `Esc` moves between search and results |
+| `j` / `k`, arrows | Next or previous result |
+| `Space` / `Return` | Play or pause / play from the start of the range |
+| `i` / `o` | Set the preview range at the playhead, or drag on the waveform |
+| `b` | Show the file in the file manager |
+
+Drag a result into an editor to import the original file. **Speed** keeps the
+pitch, and **Pitch** (±24 semitones) keeps the speed; sounds longer than about
+six minutes in stereo at 48 kHz play at their original pitch. **Tags…** edits the selected
+sound's tags and collections, saves the preview range with a collection, and
+renames, browses, imports and exports all of them.
+
+Waveforms, similar sounds and the optional semantic search are prepared in the
+background. **Library → Background Analysis** chooses when: while idle and on
+mains power (the default), always, or never.
+
+Data lives in `~/.local/share/WaveSearch` on Linux and
+`%LOCALAPPDATA%\WaveSearch` on Windows. Set `WAVESEARCH_DATA_DIR` to use another
+folder. Semantic search needs the separately installed
+[CLAP model and ONNX Runtime](../core/models/README.md), either as
+`wavesearch-clap/model` and `wavesearch-clap/onnxruntime-*` in the data folder
+or through `WS_CLAP_MODEL_DIR` and `WS_ORT_LIBRARY`.
 
 ## Architecture
 
-- `src/CoreBridge.{hpp,cpp}`: Pure C++20 RAII wrapper over `wavesearch.h`
-  (`WSEngine`, `WSQueryRequest`, indexing, lexical/hybrid/example search, UCS
-  categories, long paths, metadata, favourites/tags/collections/selects JSON,
-  waveforms, `ws_spectrum_column_v1`, `ws_host_audio_*` compressed refinement,
-  refinement status, and online backup/restore). Zero Qt dependencies so it
-  builds and tests independently.
-- `src/LibraryWorker.{hpp,cpp}` & `src/HostAudioDecoder.{hpp,cpp}`: Dedicated
-  background worker thread keeping indexing, searches, `QFileSystemWatcher`
-  subtree rescans, `QAudioDecoder` compressed audio refinement (MP3/FLAC/Ogg/M4A),
-  and backup/restore off the GUI thread, with cooperative latest-request cancellation.
-- `src/SelectsDialog.{hpp,cpp}`: Tags, collections (with preview range bounds),
-  and portable Selects JSON import/export dialog.
-- `src/ResultsModel.{hpp,cpp}`: Table model exposing drag-and-drop `text/uri-list`
-  file URLs for Linux and Windows DAWs (Reaper, Bitwig, Ardour, Cubase,
-  Ableton, FL Studio).
-- `src/WaveformWidget.{hpp,cpp}` & `src/PreviewPlayer.{hpp,cpp}`: Rose-accented
-  (`#ed5487`) interactive waveform display with in/out range selection and
-  Qt Multimedia (`QMediaPlayer`) playback.
-- `src/MainWindow.{hpp,cpp}`: Sidebar, instant search bar (`Ctrl+K`, `/`,
-  `Esc`), UCS category filter, Find Similar, keyboard-navigable results
-  (`j`/`k`, arrows, `Space`, `Return`, `i`/`o`, `b`), and catalog backup/restore.
+- `CoreBridge`: C++20 RAII wrapper over `wavesearch.h`, without Qt, so it builds
+  and tests independently.
+- `LibraryWorker`: owns the catalog on its own thread; browsing keeps only the
+  latest request and pages through long lists.
+- `LibraryMonitor` + `DirectoryWatcher`: recursive inotify and
+  `ReadDirectoryChangesW` watching. Events are only hints for subtree rescans,
+  and lost or root-level ones cause a full scan.
+- `Refinement`: the core's shared policy, queues and backoff on a low-priority
+  thread, including `ws_host_audio_*` for formats the core does not decode.
+- `Pcm`: Qt Multimedia (FFmpeg) decoding to Float32 for analysis and pitch.
+- `Waveform`: streaming peaks, loudness and spectrogram columns from the core.
+- `PitchShift`: time-domain pitch shift (WSOLA and resampling), without Qt.
+- `PreviewPlayer`, `WaveformWidget`, `ResultsModel`, `Selects(Dialog)`,
+  `MainWindow`: playback and interface.
+- `SelfCheck`: `WaveSearch --self-check fixtures --screenshot window.png` drives
+  the real window with disposable data. It needs no display with
+  `QT_QPA_PLATFORM=offscreen`.
+
+## Build
+
+Install Zig (matching `../.zig-version`), CMake 3.22+, a C++20 compiler and
+Qt 6.10 or later with Multimedia, from the
+[Qt installer](https://www.qt.io/download-qt-installer-oss) or
+[aqtinstall](https://github.com/miurahr/aqtinstall). Many distributions still
+package an older Qt.
+
+```bash
+(cd core && zig build lib -Doptimize=safe)
+cmake -S desktop -B build/dev -DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.3/gcc_64 \
+  -DWAVESEARCH_CORE_LIBRARY="$PWD/core/zig-out/lib/libwavesearch.a"
+cmake --build build/dev
+ctest --test-dir build/dev --output-on-failure
+QT_QPA_PLATFORM=offscreen build/dev/WaveSearch --self-check desktop/fixtures
+```
+
+With MSVC, link the shared core instead: run `zig build shared-lib`, then pass
+`zig-out/lib/wavesearch.lib` as `WAVESEARCH_CORE_LIBRARY` and
+`zig-out/bin/wavesearch.dll` as `WAVESEARCH_CORE_RUNTIME`. Add
+`-DWAVESEARCH_BUILD_UI=OFF` to build only `CoreBridge` and the tests without Qt.
 
 ## Packaging
 
-- Linux tarball + `.desktop` launcher + `SHA256SUMS`: `bash scripts/package-desktop-linux.sh 0.0.1`
-- Windows portable zip (`windeployqt`) + `SHA256SUMS`: `pwsh -File scripts/package-desktop-windows.ps1 -Version 0.0.1`
-- Hosted multi-platform build: dispatch **Build and upload Linux and Windows desktop packages** (`.github/workflows/release-desktop.yml`).
+`ZIG=… QT_ROOT_DIR=… bash scripts/package-desktop.sh 0.0.1` builds for the
+current system, runs the self-check from the packaged files, and writes to
+`dist/desktop` an AppImage and `.tar.xz` on Linux, or a per-user installer and
+portable `.zip` on Windows, with `SHA256SUMS`. CI runs the same script for every
+change on Linux x86_64/arm64 and Windows x86_64, and
+[Build and upload Linux and Windows desktop packages](../.github/workflows/release-desktop.yml)
+runs it for a chosen version and commit. Packages are not signed.
 
-## Build (Linux)
-
-Install Zig (matching `../.zig-version`), CMake 3.22+, a C++20 compiler, and
-Qt 6 (`qt6-base-dev` + `qt6-multimedia-dev` on Ubuntu/Debian):
-
-```bash
-cd core && zig build lib -Doptimize=safe
-cd ../desktop
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-ctest --test-dir build --output-on-failure
-./build/WaveSearch
-```
-
-## Build (Windows)
-
-Install Zig (matching `../.zig-version`), CMake 3.22+, MSVC or MinGW-w64, and
-Qt 6 (`Widgets` + `Multimedia`):
-
-```powershell
-cd core
-zig build lib -Doptimize=safe
-cd ..\desktop
-cmake -B build -DCMAKE_PREFIX_PATH="C:\Qt\6.8.0\msvc2022_64"
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
-
-To build only the pure C++20 `CoreBridge` library and its integration test
-without Qt installed:
-
-```bash
-cmake -B build -DWAVESEARCH_BUILD_UI=OFF
-cmake --build build
-ctest --test-dir build --output-on-failure
-```
+Linux packages need glibc 2.34 or later. License texts are in
+[`packaging/licenses`](packaging/licenses).

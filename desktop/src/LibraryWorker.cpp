@@ -1,8 +1,10 @@
 #include "LibraryWorker.hpp"
-#include "HostAudioDecoder.hpp"
+
+#include "CoreText.hpp"
 
 #include <QFile>
 #include <QMutexLocker>
+#include <QSaveFile>
 
 namespace ws::ui {
 
@@ -19,243 +21,189 @@ void LibraryWorker::cancelActiveQuery() {
 
 void LibraryWorker::openCatalog(const QString& dbPath) {
     std::string error;
-    const bool ok = engine_.open(dbPath.toStdString(), &error);
-    if (ok) (void)engine_.hostAudioSetEnabled(true);
+    const bool ok = engine_.open(nativePath(dbPath).toStdString(), &error);
     emit catalogOpened(ok, QString::fromStdString(error));
     if (ok) {
-        refreshStatus();
         loadCategories(-1);
+        loadSelects();
     }
 }
 
 void LibraryWorker::closeCatalog() {
     cancelActiveQuery();
-    ws::Engine::cancelIndexing();
-    ws::Engine::cancelRefinement();
     engine_.close();
 }
 
-void LibraryWorker::indexFolder(int folderId, const QString& rootPath, bool deep) {
+void LibraryWorker::indexFolder(int folderId, const QString& rootPath, const QStringList& directories, bool deep) {
+    std::vector<std::string> relative;
+    for (const auto& directory : directories) relative.push_back(directory.toStdString());
     std::string error;
-    const uint32_t flags = deep ? WS_INDEX_DEEP : WS_INDEX_FAST;
-    const bool ok = engine_.indexFolder(folderId, rootPath.toStdString(), flags, &error);
-    const int count = ok ? engine_.folderCount(folderId) : -1;
-    emit folderIndexed(folderId, count, ok ? QString() : QString::fromStdString(error));
-    refreshStatus();
+    const bool ok = engine_.indexSubtrees(folderId, nativePath(rootPath).toStdString(), relative,
+                                          deep ? WS_INDEX_DEEP : WS_INDEX_FAST, &error);
+    emit folderIndexed(folderId, engine_.folderCount(folderId), ok ? QString() : QString::fromStdString(error));
     loadCategories(-1);
-}
-
-void LibraryWorker::indexSubtree(int folderId, const QString& rootPath, const QString& relativeDir) {
-    std::string error;
-    const bool ok = relativeDir.isEmpty()
-        ? engine_.indexFolder(folderId, rootPath.toStdString(), WS_INDEX_FAST, &error)
-        : engine_.indexSubtrees(folderId, rootPath.toStdString(), {relativeDir.toStdString()}, WS_INDEX_FAST, &error);
-    const int count = ok ? engine_.folderCount(folderId) : -1;
-    emit folderIndexed(folderId, count, ok ? QString() : QString::fromStdString(error));
-    refreshStatus();
+    loadSelects(); // Verified moves and removals change which files have annotations.
 }
 
 void LibraryWorker::removeFolder(int folderId) {
     std::string error;
     const bool ok = engine_.removeFolder(folderId, &error);
     emit folderRemoved(folderId, ok ? QString() : QString::fromStdString(error));
-    refreshStatus();
     loadCategories(-1);
+    loadSelects();
 }
 
-void LibraryWorker::runSearch(quint64 token, const QString& queryText, int folderId, bool favouritesOnly) {
-    auto handle = std::make_shared<ws::QueryHandle>();
-    {
-        QMutexLocker lock(&queryMutex_);
-        if (activeQuery_) activeQuery_->cancel();
-        activeQuery_ = handle;
-    }
-
-    ws::SearchPage page;
-    const QString trimmed = queryText.trimmed();
-    if (favouritesOnly) {
-        page = engine_.listFavourites(*handle, folderId);
-    } else if (trimmed.isEmpty() && folderId >= 0) {
-        page = engine_.listFolderPage(*handle, folderId, {}, 0);
-    } else if (!trimmed.isEmpty()) {
-        page = engine_.search(*handle, trimmed.toStdString(), folderId, false);
-    }
-
-    {
-        QMutexLocker lock(&queryMutex_);
-        if (activeQuery_ == handle) activeQuery_.reset();
-    }
-
-    if (page.cancelled) return;
-    emit searchFinished(token, page.files, page.hasMore, QString::fromStdString(page.error));
-
-    const size_t inspectLimit = std::min<size_t>(page.files.size(), 64);
-    for (size_t i = 0; i < inspectLimit; ++i) {
-        if (auto meta = engine_.fileMetadata(page.files[i].fileId)) {
-            emit metadataLoaded(page.files[i].fileId, *meta);
+ws::SearchPage LibraryWorker::listLibraries(ws::QueryHandle& query, BrowseRequest& request) {
+    while (!request.folders.isEmpty()) {
+        auto found = engine_.listFolderPage(query, request.folders.first(), request.afterName.toStdString(), request.afterId);
+        if (found.cancelled || !found.error.empty()) return found;
+        if (!found.hasMore) {
+            request.folders.removeFirst();
+            request.afterName.clear();
+            request.afterId = 0;
+        } else if (!found.files.empty()) {
+            request.afterName = QString::fromStdString(found.files.back().name);
+            request.afterId = found.files.back().fileId;
         }
+        found.hasMore = !request.folders.isEmpty();
+        if (!found.files.empty()) return found;
     }
+    return {};
 }
 
-void LibraryWorker::runSelectsBrowse(quint64 token, uint32_t kind, const QString& name, int folderId) {
-    auto handle = std::make_shared<ws::QueryHandle>();
+ws::SearchPage LibraryWorker::page(ws::QueryHandle& query, BrowseRequest& request) {
+    if (request.kind == BrowseRequest::Kind::Search && request.text.trimmed().isEmpty()) return listLibraries(query, request);
+    auto found = [&]() -> ws::SearchPage {
+        const std::string text = request.text.trimmed().toStdString();
+        switch (request.kind) {
+        case BrowseRequest::Kind::Favourites:
+            return engine_.listFavourites(query, request.folderId, request.afterId);
+        case BrowseRequest::Kind::Tag:
+            return engine_.listBySelects(query, WS_SELECTS_TAG, text, request.folderId, request.afterId);
+        case BrowseRequest::Kind::Collection:
+            return engine_.listBySelects(query, WS_SELECTS_COLLECTION, text, request.folderId, request.afterId);
+        case BrowseRequest::Kind::Similar: {
+            auto similar = engine_.searchByExampleId(query, request.similarTo, request.folderId);
+            const auto path = engine_.fullPath(request.similarTo);
+            if (similar.notAnalyzed && path && ws::Engine::coreDecodesPath(*path))
+                similar = engine_.searchByExamplePath(query, *path, request.folderId);
+            if (similar.notAnalyzed) similar.error = tr("This sound has not been analyzed yet. Try again in a moment.").toStdString();
+            return similar;
+        }
+        case BrowseRequest::Kind::Search:
+            break;
+        }
+        return engine_.search(query, text, request.folderId, false);
+    }();
+    // Ranked results end with their first page.
+    if (request.kind == BrowseRequest::Kind::Search || request.kind == BrowseRequest::Kind::Similar) found.hasMore = false;
+    else if (!found.files.empty()) request.afterId = found.files.back().fileId;
+    return found;
+}
+
+void LibraryWorker::browse(const BrowseRequest& request) {
+    const auto handle = std::make_shared<ws::QueryHandle>();
     {
         QMutexLocker lock(&queryMutex_);
-        if (activeQuery_) activeQuery_->cancel();
         activeQuery_ = handle;
     }
-
-    auto page = engine_.listBySelects(*handle, kind, name.toStdString(), folderId);
+    BrowseRequest next = request;
+    const ws::SearchPage found = page(*handle, next);
     {
         QMutexLocker lock(&queryMutex_);
         if (activeQuery_ == handle) activeQuery_.reset();
     }
-    if (page.cancelled) return;
-    emit searchFinished(token, page.files, page.hasMore, QString::fromStdString(page.error));
-}
-
-void LibraryWorker::runExampleSearch(quint64 token, int fileId, const QString& path, int folderId) {
-    auto handle = std::make_shared<ws::QueryHandle>();
-    {
-        QMutexLocker lock(&queryMutex_);
-        if (activeQuery_) activeQuery_->cancel();
-        activeQuery_ = handle;
+    if (found.cancelled) return;
+    emit browseFinished(request.token, found.files, found.hasMore, next, QString::fromStdString(found.error));
+    for (const auto& file : found.files) {
+        if (const auto metadata = engine_.fileMetadata(file.fileId)) emit metadataLoaded(file.fileId, *metadata);
     }
-
-    ws::SearchPage page;
-    if (fileId > 0) {
-        page = engine_.searchByExampleId(*handle, fileId, folderId);
-    }
-    if ((fileId <= 0 || page.notAnalyzed) && !path.isEmpty() && ws::Engine::coreDecodesPath(path.toStdString())) {
-        page = engine_.searchByExamplePath(*handle, path.toStdString(), folderId);
-    } else if (page.notAnalyzed && page.error.empty()) {
-        page.error = "This file has not been acoustically analyzed yet";
-    }
-
-    {
-        QMutexLocker lock(&queryMutex_);
-        if (activeQuery_ == handle) activeQuery_.reset();
-    }
-    if (page.cancelled) return;
-    emit searchFinished(token, page.files, false, QString::fromStdString(page.error));
 }
 
 void LibraryWorker::loadCategories(int folderId) {
     emit categoriesLoaded(engine_.categories(folderId));
 }
 
-void LibraryWorker::loadWaveform(quint64 token, int fileId, const QString& path) {
-    auto peaks = engine_.waveformPreview(path.toStdString(), 256);
-    emit waveformLoaded(token, fileId, std::move(peaks));
+void LibraryWorker::loadSelects() {
+    if (const auto json = engine_.exportSelectsJson()) emit selectsLoaded(Selects::parse(QByteArray::fromStdString(*json)));
 }
 
-void LibraryWorker::toggleFavourite(int fileId, bool enabled) {
-    std::string error;
-    if (!engine_.setFavourite(fileId, enabled, &error)) {
-        emit operationNotice(QString::fromStdString(error), true);
-    }
+void LibraryWorker::finishEdit(bool ok, const std::string& error, const QString& notice) {
+    if (!ok) emit operationNotice(QString::fromStdString(error), true);
+    else if (!notice.isEmpty()) emit operationNotice(notice, false);
+    loadSelects(); // Also after a failure, so the interface returns to the saved state.
 }
 
-void LibraryWorker::addTag(int fileId, const QString& tag) {
+void LibraryWorker::setFavourite(int fileId, bool enabled) {
     std::string error;
-    if (engine_.editTag(fileId, tag.toStdString(), true, &error)) {
-        emit operationNotice(tr("Added tag \"%1\"").arg(tag), false);
-    } else {
-        emit operationNotice(QString::fromStdString(error), true);
-    }
+    const bool ok = engine_.setFavourite(fileId, enabled, &error);
+    finishEdit(ok, error);
 }
 
-void LibraryWorker::addCollection(int fileId, const QString& name, qint64 startMs, qint64 endMs) {
+void LibraryWorker::editTag(int fileId, const QString& tag, bool enabled) {
     std::string error;
-    if (engine_.editCollection(fileId, name.toStdString(), startMs, endMs, true, &error)) {
-        emit operationNotice(tr("Saved to collection \"%1\"").arg(name), false);
-    } else {
-        emit operationNotice(QString::fromStdString(error), true);
-    }
+    const bool ok = engine_.editTag(fileId, tag.toStdString(), enabled, &error);
+    finishEdit(ok, error);
+}
+
+void LibraryWorker::editCollection(int fileId, const SavedCollection& collection, bool enabled) {
+    std::string error;
+    const bool ok = engine_.editCollection(fileId, collection.name.toStdString(), collection.startMs, collection.endMs, enabled, &error);
+    finishEdit(ok, error);
+}
+
+void LibraryWorker::renameSelects(uint32_t kind, const QString& from, const QString& to) {
+    std::string error;
+    const bool ok = engine_.renameSelects(kind, from.toStdString(), to.toStdString(), &error);
+    finishEdit(ok, error);
 }
 
 void LibraryWorker::exportSelectsJson(const QString& destination) {
     std::string error;
-    auto json = engine_.exportSelectsJson(&error);
+    const auto json = engine_.exportSelectsJson(&error);
     if (!json) {
         emit operationNotice(QString::fromStdString(error), true);
         return;
     }
-    QFile file(destination);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        emit operationNotice(tr("Could not write %1").arg(destination), true);
+    QSaveFile file(destination);
+    if (!file.open(QIODevice::WriteOnly) || file.write(json->data(), static_cast<qint64>(json->size())) != static_cast<qint64>(json->size()) ||
+        !file.commit()) {
+        emit operationNotice(tr("Could not write %1: %2").arg(destination, file.errorString()), true);
         return;
     }
-    file.write(json->data(), static_cast<qint64>(json->size()));
-    file.close();
     emit operationNotice(tr("Exported selects to %1").arg(destination), false);
 }
 
 void LibraryWorker::importSelectsJson(const QString& source) {
+    constexpr qint64 limit = 16 * 1024 * 1024;
     QFile file(source);
     if (!file.open(QIODevice::ReadOnly)) {
         emit operationNotice(tr("Could not read %1").arg(source), true);
         return;
     }
-    const QByteArray data = file.read(16 * 1024 * 1024 + 1);
-    if (data.size() > 16 * 1024 * 1024) {
+    const QByteArray data = file.read(limit + 1);
+    if (data.size() > limit) {
         emit operationNotice(tr("Selects JSON exceeds 16 MiB limit"), true);
         return;
     }
     std::string error;
-    if (engine_.importSelectsJson(std::string(data.constData(), static_cast<size_t>(data.size())), &error)) {
-        emit operationNotice(tr("Imported selects from %1").arg(source), false);
-    } else {
-        emit operationNotice(QString::fromStdString(error), true);
-    }
-}
-
-void LibraryWorker::refineNextHostAudio(int folderId) {
-    const uint64_t gen = ws::Engine::refinementGeneration();
-    auto item = engine_.hostAudioNext(folderId, 0);
-    if (!item) return;
-    const QString path = QString::fromStdString(item->path);
-    if (!QFile::exists(path)) return;
-    const DecodedPcm pcm = decodeCompressedAudio(path);
-    if (pcm.frames <= 0) {
-        (void)engine_.hostAudioFail(*item, pcm.error.toStdString());
-        refreshStatus();
-        return;
-    }
-    std::string error;
-    if (!engine_.hostAudioPublishPcm(*item, pcm.interleaved.data(), pcm.frames,
-                                     pcm.channels, pcm.sampleRate, gen, &error)) {
-        (void)engine_.hostAudioFail(*item, error.empty() ? "HostAudioPublishFailed" : error);
-    } else {
-        (void)engine_.flushAcousticGroups();
-    }
-    refreshStatus();
+    const bool ok = engine_.importSelectsJson(data.toStdString(), &error);
+    finishEdit(ok, error, tr("Imported selects from %1").arg(source));
 }
 
 void LibraryWorker::createBackup(const QString& destination) {
     std::string error;
-    if (engine_.backupCreate(destination.toStdString(), &error)) {
-        emit operationNotice(tr("Backup saved to %1").arg(destination), false);
-    } else {
-        emit operationNotice(QString::fromStdString(error), true);
-    }
+    const bool ok = engine_.backupCreate(nativePath(destination).toStdString(), &error);
+    emit operationNotice(ok ? tr("Backup saved to %1").arg(destination) : QString::fromStdString(error), !ok);
 }
 
 void LibraryWorker::restoreBackup(const QString& source) {
     std::string error;
-    if (engine_.backupRestore(source.toStdString(), &error)) {
-        emit operationNotice(tr("Restored catalog from %1").arg(source), false);
-        refreshStatus();
-        loadCategories(-1);
-    } else {
-        emit operationNotice(QString::fromStdString(error), true);
-    }
-}
-
-void LibraryWorker::refreshStatus() {
-    if (auto status = engine_.refinementStatus()) {
-        emit statusUpdated(*status);
-    }
+    const bool ok = engine_.backupRestore(nativePath(source).toStdString(), &error);
+    emit operationNotice(ok ? tr("Restored catalog from %1").arg(source) : QString::fromStdString(error), !ok);
+    loadCategories(-1);
+    loadSelects();
+    emit backupRestored(ok);
 }
 
 } // namespace ws::ui

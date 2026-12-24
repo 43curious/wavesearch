@@ -15,19 +15,42 @@ WaveformWidget::WaveformWidget(QWidget* parent) : QWidget(parent) {
     setMinimumHeight(110);
     setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    setAccessibleName(tr("Waveform"));
 }
 
-void WaveformWidget::setPeaks(std::vector<float> peaks) {
-    peaks_ = std::move(peaks);
-    playhead_ = 0.0;
-    selection_.reset();
+void WaveformWidget::setWaveform(WaveformPtr waveform) {
+    waveform_ = std::move(waveform);
+    if (!waveform_) {
+        playhead_ = 0.0;
+        setSelection(std::nullopt);
+    }
     update();
 }
 
-void WaveformWidget::clear() {
-    peaks_.clear();
-    playhead_ = 0.0;
-    selection_.reset();
+void WaveformWidget::setSpectrogram(const QImage& levels) {
+    if (levels.isNull()) {
+        spectrogram_ = {};
+    } else {
+        // Levels become palette entries: transparent, then rose, then near white.
+        QList<QRgb> colors(256);
+        const QColor rose(kRoseAccent);
+        for (int i = 0; i < 256; ++i) {
+            const double level = i / 255.0;
+            const double white = std::clamp((level - 0.65) / 0.35, 0.0, 1.0);
+            const auto mix = [&](int channel) { return static_cast<int>(channel + (255 - channel) * white * 0.85); };
+            colors[i] = qRgba(mix(rose.red()), mix(rose.green()), mix(rose.blue()),
+                              static_cast<int>(255 * std::clamp((level - 0.15) / 0.5, 0.0, 1.0)));
+        }
+        QImage indexed(levels.constBits(), levels.width(), levels.height(), levels.bytesPerLine(), QImage::Format_Indexed8);
+        indexed.setColorTable(colors);
+        spectrogram_ = indexed.convertToFormat(QImage::Format_ARGB32_Premultiplied); // Copies the borrowed bytes.
+    }
+    update();
+}
+
+void WaveformWidget::setShowsSpectrogram(bool shows) {
+    showsSpectrogram_ = shows;
+    setAccessibleName(shows ? tr("Spectrogram") : tr("Waveform"));
     update();
 }
 
@@ -58,6 +81,32 @@ void WaveformWidget::markOut() {
     setSelection(std::make_pair(playhead_ > lower ? lower : 0.0, playhead_));
 }
 
+void WaveformWidget::paintWaveform(QPainter& painter) const {
+    const int columns = std::max(1, width());
+    const double lane = static_cast<double>(height()) / waveform_->channels;
+    const QColor played(kRoseAccent);
+    QColor unplayed = palette().text().color();
+    unplayed.setAlpha(120);
+    for (int channel = 0; channel < waveform_->channels; ++channel) {
+        const WSWaveformPeak* peaks =
+            waveform_->peaks.data() + static_cast<size_t>(channel) * static_cast<size_t>(waveform_->buckets);
+        const double middle = lane * (channel + 0.5);
+        for (int x = 0; x < columns; ++x) {
+            const int first = static_cast<int>(static_cast<qint64>(x) * waveform_->buckets / columns);
+            const int last = std::max(first + 1, static_cast<int>(static_cast<qint64>(x + 1) * waveform_->buckets / columns));
+            float low = 0.0f, high = 0.0f;
+            for (int bucket = first; bucket < last; ++bucket) {
+                low = std::min(low, peaks[bucket].minimum);
+                high = std::max(high, peaks[bucket].maximum);
+            }
+            const double top = middle - std::min(high, 1.0f) * lane * 0.45;
+            const double bottom = middle - std::max(low, -1.0f) * lane * 0.45;
+            painter.fillRect(QRectF(x, top, 1.0, std::max(1.0, bottom - top)),
+                             static_cast<double>(x) / columns < playhead_ ? played : unplayed);
+        }
+    }
+}
+
 double WaveformWidget::fractionForX(double x) const {
     if (width() <= 0) return 0.0;
     return std::clamp(x / static_cast<double>(width()), 0.0, 1.0);
@@ -67,14 +116,27 @@ void WaveformWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    const QRectF bounds = rect().adjusted(0.5, 0.5, -0.5, -0.5);
+    const QRectF bounds = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     p.fillRect(bounds, palette().base());
     p.setPen(palette().mid().color());
     p.drawRoundedRect(bounds, 6.0, 6.0);
 
     const double w = static_cast<double>(width());
     const double h = static_cast<double>(height());
-    const double midY = h * 0.5;
+
+    if (!waveform_) {
+        p.setPen(palette().placeholderText().color());
+        p.drawText(rect(), Qt::AlignCenter, tr("Select a sound to preview its waveform"));
+        return;
+    }
+
+    if (showsSpectrogram_) {
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.fillRect(bounds.adjusted(1, 1, -1, -1), QColor(0x18, 0x14, 0x1c)); // Levels need a dark ground in either theme.
+        if (!spectrogram_.isNull()) p.drawImage(bounds.adjusted(1, 1, -1, -1), spectrogram_);
+    } else {
+        paintWaveform(p);
+    }
 
     if (selection_) {
         const double x1 = selection_->first * w;
@@ -84,33 +146,13 @@ void WaveformWidget::paintEvent(QPaintEvent*) {
         p.fillRect(QRectF(x1, 1.0, std::max(1.0, x2 - x1), h - 2.0), tint);
     }
 
-    if (peaks_.empty()) {
-        p.setPen(palette().placeholderText().color());
-        p.drawText(rect(), Qt::AlignCenter, tr("Select a sound to preview its waveform"));
-        return;
-    }
-
-    const QColor played(kRoseAccent);
-    const QColor unplayed = palette().text().color();
-    const double step = w / static_cast<double>(peaks_.size());
-    const double barW = std::max(1.0, step * 0.72);
     const double playX = playhead_ * w;
-
-    for (size_t i = 0; i < peaks_.size(); ++i) {
-        const double x = static_cast<double>(i) * step;
-        const double amp = std::clamp(static_cast<double>(peaks_[i]), 0.02, 1.0);
-        const double halfH = amp * (h * 0.42);
-        QColor c = (x <= playX) ? played : unplayed;
-        if (x > playX) c.setAlpha(120);
-        p.fillRect(QRectF(x, midY - halfH, barW, halfH * 2.0), c);
-    }
-
     p.setPen(QPen(QColor(kRoseAccent), 1.5));
     p.drawLine(QPointF(playX, 2.0), QPointF(playX, h - 2.0));
 }
 
 void WaveformWidget::mousePressEvent(QMouseEvent* event) {
-    if (event->button() != Qt::LeftButton || peaks_.empty()) return;
+    if (event->button() != Qt::LeftButton || !waveform_) return;
     dragging_ = true;
     dragStart_ = fractionForX(event->position().x());
 }

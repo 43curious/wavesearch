@@ -116,7 +116,7 @@ which forwards to the maintained implementations in `main_c.zig`.
 | `ws_clap_*`, `ws_semantic_*`, `ws_refinement_*` | Yes | Yes | Retain (engine-scoped); `ws_search_with_embedding` kept for external embedders |
 | `ws_host_audio_*` | Yes | Yes | Retain (engine-scoped) |
 | `ws_waveform_analyzer_*`, `ws_waveform_result_*`, `ws_waveform_tier_*`, `ws_waveform_work_*_v2`, `ws_waveform_cache_status/clear`, `ws_spectrum_column_v1` | Yes | Yes | Retain |
-| `ws_waveform`, `ws_waveform_cache_size/load/store` | No | RMS preview | Retire at ABI v2 once desktop adopts WVT3 tiers |
+| `ws_waveform`, `ws_waveform_cache_size/load/store` | No | No | Retire at ABI v2 |
 | `ws_backup_*`, `ws_integrity_check`, `ws_duplicate_*`, `ws_fingerprint_storage_repack_v1` | Yes | Yes | Retain (engine-scoped) |
 | `WS_SUPERSEDED` exports in `main_c_superseded.zig` | No | No | Remove at ABI v2 |
 

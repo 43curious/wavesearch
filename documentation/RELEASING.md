@@ -190,3 +190,14 @@ The implementation follows Apple's
 [notarization troubleshooting](https://developer.apple.com/documentation/security/resolving-common-notarization-issues)
 and [library-validation entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)
 documentation; the installed Xcode tools' help defines the command flags.
+
+## Linux and Windows packages
+
+Dispatch [Build and upload Linux and Windows desktop packages](../.github/workflows/release-desktop.yml)
+with the version and reviewed commit. It builds the same packages that Checks tests
+for every change, and publishes nothing beyond the run's artifacts. See the
+[desktop README](../desktop/README.md#packaging) for the formats and local use.
+
+No package is signed, so Windows SmartScreen warns about the installer. Qt and its
+FFmpeg build ship under the LGPL as replaceable shared libraries; when `QT_VERSION`
+changes, update the versions in [the notices](../THIRD_PARTY_NOTICES.md).

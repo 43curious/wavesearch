@@ -10,9 +10,18 @@ pinned to commit SHAs.
 
 | Runner | Checks |
 | --- | --- |
-| `ubuntu-24.04` (x86_64) | `make check-core`, plus CMake build and `core_bridge_test` of the shared Qt 6 desktop frontend (`desktop/`). |
+| `ubuntu-24.04` (x86_64) | `make check-core`. |
 | `windows-latest` (x86_64) | Native Zig formatting, core tests, C ABI contract, library build, and C++20 `CoreBridge` integration test via `setup-ci-zig.sh`. |
 | `macos-15` (arm64, Xcode 26) | The same native core checks, then `make check-macos-headless`: universal core XCFramework, Debug Swift app build, refinement-policy, model-free installer, deterministic library-watching and app lifecycle checks. Swift checks link the native library rebuilt by `check-core` using `WS_CORE_LIBRARY`/`WS_CORE_HEADERS`. |
+
+The [desktop workflow](../.github/workflows/desktop.yml) builds the Qt app's Linux
+x86_64/arm64 and Windows x86_64 packages with `scripts/package-desktop.sh`, runs
+the C++ tests, then runs `--self-check` from the packaged files. Checks and the
+[desktop release workflow](../.github/workflows/release-desktop.yml) share it, so
+releases ship what pull requests test. Hosted runners have no sound card or
+desktop session; hearing playback and dropping files into an editor still need a
+real machine. Failed runs keep a self-check screenshot in the package artifact
+when one was taken.
 
 Linux tests execute on Linux; `make check-linux` separately cross-compiles the
 library, Zig tests, audio-fuzz executable, C ABI executable, semantic benchmark

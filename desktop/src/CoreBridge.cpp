@@ -510,13 +510,6 @@ bool Engine::flushAcousticGroups(std::string* errorOut) {
     return true;
 }
 
-std::vector<float> Engine::waveformPreview(const std::string& path, int numPoints) const {
-    if (numPoints <= 0) return {};
-    std::vector<float> samples(static_cast<size_t>(numPoints), 0.0f);
-    if (ws_waveform(path.c_str(), samples.data(), numPoints) != 0) return {};
-    return samples;
-}
-
 bool Engine::backupCreate(const std::string& destination, std::string* errorOut) {
     if (ws_backup_create(destination.c_str()) != 0) {
         assignError(errorOut, "Backup creation failed");

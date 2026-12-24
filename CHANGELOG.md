@@ -18,13 +18,16 @@ explicitly assigned. Entries describe changes, not planned features.
   collections, selects JSON, example search, `ws_spectrum_column_v1`,
   `ws_host_audio_*` compressed PCM refinement, and backup/restore—verified
   natively and cross-compiled to `x86_64-linux-gnu` and `x86_64-windows-gnu`),
-  Qt 6 Widgets + Multimedia UI (`MainWindow` with UCS category filter and Find
-  Similar, `SelectsDialog`, `HostAudioDecoder` via `QAudioDecoder`,
-  `LibraryWorker`, `ResultsModel` with `text/uri-list` DAW drag-and-drop,
-  Rose-accented `WaveformWidget`, `PreviewPlayer`, `QFileSystemWatcher` subtree
-  rescan), Linux/Windows packaging scripts (`scripts/package-desktop-linux.sh`,
-  `scripts/package-desktop-windows.ps1`), `.github/workflows/release-desktop.yml`,
-  and Linux/Windows CI steps in `.github/workflows/check.yml` (#40).
+  Qt 6.10 Widgets + Multimedia UI with UCS category filter, Find Similar and
+  DAW drag-and-drop. It browses complete libraries page by page; previews with
+  independent speed and pitch (±24 semitones), loop and range; shows per-channel
+  waveforms, loudness and a spectrogram; manages tags, ranged collections and
+  favourites; follows library folders recursively and recognizes disconnected
+  drives; analyzes every supported format, including MP3/FLAC/Ogg/M4A, while the
+  computer is idle; and optionally runs semantic search (#40).
+- Linux AppImage/`.tar.xz` (x86_64, arm64) and Windows installer/`.zip` built by
+  `scripts/package-desktop.sh`, which also runs the app's new `--self-check` from
+  the packaged files. Checks and the desktop release workflow share it (#40).
 - Homebrew Cask template in `packaging/homebrew/wavesearch.rb` for `0.0.1`
   alpha (#27) and an ABI-1 host usage matrix in `documentation/C_API.md` (#44).
 - [Showcase page](documentation/showcase/index.html) presenting the app, with an

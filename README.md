@@ -51,7 +51,8 @@ in the [changelog](CHANGELOG.md).
 
 ### Requirements
 
-- macOS 14 or later for the desktop app.
+- macOS 14 or later for the Mac app. The Linux and Windows app has its own
+  [requirements](desktop/README.md#build).
 - Xcode 26 or later for the app and Swift checks.
 - Zig 0.17.0, pinned in [.zig-version](.zig-version).
 
@@ -87,7 +88,7 @@ zig build lib -Doptimize=safe
 ```
 
 The `xcframework` build step requires a macOS host. Linux and Windows share a
-thin **Qt 6** desktop frontend under [`desktop/`](desktop/README.md) linking
+**Qt 6** desktop app under [`desktop/`](desktop/README.md) linking
 `libwavesearch` (`zig build lib` / `zig build shared-lib`).
 
 ## Using WaveSearch
@@ -297,8 +298,9 @@ macos/WaveSearch/
   Tools/                    Swift checks and waveform benchmarks
 desktop/
   CMakeLists.txt            Shared Qt 6 desktop frontend for Linux and Windows
-  src/                      C++20 core bridge, Qt 6 Widgets UI, playback and watcher
-  tests/                    Pure C++20 CoreBridge integration test
+  src/                      C++20 core bridge, Qt 6 Widgets UI, playback, analysis and watching
+  packaging/                Icons, Windows installer, Linux launcher and licenses
+  tests/                    C++20 CoreBridge and pitch-shift tests
 scripts/                    Build support, checks, and opt-in installers
 ```
 

@@ -31,7 +31,8 @@ user workflows. Check [CHANGELOG.md](CHANGELOG.md) for recent behavior changes.
   native audio decoding/playback, settings, permissions, and platform adapters.
 - `desktop/`: Shared C++20 + Qt 6 (Widgets + Multimedia) desktop frontend for
   Linux and Windows linking `libwavesearch`, with a pure C++20 `CoreBridge`
-  wrapper and standalone `core_bridge_test.cpp` integration test.
+  wrapper and standalone C++ tests. `--self-check` drives the real window with
+  disposable data; `scripts/package-desktop.sh` runs it from the packages.
 - `macos/WaveSearch/Tools/` and `scripts/test-*.sh`: existing Swift checks.
 - `Makefile`, `build.sh`, and `.zig-version`: build entry points and the pinned
   Zig toolchain. Use this repository's Zig flags rather than assuming another
@@ -158,6 +159,9 @@ fetches the checksum-verified pin when `RUNNER_TEMP`, `GITHUB_PATH` and
   all-source headless compilation can hide imports missing from Xcode's batches.
   For GUI fixture focus and native accessibility traversal, read the
   [accessibility validation notes](documentation/ACCESSIBILITY.md#validation-and-limits).
+- Desktop (`desktop/`) changes: build with Qt 6.10+, then run `ctest` and the
+  offscreen self-check ([commands](desktop/README.md#build)). Linux and Windows
+  code only compiles in their CI jobs, where MSVC treats `/W4` warnings as errors.
 - Headless macOS checks: `make check-core check-macos-headless`. Hosted CI skips
   window/Settings interaction; local `make check` still includes both.
   If Xcode project initialization fails, `make check-macos-runtime` rebuilds the

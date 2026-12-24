@@ -1,0 +1,194 @@
+#include "SelfCheck.hpp"
+
+#include "MainWindow.hpp"
+
+#include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtMath>
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+
+namespace ws::ui {
+
+namespace {
+
+int failures = 0;
+
+void check(bool passed, const char* what, const QString& detail = {}) {
+    if (!passed) ++failures;
+    std::fprintf(stderr, "%s: %s%s%s\n", passed ? "PASS" : "FAIL", what, detail.isEmpty() || passed ? "" : " — ", passed ? "" : qPrintable(detail));
+}
+
+bool waitFor(const std::function<bool()>& condition, int milliseconds = 20'000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!condition()) {
+        if (timer.elapsed() > milliseconds) return false;
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(2);
+    }
+    return true;
+}
+
+bool writeTone(const QString& path, double seconds, double frequency) {
+    constexpr int rate = 48'000;
+    const auto frames = static_cast<quint32>(seconds * rate);
+    QByteArray bytes("RIFF");
+    const auto put = [&](quint32 value, int size) { for (int i = 0; i < size; ++i) bytes.append(static_cast<char>(value >> (8 * i))); };
+    put(36 + frames * 4, 4);
+    bytes.append("WAVEfmt ");
+    put(16, 4); put(1, 2); put(2, 2); put(rate, 4); put(rate * 4, 4); put(4, 2); put(16, 2);
+    bytes.append("data");
+    put(frames * 4, 4);
+    for (quint32 i = 0; i < frames; ++i) {
+        // A sweep, because fingerprints need changing content.
+        const double t = static_cast<double>(i) / rate;
+        const auto sample = static_cast<quint32>(static_cast<qint16>(12'000 * qSin(2 * M_PI * (frequency + 900 * t) * t)));
+        put(sample & 0xFFFF, 2);
+        put(sample & 0xFFFF, 2);
+    }
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+} // namespace
+
+int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
+    QTemporaryDir scratch;
+    const QString data = scratch.filePath(QStringLiteral("data"));
+    // Accents and spaces exercise UTF-8 paths through every layer.
+    const QString root = QFileInfo(scratch.path()).canonicalFilePath() + QStringLiteral("/Biblioteca de sonidos ñ");
+    const QString weather = root + QStringLiteral("/Weather");
+    QDir().mkpath(data);
+    QDir().mkpath(weather);
+    writeTone(root + QStringLiteral("/Metal Door Slam.wav"), 1.0, 300);
+    writeTone(weather + QStringLiteral("/Heavy Rain.wav"), 3.0, 500);
+    int expected = 2;
+    for (const QFileInfo& source : QDir(fixtures).entryInfoList({QStringLiteral("codec-*")}, QDir::Files))
+        expected += QFile::copy(source.filePath(), root + u'/' + source.fileName()) ? 1 : 0;
+    check(expected > 2, "fixtures found", fixtures);
+
+    {
+        MainWindow window(data);
+        window.show();
+        auto& model = *window.resultsModel_;
+        auto& player = *window.player_;
+        const auto status = [&] { return window.statusLabel_->text(); };
+        const auto settled = [&] { return !window.browsing_; };
+        const auto indexed = [&] { return window.libraries_.size() == 1 && window.scansRunning_ == 0 ? window.libraries_.first().fileCount : -1; };
+        const auto finds = [&](const QString& query, const QString& name) {
+            window.searchEdit_->setText(query);
+            return waitFor([&] { return settled() && model.rowCount() > 0 && QString::fromStdString(model.fileAt(0)->name) == name; }, 5'000);
+        };
+
+        check(waitFor([&] { return status() == MainWindow::tr("Add a library to start"); }), "catalog opens", status());
+        QString problem;
+        check(window.addLibrary(root, &problem), "library added", problem);
+        check(!window.addLibrary(weather), "overlapping library rejected");
+        check(waitFor([&] { return indexed() == expected; }), "library scanned", QString::number(indexed()));
+        check(waitFor([&] { return settled() && model.rowCount() == expected; }), "library browses without a query", QString::number(model.rowCount()));
+        window.sidebar_->setCurrentRow(0);
+        check(waitFor([&] { return settled() && model.rowCount() == expected; }), "all libraries browse without a query", QString::number(model.rowCount()));
+
+        check(finds(QStringLiteral("door"), QStringLiteral("Metal Door Slam.wav")), "text search");
+        check(finds(QStringLiteral("path:weather >2s"), QStringLiteral("Heavy Rain.wav")), "path and duration operators");
+        if (model.rowCount() == 0) return 1;
+        const SoundFile rain = *model.fileAt(0);
+        const QString rainPath = QString::fromStdString(rain.path);
+        check(QFile::exists(rainPath), "result path opens", rainPath);
+
+        WaveformPtr waveform;
+        QImage spectrogram;
+        QString playerError;
+        QObject::connect(&player, &PreviewPlayer::waveformChanged, &window, [&](const WaveformPtr& value) { waveform = value; });
+        QObject::connect(&player, &PreviewPlayer::spectrogramChanged, &window, [&](const QImage& value) { spectrogram = value; });
+        QObject::connect(&player, &PreviewPlayer::failed, &window, [&](const QString& message) { playerError = message; });
+        window.resultsView_->selectRow(0);
+        check(waitFor([&] { return waveform && !player.isAnalyzing(); }), "waveform analyzed", playerError);
+        check(waveform && waveform->channels == 2 && waveform->lufs && waveform->samplePeak, "stereo waveform with loudness");
+        check(waitFor([&] { return player.durationMs() > 2'900 && player.durationMs() < 3'100; }), "preview loads", playerError);
+        window.spectrogramButton_->setChecked(true);
+        check(waitFor([&] { return !spectrogram.isNull(); }), "spectrogram analyzed", playerError);
+
+        // The rendered copy replaces the source and keeps the timeline.
+        window.pitchBox_->setValue(-5);
+        check(waitFor([&] { return player.shifted_ && player.durationMs() > 2'900 && player.durationMs() < 3'100; }), "pitch shift keeps the duration", playerError);
+        window.pitchBox_->setValue(0);
+        check(waitFor([&] { return !player.shifted_ && player.durationMs() > 2'900; }), "original pitch returns", playerError);
+
+        window.toggleFavourite();
+        check(waitFor([&] { return window.selects_.favourites.contains(rain.fileId) && window.favouriteButton_->isChecked(); }, 5'000), "favourite saved", status());
+        window.onWorker([id = rain.fileId](LibraryWorker& w) {
+            w.editTag(id, QStringLiteral("keeper"), true);
+            w.editCollection(id, {QStringLiteral("Trailer"), 500, 1500}, true);
+        });
+        check(finds(QStringLiteral("tag:keeper"), QStringLiteral("Heavy Rain.wav")), "tags are searchable");
+        check(waitFor([&] { return window.selects_.files.value(rain.fileId).collections.size() == 1; }, 5'000), "collections keep their range");
+        window.onWorker([](LibraryWorker& w) { w.renameSelects(WS_SELECTS_COLLECTION, QStringLiteral("Trailer"), QStringLiteral("Teaser")); });
+        check(waitFor([&] { return window.selects_.collections.contains(QStringLiteral("Teaser")); }, 5'000), "collections rename", status());
+
+        window.refinement_->setMode(WS_REFINEMENT_MODE_COMPLETE);
+        const auto refined = [&] {
+            const auto& counts = window.analysis_.counts;
+            return counts.acoustic_ready == expected && counts.waveform_ready >= expected && counts.acoustic_pending == 0;
+        };
+        check(waitFor(refined, 60'000), "background analysis covers every format",
+              QStringLiteral("%1\n%2\nfailed: %3").arg(window.analysisLabel_->text(), window.analysisLabel_->toolTip()).arg(window.analysis_.counts.acoustic_failed));
+        if (ClapPaths::find(data).available()) // Optional, so only checked where it is installed.
+            check(waitFor([&] { return window.analysis_.counts.semantic_ready == expected; }, 60'000), "semantic analysis covers every format",
+                  window.analysisLabel_->toolTip());
+        window.triggerSimilarSearch();
+        check(waitFor([&] { return settled() && model.rowCount() > 0; }, 5'000), "similar sounds", status());
+
+        const QSize size = window.size();
+        window.resize(window.minimumSize());
+        QCoreApplication::processEvents();
+        check(window.size() == QSize(860, 520), "controls fit the smallest window", QStringLiteral("needs %1×%2").arg(window.width()).arg(window.height()));
+        window.resize(size);
+        window.searchEdit_->clear();
+        waitFor([&] { return settled() && model.rowCount() == expected; }, 5'000);
+        if (!screenshot.isEmpty()) {
+            for (int row = 0; row < model.rowCount(); ++row)
+                if (model.fileAt(row)->fileId == rain.fileId) window.resultsView_->selectRow(row);
+            waitFor([] { return false; }, 300);
+            check(window.grab().save(screenshot), "screenshot saved", screenshot);
+            window.spectrogramButton_->setChecked(false);
+            const QFileInfo info(screenshot);
+            check(window.grab().save(info.dir().filePath(info.completeBaseName() + QStringLiteral("-waveform.") + info.suffix())), "waveform screenshot saved");
+        }
+
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+        QDir(root).mkpath(QStringLiteral("New/Deep"));
+        writeTone(root + QStringLiteral("/New/Deep/Glass Break.wav"), 1.0, 700);
+        check(waitFor([&] { return indexed() == expected + 1; }), "new file in a new folder appears", QString::number(indexed()));
+        writeTone(root + QStringLiteral("/New/Deep/Glass Shatter.wav"), 1.0, 800);
+        check(waitFor([&] { return indexed() == expected + 2; }), "later file in that folder appears", QString::number(indexed()));
+        QFile::remove(root + QStringLiteral("/New/Deep/Glass Break.wav"));
+        check(waitFor([&] { return indexed() == expected + 1; }), "deleted file disappears", QString::number(indexed()));
+#endif
+
+        const QString backup = scratch.filePath(QStringLiteral("copia ñ.sqlite"));
+        window.onWorker([backup](LibraryWorker& w) { w.createBackup(backup); });
+        check(waitFor([&] { return QFile::exists(backup) && status().contains(backup); }), "backup created", status());
+        window.onWorker([id = rain.fileId](LibraryWorker& w) { w.editTag(id, QStringLiteral("keeper"), false); });
+        check(waitFor([&] { return !window.selects_.tags.contains(QStringLiteral("keeper")); }, 5'000), "tag removed", status());
+        window.restoreBackup(backup);
+        check(waitFor([&] { return window.selects_.tags.contains(QStringLiteral("keeper")); }), "backup restores annotations", status());
+        check(waitFor([&] { return window.scansRunning_ == 0 && settled() && model.rowCount() > 0; }), "restored catalog browses", status());
+        window.close();
+    }
+    {
+        MainWindow reopened(data);
+        check(reopened.libraries_.size() == 1, "libraries persist");
+        reopened.searchEdit_->setText(QStringLiteral("tag:keeper"));
+        check(waitFor([&] { return !reopened.browsing_ && reopened.resultsModel_->rowCount() == 1; }), "annotations persist", reopened.statusLabel_->text());
+    }
+    std::fprintf(stderr, failures ? "FAILED: %d checks\n" : "PASS: self-check complete\n", failures);
+    return failures ? 1 : 0;
+}
+
+} // namespace ws::ui

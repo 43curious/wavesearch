@@ -170,8 +170,6 @@ public:
                        std::string* errorOut = nullptr);
     bool flushAcousticGroups(std::string* errorOut = nullptr);
 
-    std::vector<float> waveformPreview(const std::string& path, int numPoints = 256) const;
-
     bool backupCreate(const std::string& destination, std::string* errorOut = nullptr);
     bool backupRestore(const std::string& source, std::string* errorOut = nullptr);
     std::optional<IntegrityReport> integrityCheck(bool full = false, std::string* errorOut = nullptr) const;

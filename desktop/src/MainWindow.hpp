@@ -1,62 +1,84 @@
 #pragma once
 
-#include "CoreBridge.hpp"
+#include "LibraryMonitor.hpp"
 #include "LibraryWorker.hpp"
 #include "PreviewPlayer.hpp"
+#include "Refinement.hpp"
 #include "ResultsModel.hpp"
+#include "SelectsDialog.hpp"
 #include "WaveformWidget.hpp"
 
 #include <QComboBox>
-#include <QFileSystemWatcher>
-#include <QHash>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QPointer>
 #include <QPushButton>
+#include <QSettings>
 #include <QTableView>
 #include <QThread>
+#include <optional>
 
 namespace ws::ui {
-
-struct LibraryEntry {
-    int id = 0;
-    QString name;
-    QString path;
-    int fileCount = 0;
-};
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget* parent = nullptr);
+    /// Everything the app keeps lives in `dataDir`.
+    explicit MainWindow(const QString& dataDir, QWidget* parent = nullptr);
     ~MainWindow() override;
+
+    /// False, with an explanation, when the folder is missing or overlaps a library.
+    bool addLibrary(const QString& path, QString* problem = nullptr);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    friend class SelfCheck;
+
+    /// Queues work on the catalog thread.
+    template <typename Work>
+    void onWorker(Work work) {
+        QMetaObject::invokeMethod(worker_, [worker = worker_, task = std::move(work)] { task(*worker); });
+    }
+
     void buildUi();
+    void buildMenus();
+    QWidget* buildSidebar();
+    QWidget* buildWorkspace();
+    void connectWorker();
     void loadSettings();
-    void saveSettings() const;
+    void saveSettings();
     void rebuildSidebar();
+    void startScan(int folderId, const QStringList& directories, bool deep);
+    void browse(BrowseRequest request);
+    void browseMore();
     void triggerSearch();
     void triggerSimilarSearch();
     void openSelectsDialog();
     void selectRow(int row, bool autoplay = false);
+    void toggleFavourite();
     void addLibraryFolder();
     void removeSelectedLibrary();
     void reindexSelectedLibrary(bool deep);
     void revealSelectedFile() const;
-    void watchLibraries();
+    void restoreBackup(const QString& source);
+    void showAnalysis(const AnalysisStatus& status);
+    void updateFavouriteButton();
 
+    const QString dataDir_;
+    QSettings settings_;
     QThread workerThread_;
     LibraryWorker* worker_ = nullptr;
-    ResultsModel* resultsModel_ = nullptr;
+    LibraryMonitor* monitor_ = nullptr;
+    Refinement* refinement_ = nullptr;
     PreviewPlayer* player_ = nullptr;
-    QFileSystemWatcher watcher_;
+    ResultsModel* resultsModel_ = nullptr;
 
     QListWidget* sidebar_ = nullptr;
     QLineEdit* searchEdit_ = nullptr;
@@ -64,17 +86,27 @@ private:
     QTableView* resultsView_ = nullptr;
     WaveformWidget* waveform_ = nullptr;
     QLabel* titleLabel_ = nullptr;
+    QLabel* loudnessLabel_ = nullptr;
     QLabel* timeLabel_ = nullptr;
     QLabel* statusLabel_ = nullptr;
+    QLabel* analysisLabel_ = nullptr;
     QPushButton* playButton_ = nullptr;
-    QPushButton* loopButton_ = nullptr;
+    QPushButton* favouriteButton_ = nullptr;
+    QPushButton* spectrogramButton_ = nullptr;
+    QDoubleSpinBox* pitchBox_ = nullptr;
+    QPointer<SelectsDialog> selectsDialog_;
 
     QList<LibraryEntry> libraries_;
     int selectedFolderId_ = -1;
     bool favouritesFilter_ = false;
     int nextFolderId_ = 1;
-    quint64 searchToken_ = 0;
-    quint64 waveformToken_ = 0;
+    int scansRunning_ = 0;
+    quint64 browseToken_ = 0;
+    BrowseRequest shown_; // The first page of what the results list holds.
+    std::optional<BrowseRequest> next_;
+    bool browsing_ = false;
+    Selects selects_;
+    AnalysisStatus analysis_;
     std::optional<SoundFile> selectedFile_;
 };
 
