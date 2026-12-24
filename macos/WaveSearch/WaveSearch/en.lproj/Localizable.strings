@@ -3,6 +3,8 @@
 "" = "";
 " · type to search normally" = " · type to search normally";
 "%@ could not be registered (%d). It may be in use by another app. Choose another shortcut or retry." = "%@ could not be registered (%d). It may be in use by another app. Choose another shortcut or retry.";
+"%@ could not import this sound" = "%@ could not import this sound";
+"%@ could not insert the sound" = "%@ could not insert the sound";
 "%@ files discovered" = "%@ files discovered";
 "%@ is searchable; background refinement follows the selected mode" = "%@ is searchable; background refinement follows the selected mode";
 "%@ items/min · %@ active processing" = "%@ items/min · %@ active processing";
@@ -105,6 +107,7 @@
 "Could not activate the replacement installation (%d). Previous files are intact." = "Could not activate the replacement installation (%d). Previous files are intact.";
 "Could not copy audio for editor" = "Could not copy audio for editor";
 "Could not delete waveform cache" = "Could not delete waveform cache";
+"Could not insert: %@" = "Could not insert: %@";
 "Could not listen for the shortcut (%d). Try again." = "Could not listen for the shortcut (%d). Try again.";
 "Could not open recovery workspace" = "Could not open recovery workspace";
 "Could not prepare audio: %@" = "Could not prepare audio: %@";
@@ -185,6 +188,13 @@
 "Indexing" = "Indexing";
 "Indexing %@…" = "Indexing %@…";
 "Indexing and refinement status" = "Indexing and refinement status";
+"Insert at the playhead of DaVinci Resolve or REAPER" = "Insert at the playhead of DaVinci Resolve or REAPER";
+"Insert in %@" = "Insert in %@";
+"Insert the selection at the playhead of %@" = "Insert the selection at the playhead of %@";
+"Insert up to %@ sounds at a time" = "Insert up to %@ sounds at a time";
+"Inserted at the playhead in %@" = "Inserted at the playhead in %@";
+"Inserting in %@…" = "Inserting in %@…";
+"Insertion canceled" = "Insertion canceled";
 "Installation found. Verify or repair it if semantic loading fails." = "Installation found. Verify or repair it if semantic loading fails.";
 "Installed successfully; the previous bundle remains at %@." = "Installed successfully; the previous bundle remains at %@.";
 "Integrity check failed" = "Integrity check failed";
@@ -234,7 +244,9 @@
 "ONNX Runtime resolves outside its installation." = "ONNX Runtime resolves outside its installation.";
 "ONNX Runtime · MIT and third-party notices" = "ONNX Runtime · MIT and third-party notices";
 "Off" = "Off";
+"Open DaVinci Resolve Studio and set External scripting to Local in Preferences > System > General" = "Open DaVinci Resolve Studio and set External scripting to Local in Preferences > System > General";
 "Open Settings" = "Open Settings";
+"Open a timeline in %@ first" = "Open a timeline in %@ first";
 "Opening library…" = "Opening library…";
 "Optional semantic model is unavailable" = "Optional semantic model is unavailable";
 "Optional semantic search" = "Optional semantic search";
@@ -330,6 +342,7 @@
 "Semantic provider could not be loaded" = "Semantic provider could not be loaded";
 "Semantic provider is loaded." = "Semantic provider is loaded.";
 "Semantic refinement failed" = "Semantic refinement failed";
+"Sent to %@" = "Sent to %@";
 "Set in / out point at the playhead" = "Set in / out point at the playhead";
 "Set in point" = "Set in point";
 "Set out point" = "Set out point";
@@ -377,6 +390,7 @@
 "This folder is already connected as another library." = "This folder is already connected as another library.";
 "This is not a valid WaveSearch selects document." = "This is not a valid WaveSearch selects document.";
 "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations." = "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations.";
+"Timeline insertion status" = "Timeline insertion status";
 "UCS Categories" = "UCS Categories";
 "Unable to allocate search request" = "Unable to allocate search request";
 "Unavailable — install the optional CLAP model" = "Unavailable — install the optional CLAP model";

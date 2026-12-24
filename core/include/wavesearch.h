@@ -33,6 +33,7 @@ extern "C" {
 #define WS_CAP_SCAN_ISSUES       (UINT64_C(1) << 20)
 #define WS_CAP_SEARCH_PAGES      (UINT64_C(1) << 21)
 #define WS_CAP_SELECTS_BATCH     (UINT64_C(1) << 22)
+#define WS_CAP_TIMELINE_SCRIPT   (UINT64_C(1) << 23)
 // Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -125,6 +126,17 @@ typedef struct {
 // once with the paired free call. Snapshot remains valid after catalog close.
 char *ws_selects_export_v1(void);
 void ws_selects_json_free_v1(char *json);
+// WS_CAP_TIMELINE_SCRIPT: a script that places 1...100 sounds one after another
+// at the playhead of a running editor. The host runs it with the editor's own
+// interpreter. Free the text with ws_selects_json_free_v1; NULL on error.
+#define WS_EDITOR_RESOLVE 1u // Prints "WAVESEARCH ok" or "WAVESEARCH <problem>".
+#define WS_EDITOR_REAPER 2u
+typedef struct {
+    const char *path;
+    double start_seconds;
+    double end_seconds; // 0 plays the whole file.
+} WSTimelineClip;
+char *ws_timeline_script_v1(uint32_t editor, const WSTimelineClip *clips, uint32_t count);
 // Merge only: union tags/ranges/favourites, retain unresolved/conflicting refs.
 // Input length excludes NUL. Unknown versions/fields or invalid input abort all.
 int ws_selects_import_v1(const char *json, uint64_t length, WSSelectsImportReport *out);

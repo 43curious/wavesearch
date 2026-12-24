@@ -224,6 +224,21 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         window.resultsView_->selectRow(model.rowOf(rain.fileId));
         window.toggleFavourite();
 
+#ifndef Q_OS_WIN
+        {   // A stand-in for Resolve's interpreter keeps the script it was given.
+            const QString interpreter = scratch.path() + QStringLiteral("/fake editor.sh");
+            const QString received = scratch.path() + QStringLiteral("/received.lua");
+            QFile program(interpreter);
+            check(program.open(QIODevice::WriteOnly) && program.write("#!/bin/sh\ncp \"$2\" \"$(dirname \"$0\")/received.lua\"\necho 'WAVESEARCH ok'\n") > 0, "stand-in editor written");
+            program.close();
+            program.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            window.insertInTimeline({WS_EDITOR_RESOLVE, QStringLiteral("Editor"), interpreter});
+            check(waitFor([&] { return status().contains(QStringLiteral("Inserted at the playhead")); }, 5'000), "sound inserted in an editor", status());
+            QFile script(received);
+            check(script.open(QIODevice::ReadOnly) && script.readAll().startsWith("local clips = {"), "editor received the script");
+        }
+#endif
+
         window.refinement_->setMode(WS_REFINEMENT_MODE_COMPLETE);
         const auto refined = [&] {
             const auto& counts = window.analysis_.counts;

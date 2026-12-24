@@ -95,6 +95,7 @@ if(WAVESEARCH_BUILD_UI)
         src/PitchShift.cpp src/PitchShift.hpp
         src/PreviewPlayer.cpp src/PreviewPlayer.hpp
         src/Refinement.cpp src/Refinement.hpp
+        src/TimelineInserter.cpp src/TimelineInserter.hpp
         src/ResultsModel.cpp src/ResultsModel.hpp
         src/SelectsDialog.cpp src/SelectsDialog.hpp
         src/Selects.cpp src/Selects.hpp

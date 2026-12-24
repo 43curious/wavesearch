@@ -61,6 +61,16 @@ exported URL as a drag, including selected-range trimming only in Copy mode.
 It rejects publication after selection replacement or a library-generation
 change. See [accessibility workflows and acceptance limits](ACCESSIBILITY.md).
 
+**Insert in DaVinci Resolve / REAPER** (**Command–Shift–T**, **Ctrl+Shift+T** on
+Linux and Windows) runs the script from `ws_timeline_script_v1` with the editor's
+own interpreter. Resolve's is `fuscript`, which reaches Resolve Studio over the
+local network interface, so the sandboxed app needs no extra entitlement. The
+script rounds ranges to timeline frames, uses the first unlocked audio track of
+the sound's channel format that is free for the whole insertion, and adds a track
+when there is none. `fuscript` can stop without printing anything, so hosts treat
+missing output as a failure. REAPER opens its script and reports nothing back.
+Pro Tools is not supported: its scripting SDK requires accepting Avid's licence.
+
 **Settings → General → Audio preview → Autoplay selected sounds** is off by
 default and persists independently of preview volume. When enabled, selection
 starts playback only after the newest source is prepared. Turning autoplay off

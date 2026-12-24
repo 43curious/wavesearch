@@ -80,7 +80,8 @@ requires a new `WS_ABI_VERSION`. In ABI 2, `ws_search_page_v1` supersedes
 `ws_search_v2`, `ws_list_folder_page_v2` and `ws_selects_list_v1`: one call for
 searches, folders and saved lists, with sorting, offsets and the total count.
 `ws_selects_edit_v2` supersedes `ws_selects_edit_v1`: it changes many files in one
-transaction.
+transaction. `ws_timeline_script_v1` (`WS_CAP_TIMELINE_SCRIPT`) returns the script
+that places sounds in a running editor.
 
 ### Changes in ABI 2
 

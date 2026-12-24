@@ -252,6 +252,11 @@ private struct ResultRow: View {
             if !store.search.selectedIDs.contains(file.id) { store.selectFile(file) }
             store.showsSelects = true
         }
+        ForEach(TimelineEditor.installed) { editor in
+            Button("Insert in \(editor.name)") {
+                TimelineInserter.shared.insert(store.search.targets(of: file), range: nil, duration: 0, in: editor)
+            }
+        }
         Button("Reveal in Finder") { store.reveal(store.search.targets(of: file)) }
     }
 

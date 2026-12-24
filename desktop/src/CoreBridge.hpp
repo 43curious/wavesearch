@@ -116,6 +116,12 @@ private:
     WSQueryRequest* handle_ = nullptr;
 };
 
+struct TimelineClip {
+    std::string path;
+    double startSeconds = 0;
+    double endSeconds = 0; // 0 plays the whole file.
+};
+
 /// RAII wrapper around WSEngine. Blocking methods must run off the UI
 /// thread; drain all workers before closing or destroying the engine.
 class Engine {
@@ -133,6 +139,10 @@ public:
     static bool coreDecodesPath(const std::string& path) noexcept;
     static uint64_t refinementGeneration() noexcept;
     static std::string lastError();
+
+    /// A script that places the clips at the playhead of a WS_EDITOR_* editor.
+    static std::optional<std::string> timelineScript(uint32_t editor, const std::vector<TimelineClip>& clips,
+                                                     std::string* errorOut = nullptr);
 
     /// Computes a 513-bin Hann-windowed spectrum column (dBFS in [-100, 0])
     /// from 1..32 planar Float32 channels of 1..1024 finite frames.

@@ -712,6 +712,19 @@ struct AppStoreLifecycleCheck {
         let file = SoundFile(id: 1, folderId: 1, path: source.path, name: "source.wav", durationMs: 43, contentHash: 1)
         // Capture publication without requiring the system pasteboard service.
         var published: URL?
+        // A stand-in for Resolve's interpreter keeps the script it was given.
+        let interpreter = root.appendingPathComponent("fake editor.sh")
+        let received = root.appendingPathComponent("received.lua")
+        try "#!/bin/sh\ncp \"$2\" \"\(received.path)\"\necho 'WAVESEARCH ok'\n".write(to: interpreter, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: interpreter.path)
+        let inserter = TimelineInserter()
+        inserter.insert([file], range: 0.25...0.75, duration: 2, in: TimelineEditor(id: UInt32(WS_EDITOR_RESOLVE), name: "Editor", program: interpreter),
+                        behavior: .keepInPlace)
+        while inserter.isInserting { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(inserter.status == String(localized: "Inserted at the playhead in \("Editor")"), inserter.status)
+        let script = try String(contentsOf: received, encoding: .utf8)
+        precondition(script.contains("start = 0.500000, stop = 1.500000") && !script.contains(file.path), "The script escapes the path and trims the original")
+
         let clipboard = AudioImportClipboard(writeURLs: { published = $0.first; return true })
         clipboard.copy(files: [file], range: 0.25...0.75, behavior: .keepInPlace)
         while clipboard.isCopying { await Task.yield() }

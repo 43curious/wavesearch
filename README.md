@@ -105,6 +105,10 @@ The `xcframework` build step requires a macOS host. Linux and Windows share a
    loudness and **Copy for Editor**. Click outside a range to clear it.
 4. Drag a result into your editor. To drag a waveform range, select it first,
    release the mouse, then drag from inside the selection.
+   **Insert in DaVinci Resolve** or **Insert in REAPER** appears when the editor
+   is installed and places the sound at its playhead, on a free track. Resolve
+   needs the Studio edition with **Preferences → System → General → External
+   scripting** set to **Local**.
 5. Open **Settings → General** to choose how editor imports handle files:
    **Keep the files in place** passes the full original file, including when
    dragging a selected range; trimming and any editor-managed copies happen in
@@ -177,6 +181,7 @@ hidden while blocked or paused; Balanced mode cannot promise a finish time.
 | **i / o** | Set in / out points |
 | **b** | Reveal the selected file in Finder |
 | **⌘⇧C** | Copy the selected sound/range for an editor, using the import preference |
+| **⌘⇧T** | Insert the selected sound/range at the playhead of DaVinci Resolve or REAPER |
 | **⌘⇧O** | Add a library |
 | **?** or **⌘?** | Open keyboard shortcut help |
 

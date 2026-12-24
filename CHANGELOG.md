@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- **Insert in DaVinci Resolve** and **Insert in REAPER** place the selected
+  sounds or range at the playhead, on a free track. The editor keeps a reference
+  to the original with the range as its in and out points. Resolve needs the
+  Studio edition; REAPER support has not been tried in REAPER itself.
 - Selecting several sounds in both apps to drag, copy, reveal, tag, collect or
   mark as favourites together. A batch edit changes every sound or none
   (`WS_CAP_SELECTS_BATCH`, `ws_selects_edit_v2`).

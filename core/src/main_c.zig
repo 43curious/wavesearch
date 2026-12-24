@@ -21,6 +21,8 @@ const refinement_schedule = @import("refinement_schedule.zig");
 pub const WSResult = types.WSResult;
 pub const WSSelectsImportReport = types.WSSelectsImportReport;
 const selects = @import("selects.zig");
+const timeline_script = @import("timeline_script.zig");
+const WSTimelineClip = @import("c").WSTimelineClip;
 pub const WSCategory = types.WSCategory;
 pub const WSFileMetadata = types.WSFileMetadata;
 pub const WSFileIdentity = types.WSFileIdentity;
@@ -52,7 +54,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -484,6 +486,25 @@ pub export fn ws_selects_export_v1() ?[*:0]u8 {
 }
 pub export fn ws_selects_json_free_v1(json: ?[*:0]u8) void {
     if (json) |ptr| allocator.free(std.mem.span(ptr));
+}
+pub export fn ws_timeline_script_v1(editor: u32, clips: ?[*]const WSTimelineClip, count: u32) ?[*:0]u8 {
+    const script = timelineScript(editor, clips, count) catch |err| {
+        setLastError(err);
+        return null;
+    };
+    return script.ptr;
+}
+fn timelineScript(editor: u32, clips: ?[*]const WSTimelineClip, count: u32) ![:0]u8 {
+    const target = std.enums.fromInt(timeline_script.Editor, editor) orelse return error.InvalidTimelineEditor;
+    const input = clips orelse return error.InvalidTimelineClip;
+    if (count > timeline_script.MAX_CLIPS) return error.InvalidTimelineClip;
+    var items: [timeline_script.MAX_CLIPS]timeline_script.Clip = undefined;
+    for (input[0..count], items[0..count]) |clip, *item| item.* = .{
+        .path = std.mem.span(clip.path orelse return error.InvalidTimelineClip),
+        .start = clip.start_seconds,
+        .stop = clip.end_seconds,
+    };
+    return timeline_script.write(allocator, target, items[0..count]);
 }
 fn selectsInput(json: ?[*]const u8, length: u64) ![]const u8 {
     if (json == null or length == 0 or length > selects.MAX_JSON) return error.InvalidSelectsJSON;

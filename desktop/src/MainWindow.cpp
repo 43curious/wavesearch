@@ -64,6 +64,8 @@ MainWindow::MainWindow(const QString& dataDir, QWidget* parent)
     player_ = new PreviewPlayer(this);
     monitor_ = new LibraryMonitor(this);
     refinement_ = new Refinement(ClapPaths::find(dataDir_), this);
+    inserter_ = new TimelineInserter(this);
+    connect(inserter_, &TimelineInserter::finished, this, [this](const QString& message) { statusLabel_->setText(message); });
     installer_ = new ModelInstaller(dataDir_, ModelPlan::pinned(), this);
 
     buildUi();
@@ -231,6 +233,11 @@ void MainWindow::buildMenus() {
     menu->addAction(tr("Remove Selected Library"), this, &MainWindow::removeSelectedLibrary);
     menu->addSeparator();
     menu->addAction(tr("Tags, Collections && Selects…"), this, &MainWindow::openSelectsDialog);
+    for (const auto& editor : TimelineEditor::installed()) {
+        auto* action = menu->addAction(tr("Insert at the Playhead of %1").arg(editor.name), this, [this, editor] { insertInTimeline(editor); });
+        if (insertActions_.isEmpty()) action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
+        insertActions_.append(action);
+    }
 
     auto* analysisMenu = menu->addMenu(tr("Background Analysis"));
     auto* modes = new QActionGroup(this);
@@ -363,6 +370,7 @@ QWidget* MainWindow::buildWorkspace() {
         menu.addAction(tr("Find Similar Sounds"), this, &MainWindow::triggerSimilarSearch);
         menu.addAction(favouriteButton_->isChecked() ? tr("Remove from Favourites") : tr("Add to Favourites"), this, &MainWindow::toggleFavourite);
         menu.addAction(tr("Tags and Collections…"), this, &MainWindow::openSelectsDialog);
+        menu.addActions(insertActions_);
         menu.addAction(tr("Reveal in File Manager"), this, &MainWindow::revealSelectedFile);
         menu.exec(resultsView_->viewport()->mapToGlobal(position));
     });
@@ -747,6 +755,23 @@ void MainWindow::toggleFavourite() {
     // Marks every sound unless all of them already are.
     const bool enabled = !std::ranges::all_of(ids, [this](int id) { return selects_.favourites.contains(id); });
     onWorker([=](LibraryWorker& w) { w.setFavourite(ids, enabled); });
+}
+
+void MainWindow::insertInTimeline(const TimelineEditor& editor) {
+    const auto sounds = selection();
+    if (sounds.empty() || sounds.size() > 100) {
+        statusLabel_->setText(sounds.empty() ? tr("Select a sound first") : tr("Insert up to 100 sounds at a time"));
+        return;
+    }
+    std::vector<TimelineClip> clips;
+    for (const auto& sound : sounds) clips.push_back({sound.path});
+    const double duration = static_cast<double>(player_->durationMs()) / 1000.0;
+    if (const auto marked = waveform_->selection(); marked && duration > 0 && sounds.size() == 1) {
+        clips.front().startSeconds = marked->first * duration;
+        clips.front().endSeconds = marked->second * duration;
+    }
+    statusLabel_->setText(tr("Inserting in %1…").arg(editor.name));
+    inserter_->insert(editor, clips);
 }
 
 bool MainWindow::addLibrary(const QString& path, QString* problem) {

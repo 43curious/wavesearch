@@ -7,6 +7,7 @@
 #include "Refinement.hpp"
 #include "ResultsModel.hpp"
 #include "SelectsDialog.hpp"
+#include "TimelineInserter.hpp"
 #include "WaveformWidget.hpp"
 
 #include <QComboBox>
@@ -66,6 +67,7 @@ private:
     void openSelectsDialog();
     void selectRow(int row, bool autoplay = false);
     void toggleFavourite();
+    void insertInTimeline(const TimelineEditor& editor);
     /// The selected rows in list order, or the sound in the player.
     std::vector<SoundFile> selection() const;
     std::vector<int> selectedIds() const;
@@ -88,6 +90,8 @@ private:
     Refinement* refinement_ = nullptr;
     ModelInstaller* installer_ = nullptr;
     PreviewPlayer* player_ = nullptr;
+    TimelineInserter* inserter_ = nullptr;
+    QList<QAction*> insertActions_; // One for each installed editor.
     ResultsModel* resultsModel_ = nullptr;
 
     QListWidget* sidebar_ = nullptr;

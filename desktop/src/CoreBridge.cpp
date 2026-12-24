@@ -378,6 +378,19 @@ bool Engine::renameSelects(uint32_t kind, const std::string& oldName, const std:
     return true;
 }
 
+std::optional<std::string> Engine::timelineScript(uint32_t editor, const std::vector<TimelineClip>& clips, std::string* errorOut) {
+    std::vector<WSTimelineClip> raw;
+    for (const auto& clip : clips) raw.push_back({clip.path.c_str(), clip.startSeconds, clip.endSeconds});
+    char* script = ws_timeline_script_v1(editor, raw.data(), static_cast<uint32_t>(raw.size()));
+    if (!script) {
+        assignError(errorOut, "Failed to write the timeline script");
+        return std::nullopt;
+    }
+    std::string copy(script);
+    ws_selects_json_free_v1(script);
+    return copy;
+}
+
 std::optional<std::string> Engine::exportSelectsJson(std::string* errorOut) const {
     char* json = ws_selects_export_v1();
     if (!json) {

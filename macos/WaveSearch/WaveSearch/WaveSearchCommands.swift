@@ -56,6 +56,7 @@ struct KeyboardShortcutsView: View {
                 shortcut("i / o", String(localized: "Set in / out point at the playhead"))
                 shortcut("b", String(localized: "Reveal selected sound in Finder"))
                 shortcut("⌘⇧C", String(localized: "Copy sound or range for your editor"))
+                shortcut("⌘⇧T", String(localized: "Insert at the playhead of DaVinci Resolve or REAPER"))
                 shortcut("⌃⌘S", String(localized: "Show / hide sidebar"))
                 shortcut("⌘⇧O", String(localized: "Add a library"))
                 shortcut("⌘,", String(localized: "Open Settings"))

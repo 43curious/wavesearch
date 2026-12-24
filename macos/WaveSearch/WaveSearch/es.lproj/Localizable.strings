@@ -3,6 +3,8 @@
 "" = "";
 " · type to search normally" = " · escribe para buscar normalmente";
 "%@ could not be registered (%d). It may be in use by another app. Choose another shortcut or retry." = "No se ha podido registrar %@ (%d). Puede que otra app lo esté usando. Elige otro atajo o vuelve a intentarlo.";
+"%@ could not import this sound" = "%@ no pudo importar este sonido";
+"%@ could not insert the sound" = "%@ no pudo insertar el sonido";
 "%@ files discovered" = "%@ archivos encontrados";
 "%@ is searchable; background refinement follows the selected mode" = "Ya puedes buscar en %@; el refinamiento en segundo plano seguirá el modo seleccionado";
 "%@ items/min · %@ active processing" = "%@ elementos/min · %@ de procesamiento activo";
@@ -105,6 +107,7 @@
 "Could not activate the replacement installation (%d). Previous files are intact." = "No se ha podido activar la instalación de reemplazo (%d). Los archivos anteriores siguen intactos.";
 "Could not copy audio for editor" = "No se ha podido copiar el audio para el editor";
 "Could not delete waveform cache" = "No se ha podido borrar la caché de formas de onda";
+"Could not insert: %@" = "No se pudo insertar: %@";
 "Could not listen for the shortcut (%d). Try again." = "No se ha podido activar el atajo (%d). Vuelve a intentarlo.";
 "Could not open recovery workspace" = "No se ha podido abrir el espacio de recuperación";
 "Could not prepare audio: %@" = "No se ha podido preparar el audio: %@";
@@ -185,6 +188,13 @@
 "Indexing" = "Indexando";
 "Indexing %@…" = "Indexando %@…";
 "Indexing and refinement status" = "Estado de indexación y refinamiento";
+"Insert at the playhead of DaVinci Resolve or REAPER" = "Insertar en el cabezal de DaVinci Resolve o REAPER";
+"Insert in %@" = "Insertar en %@";
+"Insert the selection at the playhead of %@" = "Insertar la selección en el cabezal de %@";
+"Insert up to %@ sounds at a time" = "Inserta hasta %@ sonidos a la vez";
+"Inserted at the playhead in %@" = "Insertado en el cabezal de %@";
+"Inserting in %@…" = "Insertando en %@…";
+"Insertion canceled" = "Inserción cancelada";
 "Installation found. Verify or repair it if semantic loading fails." = "Se ha encontrado una instalación. Verifícala o repárala si falla la carga semántica.";
 "Installed successfully; the previous bundle remains at %@." = "Instalado correctamente; el paquete anterior sigue en %@.";
 "Integrity check failed" = "Ha fallado la comprobación de integridad";
@@ -234,7 +244,9 @@
 "ONNX Runtime resolves outside its installation." = "ONNX Runtime apunta fuera de su instalación.";
 "ONNX Runtime · MIT and third-party notices" = "ONNX Runtime · MIT y avisos de terceros";
 "Off" = "Desactivado";
+"Open DaVinci Resolve Studio and set External scripting to Local in Preferences > System > General" = "Abre DaVinci Resolve Studio y pon Scripts externos en Local en Preferencias > Sistema > General";
 "Open Settings" = "Abrir Ajustes";
+"Open a timeline in %@ first" = "Abre antes una línea de tiempo en %@";
 "Opening library…" = "Abriendo biblioteca…";
 "Optional semantic model is unavailable" = "El modelo semántico opcional no está disponible";
 "Optional semantic search" = "Búsqueda semántica opcional";
@@ -330,6 +342,7 @@
 "Semantic provider could not be loaded" = "No se ha podido cargar el proveedor semántico";
 "Semantic provider is loaded." = "El proveedor semántico está cargado.";
 "Semantic refinement failed" = "Ha fallado el refinamiento semántico";
+"Sent to %@" = "Enviado a %@";
 "Set in / out point at the playhead" = "Marcar entrada / salida en el cabezal de reproducción";
 "Set in point" = "Marcar punto de entrada";
 "Set out point" = "Marcar punto de salida";
@@ -377,6 +390,7 @@
 "This folder is already connected as another library." = "Esta carpeta ya está conectada como otra biblioteca.";
 "This is not a valid WaveSearch selects document." = "Este no es un documento de selecciones de WaveSearch válido.";
 "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations." = "Esto sustituye el índice, la lista de bibliotecas y los favoritos actuales. WaveSearch guardará antes una copia de recuperación del catálogo actual. El audio original y los clips exportados permanecerán en sus ubicaciones.";
+"Timeline insertion status" = "Estado de la inserción";
 "UCS Categories" = "Categorías UCS";
 "Unable to allocate search request" = "No se ha podido crear la solicitud de búsqueda";
 "Unavailable — install the optional CLAP model" = "No disponible — instala el modelo CLAP opcional";

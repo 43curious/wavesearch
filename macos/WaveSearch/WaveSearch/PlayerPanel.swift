@@ -113,6 +113,7 @@ struct PlayerPanel: View {
     var selectionCount = 1
     @ObservedObject private var player = PlayerController.shared
     @StateObject private var clipboard = AudioImportClipboard()
+    @ObservedObject private var inserter = TimelineInserter.shared
     @State private var showsSpectrum = false
 
     private var isCurrent: Bool { player.currentFile == file }
@@ -154,12 +155,15 @@ struct PlayerPanel: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: showsSpectrum ? 400 : 290)
         .background(AppTheme.panelSunken)
-        .onChange(of: file) { _, _ in clipboard.cancel(); refreshSpectrum() }
+        .onChange(of: file) { _, _ in clipboard.cancel(); inserter.clearStatus(); refreshSpectrum() }
         .onChange(of: player.selection) { _, _ in refreshSpectrum() }
         .onChange(of: showsSpectrum) { _, _ in refreshSpectrum() }
         .onAppear { refreshSpectrum() }
         .onDisappear { clipboard.cancel(); player.spectrogram.clear() }
         .onChange(of: clipboard.status) { _, status in
+            if !status.isEmpty { announceAccessibility(status) }
+        }
+        .onChange(of: inserter.status) { _, status in
             if !status.isEmpty { announceAccessibility(status) }
         }
     }
@@ -228,6 +232,7 @@ struct PlayerPanel: View {
             Spacer(minLength: 0)
 
             Button {
+                inserter.clearStatus()
                 clipboard.copy(files: store.search.targets(of: file), range: selectionCount > 1 ? nil : player.selection) {
                     store.canUseLibrary && store.selectedFile == file
                 }
@@ -239,12 +244,32 @@ struct PlayerPanel: View {
             .disabled(!isCurrent || clipboard.isCopying)
             .help("Copy a file URL using your editor import preference; selected ranges are trimmed only in Copy files to Exports mode")
 
+            ForEach(TimelineEditor.installed) { editor in
+                Button {
+                    clipboard.cancel()
+                    inserter.insert(store.search.targets(of: file), range: selectionCount > 1 ? nil : player.selection,
+                                    duration: player.duration, in: editor)
+                } label: {
+                    Label("Insert in \(editor.name)", systemImage: "timeline.selection").frame(maxWidth: .infinity)
+                }
+                .keyboardShortcut(editor == TimelineEditor.installed.first ? KeyboardShortcut("t", modifiers: [.command, .shift]) : nil)
+                .disabled(!isCurrent || inserter.isInserting)
+                .help("Insert the selection at the playhead of \(editor.name)")
+            }
+
             if !clipboard.status.isEmpty {
                 Text(clipboard.status)
                     .font(.caption)
                     .lineLimit(3)
                     .accessibilityLabel("Editor copy status")
                     .accessibilityValue(clipboard.status)
+            }
+            if !inserter.status.isEmpty {
+                Text(inserter.status)
+                    .font(.caption)
+                    .lineLimit(3)
+                    .accessibilityLabel("Timeline insertion status")
+                    .accessibilityValue(inserter.status)
             }
         }
         .font(.system(size: 11))

@@ -24,6 +24,16 @@ The earlier October run lacked a desktop. The November Resolve run used a new,
 disposable project; no existing project was edited. Physical external drives,
 other editors, audible playback and an actual WaveSearch app quit remain unverified.
 
+### Insertion at the playhead, 2026-12-24
+
+The script from `ws_timeline_script_v1` ran against Resolve Studio 21.1.1 in
+disposable projects, started without its window (`-nogui`), at 24 and 29.97
+drop-frame. Whole files and ranges started on the expected frame; an occupied
+track was left alone, and 5.1 audio got its own track. An app sandbox with
+WaveSearch's Release entitlements could run it. A missing file, no timeline and
+Resolve not running each gave their own message. The REAPER script has only run
+against a stand-in for its API, and no Windows or Linux editor was tried.
+
 ### Scripted Resolve acceptance, 2026-11-08
 
 The [machine-readable report](editor-import/resolve-2026-11-08.json) records all
