@@ -14,6 +14,31 @@ reduce unfiltered 100K-vector SQ8 retrieval from 22.6–49.7 ms to 7.5–12.9 ms
 p50, and 1M clustered vectors to 72.4 ms p50, with recall@20 unchanged at 1.0.
 Reproduce with `scripts/benchmark-semantic.sh 100000`.
 
+Integer scoring of the same blocks (2026-12-24) took a further 7.3–7.4 ms to
+5.8–6.0 ms p50 in alternating runs over 100K clustered vectors, with recall@20
+still 1.0; about half of the remainder is reading the blocks.
+
+## Acoustic library benchmark
+
+`zig build optimization-bench -Doptimize=safe -- acoustic-corpus /tmp/ws-acoustic.sqlite N`
+builds N sounds in memory from the WAVs of the caller-owned folder
+`/tmp/ws-acoustic.sqlite.audio`: each mixes two clips, and every tenth is a trimmed
+copy of the one before. It fingerprints and publishes them, runs find-similar, and
+prints a digest of every ranking. On 2026-12-24, 400 sounds mixed from 250 ESC-50
+clips on an Apple M5 Pro gave the same digest before and after the vote index
+(per-file times are for the last fifth of the files):
+
+| | Before | After |
+| --- | ---: | ---: |
+| Extraction per 5 s clip | 2.7 ms | 1.2 ms |
+| Publication per file | 234 ms | 7.5 ms |
+| Find similar p50 / p95 | 269 / 492 ms | 13 / 21 ms |
+
+Extraction of one 60 s fixture went from 37 ms to 18 ms. A 3,000-file run on the
+new code took 12–20 ms per publication and 17 ms p50; the old code was too slow to
+pair at that size. Mixes share far more landmarks than unrelated recordings, so this
+is a hard case; a library with little overlap was faster before and gains less.
+
 ## Semantic scale (500k–2M vectors)
 
 The [semantic scale follow-up](history/SEMANTIC_RETRIEVAL_BENCHMARK.md#large-corpus-follow-up-2026-10-30)

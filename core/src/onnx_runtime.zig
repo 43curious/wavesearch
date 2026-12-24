@@ -134,8 +134,8 @@ pub const Session = struct {
         return buffer[0..sentinelLength(buffer)];
     }
 
-    /// Calls on one session are serialized in the C bridge. Input and output
-    /// storage are caller-owned and no waveform-sized stack temporary exists.
+    /// Calls on one session may run concurrently. Input and output storage are
+    /// caller-owned and no waveform-sized stack temporary exists.
     pub fn runAudio(self: *Session, waveform: []const f32, embedding: []f32) Error!void {
         try checkResult(c.ws_onnx_run_audio(
             self.handle,
@@ -169,6 +169,8 @@ pub const ClapSessions = struct {
     /// (for example after a library is fully refined) does not hold the audio
     /// encoder. A failed open is retried on the next call.
     audio: ?Session = null,
+    /// Inferences in progress; the session closes only when there are none.
+    audio_runs: usize = 0,
     audio_mutex: @import("sync.zig").Mutex = .{},
     audio_model_path: []u8,
     intra_op_threads: u31,
@@ -196,19 +198,30 @@ pub const ClapSessions = struct {
         return self.audio != null;
     }
 
-    /// Holds the audio mutex for the whole inference so a release never closes
-    /// a session in use; the bridge already serializes runs on one session.
+    /// Several files may run at once: ONNX Runtime sessions accept concurrent
+    /// runs, which share the model and the intra-op threads.
     pub fn runAudio(self: *ClapSessions, waveform: []const f32, embedding: []f32) Error!void {
-        self.audio_mutex.lock();
-        defer self.audio_mutex.unlock();
-        if (self.audio == null) self.audio = try Session.openAudio(&self.runtime, self.audio_model_path, self.intra_op_threads);
-        return self.audio.?.runAudio(waveform, embedding);
+        const session = blk: {
+            self.audio_mutex.lock();
+            defer self.audio_mutex.unlock();
+            if (self.audio == null) self.audio = try Session.openAudio(&self.runtime, self.audio_model_path, self.intra_op_threads);
+            self.audio_runs += 1;
+            break :blk &self.audio.?;
+        };
+        defer {
+            self.audio_mutex.lock();
+            self.audio_runs -= 1;
+            self.audio_mutex.unlock();
+        }
+        return session.runAudio(waveform, embedding);
     }
 
-    /// Closes an idle audio session; the next audio inference reopens it.
+    /// Closes an idle audio session; the next audio inference reopens it. A
+    /// session in use stays open, and its user releases it when done.
     pub fn releaseAudio(self: *ClapSessions) void {
         self.audio_mutex.lock();
         defer self.audio_mutex.unlock();
+        if (self.audio_runs != 0) return;
         if (self.audio) |*audio| audio.deinit();
         self.audio = null;
     }

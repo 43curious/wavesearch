@@ -560,7 +560,9 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
     var refinement_scanned: usize = 0;
     var maximum_error: f32 = 0;
     var discarded_score = -std.math.inf(f32);
-    const rounding_margin = vector.dotRoundingMargin(info.dimension);
+    var scan_query: ?vector.ScanQuery = if (use_quantized) try vector.ScanQuery.init(allocator, query) else null;
+    defer if (scan_query) |*scan| scan.deinit(allocator);
+    const rounding_margin = vector.dotRoundingMargin(info.dimension) + if (scan_query) |scan| scan.rounding_error else 0;
     var scan_buf: [1536]u8 = undefined;
     const sql = if (use_quantized)
         try vectorScanSql(&scan_buf, "semantic_sq8", "code", filter)
@@ -583,7 +585,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
         const blob = c.sqlite3_column_blob(stmt, 1) orelse return error.InvalidStoredVector;
         const byte_len: usize = @intCast(c.sqlite3_column_bytes(stmt, 1));
         const bytes = @as([*]const u8, @ptrCast(blob))[0..byte_len];
-        const score = if (use_quantized) try vector.quantizedDot(query, bytes) else exact: {
+        const score = if (scan_query) |*scan| try scan.dot(bytes) else exact: {
             try vector.decodeNormalizedInto(bytes, decoded);
             break :exact try vector.dot(query, decoded);
         };
@@ -615,7 +617,7 @@ fn retrieveVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info: Seman
                 const blob = c.sqlite3_column_blob(stmt, 1) orelse return error.InvalidStoredVector;
                 const length: usize = @intCast(c.sqlite3_column_bytes(stmt, 1));
                 const bytes = @as([*]const u8, @ptrCast(blob))[0..length];
-                const upper = try vector.quantizedDot(query, bytes) + try vector.quantizedError(bytes) + rounding_margin;
+                const upper = try scan_query.?.dot(bytes) + try vector.quantizedError(bytes) + rounding_margin;
                 if (upper < top[0].score) continue;
                 const id = c.sqlite3_column_int(stmt, 0); // Validated in the first pass of this same snapshot.
                 if (std.mem.indexOfScalar(i32, seed_ids, id) != null) continue;
@@ -777,11 +779,13 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
     candidates.clearRetainingCapacity();
     var maximum_error: f32 = 0;
     var discarded_score = -std.math.inf(f32);
-    const rounding_margin = vector.dotRoundingMargin(info.dimension);
+    var scan_query = try vector.ScanQuery.init(allocator, query);
+    defer scan_query.deinit(allocator);
+    const rounding_margin = vector.dotRoundingMargin(info.dimension) + scan_query.rounding_error;
 
     const Scan = struct {
-        fn offer(list: *std.ArrayList(PackedCandidate), gpa: std.mem.Allocator, heap: []vector.Match, heap_count: *usize, discarded: *f32, max_error: *f32, q: []const f32, id: i32, hash: i64, bytes: []const u8) !void {
-            const score = try vector.quantizedDot(q, bytes);
+        fn offer(list: *std.ArrayList(PackedCandidate), gpa: std.mem.Allocator, heap: []vector.Match, heap_count: *usize, discarded: *f32, max_error: *f32, q: *const vector.ScanQuery, id: i32, hash: i64, bytes: []const u8) !void {
+            const score = try q.dot(bytes);
             const err = try vector.quantizedError(bytes);
             max_error.* = @max(max_error.*, err);
             try list.append(gpa, .{ .file_id = id, .upper = score + err, .source_content_hash = hash });
@@ -835,7 +839,7 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
                     elig_pos += 1;
                 }
                 const hash = std.mem.readInt(i64, hashes[i * 8 ..][0..8], .little);
-                try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, query, id, hash, codes[i * stride ..][0..stride]);
+                try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, &scan_query, id, hash, codes[i * stride ..][0..stride]);
             }
         }
     }
@@ -857,7 +861,7 @@ fn retrievePackedVectors(allocator: std.mem.Allocator, reader: *c.sqlite3, info:
                 if (raw_id <= 0 or raw_id > std.math.maxInt(i32)) return error.ResultIdOverflow;
                 const id: i32 = @intCast(raw_id);
                 if (eligible) |elig| if (!Scan.containsSorted(elig, id)) continue;
-                try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, query, id, c.sqlite3_column_int64(rows, 2), columnBytes(rows, 1));
+                try Scan.offer(candidates, std.heap.c_allocator, top, &count, &discarded_score, &maximum_error, &scan_query, id, c.sqlite3_column_int64(rows, 2), columnBytes(rows, 1));
             }
         }
     }

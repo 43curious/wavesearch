@@ -1335,7 +1335,7 @@ struct AppStoreLifecycleCheck {
         await paused.wait()
         await coordinator.stopAndDrain()
         precondition(waveformRemaining > 0, "Waveform backlog starved acoustic refinement")
-        precondition(acousticReady == 1, "Background selection processed more than one acoustic file")
+        precondition(acousticReady <= Int64(WS_REFINEMENT_STEP_FILES), "Background selection processed more than one acoustic step")
         await store.shutdown()
         print("PASS: acoustic progress during waveform backlog, playback pause, and refinement drain")
     }

@@ -169,9 +169,34 @@ fn emitLandmarks(allocator: std.mem.Allocator, landmarks: *std.ArrayList(Landmar
     }
 }
 
+const Twiddle = struct { real: [FFT_SIZE]f64, imag: [FFT_SIZE]f64 };
+
+/// Rotation factors for each stage, at index `len / 2 + offset`. Stored
+/// fingerprints depend on the exact rounding of this recurrence, so it must
+/// not be replaced by more accurate per-entry sines.
+const twiddles: Twiddle = blk: {
+    @setEvalBranchQuota(20_000);
+    var table: Twiddle = .{ .real = @splat(0), .imag = @splat(0) };
+    var len: usize = 2;
+    while (len <= FFT_SIZE) : (len <<= 1) {
+        const angle: f64 = -2.0 * std.math.pi / @as(f64, @floatFromInt(len));
+        const step_real = @cos(angle);
+        const step_imag = @sin(angle);
+        var real: f64 = 1;
+        var imag: f64 = 0;
+        for (len / 2..len) |index| {
+            table.real[index] = real;
+            table.imag[index] = imag;
+            const next = real * step_real - imag * step_imag;
+            imag = real * step_imag + imag * step_real;
+            real = next;
+        }
+    }
+    break :blk table;
+};
+
 /// In-place 1,024-point forward FFT shared with spectral inspection.
-pub fn fft(real: []f64, imag: []f64) void {
-    std.debug.assert(real.len == FFT_SIZE and imag.len == FFT_SIZE);
+pub fn fft(real: *[FFT_SIZE]f64, imag: *[FFT_SIZE]f64) void {
     var j: usize = 0;
     for (1..FFT_SIZE) |i| {
         var bit = FFT_SIZE >> 1;
@@ -182,30 +207,32 @@ pub fn fft(real: []f64, imag: []f64) void {
             std.mem.swap(f64, &imag[i], &imag[j]);
         }
     }
-    var len: usize = 2;
-    while (len <= FFT_SIZE) : (len <<= 1) {
-        const angle = -2.0 * std.math.pi / @as(f64, @floatFromInt(len));
-        const wlen_real = @cos(angle);
-        const wlen_imag = @sin(angle);
-        var base: usize = 0;
-        while (base < FFT_SIZE) : (base += len) {
-            var wr: f64 = 1;
-            var wi: f64 = 0;
-            for (0..len / 2) |offset| {
-                const even = base + offset;
-                const odd = even + len / 2;
-                const vr = real[odd] * wr - imag[odd] * wi;
-                const vi = real[odd] * wi + imag[odd] * wr;
-                const ur = real[even];
-                const ui = imag[even];
-                real[even] = ur + vr;
-                imag[even] = ui + vi;
-                real[odd] = ur - vr;
-                imag[odd] = ui - vi;
-                const next_wr = wr * wlen_real - wi * wlen_imag;
-                wi = wr * wlen_imag + wi * wlen_real;
-                wr = next_wr;
-            }
+    comptime var len: usize = 2;
+    inline while (len <= FFT_SIZE) : (len <<= 1) butterflies(len, real, imag);
+}
+
+fn butterflies(comptime len: usize, real: *[FFT_SIZE]f64, imag: *[FFT_SIZE]f64) void {
+    const half = len / 2;
+    const lanes = @min(half, 4);
+    const V = @Vector(lanes, f64);
+    var base: usize = 0;
+    while (base < FFT_SIZE) : (base += len) {
+        var offset: usize = 0;
+        while (offset < half) : (offset += lanes) {
+            const even = base + offset;
+            const odd = even + half;
+            const wr: V = twiddles.real[half + offset ..][0..lanes].*;
+            const wi: V = twiddles.imag[half + offset ..][0..lanes].*;
+            const odd_real: V = real[odd..][0..lanes].*;
+            const odd_imag: V = imag[odd..][0..lanes].*;
+            const even_real: V = real[even..][0..lanes].*;
+            const even_imag: V = imag[even..][0..lanes].*;
+            const vr = odd_real * wr - odd_imag * wi;
+            const vi = odd_real * wi + odd_imag * wr;
+            real[even..][0..lanes].* = even_real + vr;
+            imag[even..][0..lanes].* = even_imag + vi;
+            real[odd..][0..lanes].* = even_real - vr;
+            imag[odd..][0..lanes].* = even_imag - vi;
         }
     }
 }
@@ -289,116 +316,283 @@ fn landmarkLessThan(_: void, a: Landmark, b: Landmark) bool {
     return a.frame < b.frame;
 }
 
-/// Reusable query-side groups and bounded vote-map scratch space for comparing
-/// one query fingerprint against many stored references in `scoreLandmarks`.
-pub const CompareScratch = struct {
-    const MAX_RETAINED_VOTE_CAP: usize = 16_384;
+/// Weakest match a caller still uses. A reference that cannot reach it stops
+/// early with some match below the floor, not necessarily its best one.
+pub const MatchFloor = struct {
+    aligned: u32 = 0,
+    score_ppm: u32 = 0,
+};
 
-    const QueryGroup = struct {
-        neighborhood: [27]u32 = undefined,
-        neighborhood_len: u8 = 0,
-        sampled_frames: [16]u32 = undefined,
-        sampled_indices: [16]u32 = undefined,
-        sample_count: u8 = 0,
-    };
+/// Reusable query-side index and scratch space for comparing one query
+/// fingerprint against many stored references in `scoreLandmarks`.
+///
+/// Landmarks vote for time offsets, and a query or reference landmark counts
+/// once per offset. Counting every vote first gives each offset an upper bound
+/// from a flat array; only offsets that can still win are counted exactly.
+pub const CompareScratch = struct {
+    const SAMPLES = 16;
+    /// Landmark hashes use 22 bits: two 8-bit bins and a 6-bit time delta.
+    const ROWS = 1 << 14;
+    /// About four hours of hops; stored fingerprints cover at most 300 seconds.
+    const MAX_FRAME: u32 = 1 << 20;
+    const MAX_RETAINED_ITEMS: usize = 1 << 18;
+
+    /// Landmarks sharing one hash, sampled evenly when there are too many.
+    const Group = struct { start: u32, len: u32 };
+    /// Query landmarks a reference hash may match, by anchor bin.
+    const Row = [257]u32;
+    const NO_ROW = std.math.maxInt(u32);
+    /// One vote for a contending offset; `reference` is
+    /// `run start << 8 | query sample << 4 | reference sample`.
+    const Vote = struct { bucket: u32, group: u32, reference: u32 };
 
     allocator: std.mem.Allocator,
     query_len: usize,
-    groups: []QueryGroup,
-    offsets: std.AutoHashMap(i32, u32),
-    seen_query_votes: std.AutoHashMap(u64, void),
-    seen_reference_votes: std.AutoHashMap(u64, void),
+    max_query_frame: u32,
+    groups: []Group,
+    /// Every sampled query landmark is listed under each hash of its fuzzy
+    /// neighborhood, so a reference hash needs one lookup: `row_of` maps its
+    /// (time delta, target bin) to a row of entry offsets.
+    row_of: []u32,
+    rows: []Row,
+    entry_frames: []u32,
+    /// Query group and sample (`group << 4 | sample`) of each entry.
+    entry_sources: []u32,
+    counts: std.ArrayList(u32) = .empty,
+    votes: std.ArrayList(Vote) = .empty,
+    votes_by_group: std.ArrayList(Vote) = .empty,
+    /// Next output position per query group, then per contending offset.
+    positions: std.ArrayList(u32) = .empty,
+    query_seen: []u32,
+    reference_seen: std.ArrayList(u32) = .empty,
 
     pub fn init(allocator: std.mem.Allocator, query: []const Landmark) !CompareScratch {
-        var groups: std.ArrayList(QueryGroup) = .empty;
+        var groups: std.ArrayList(Group) = .empty;
         errdefer groups.deinit(allocator);
-        var q_start: usize = 0;
-        while (q_start < query.len) {
+        const row_of = try allocator.alloc(u32, ROWS);
+        errdefer allocator.free(row_of);
+        @memset(row_of, NO_ROW);
+        var rows: std.ArrayList(Row) = .empty;
+        errdefer rows.deinit(allocator);
+        var max_frame: u32 = 0;
+        var start: usize = 0;
+        while (start < query.len) {
             try query_cancel.check();
-            var q_end = q_start + 1;
-            while (q_end < query.len and query[q_end].hash == query[q_start].hash) : (q_end += 1) {}
-            var group = QueryGroup{};
-            const neighborhood = neighborHashes(query[q_start].hash, &group.neighborhood);
-            group.neighborhood_len = @intCast(neighborhood.len);
-            const q_count = @min(q_end - q_start, 16);
-            group.sample_count = @intCast(q_count);
-            for (0..q_count) |q_sample| {
-                const query_index = q_start + sampledOccurrence(q_end - q_start, q_count, q_sample);
-                group.sampled_indices[q_sample] = @intCast(query_index);
-                group.sampled_frames[q_sample] = query[query_index].frame;
-            }
+            const end = runEnd(query, start);
+            const group = Group{ .start = @intCast(start), .len = @intCast(end - start) };
             try groups.append(allocator, group);
-            q_start = q_end;
+            const count: u32 = @min(group.len, SAMPLES);
+            for (0..count) |sample| {
+                const frame = query[sampledIndex(group, sample)].frame;
+                if (frame <= MAX_FRAME) max_frame = @max(max_frame, frame);
+            }
+            var storage: [27]u32 = undefined;
+            for (neighborHashes(query[start].hash, &storage)) |hash| {
+                const row = &row_of[hash >> 8];
+                if (row.* == NO_ROW) {
+                    row.* = @intCast(rows.items.len);
+                    try rows.append(allocator, @splat(0));
+                }
+                rows.items[row.*][hash & 0xff] += count;
+            }
+            start = end;
         }
+        // Counts become end offsets, then entries fill each cell backwards.
+        var total: u32 = 0;
+        for (rows.items) |*row| for (row) |*cell| {
+            total += cell.*;
+            cell.* = total;
+        };
+        const entry_frames = try allocator.alloc(u32, total);
+        errdefer allocator.free(entry_frames);
+        const entry_sources = try allocator.alloc(u32, total);
+        errdefer allocator.free(entry_sources);
+        for (groups.items, 0..) |group, index| {
+            if (index % 256 == 0) try query_cancel.check();
+            var storage: [27]u32 = undefined;
+            for (neighborHashes(query[group.start].hash, &storage)) |hash| {
+                const cell = &rows.items[row_of[hash >> 8]][hash & 0xff];
+                // Backwards, so each group's samples end up ascending.
+                var sample: usize = @min(group.len, SAMPLES);
+                while (sample > 0) {
+                    sample -= 1;
+                    cell.* -= 1;
+                    entry_frames[cell.*] = query[sampledIndex(group, sample)].frame;
+                    entry_sources[cell.*] = @intCast(index << 4 | sample);
+                }
+            }
+        }
+        const query_seen = try allocator.alloc(u32, query.len);
+        errdefer allocator.free(query_seen);
         return .{
             .allocator = allocator,
             .query_len = query.len,
+            .max_query_frame = max_frame,
             .groups = try groups.toOwnedSlice(allocator),
-            .offsets = std.AutoHashMap(i32, u32).init(allocator),
-            .seen_query_votes = std.AutoHashMap(u64, void).init(allocator),
-            .seen_reference_votes = std.AutoHashMap(u64, void).init(allocator),
+            .row_of = row_of,
+            .rows = try rows.toOwnedSlice(allocator),
+            .entry_frames = entry_frames,
+            .entry_sources = entry_sources,
+            .query_seen = query_seen,
         };
     }
 
     pub fn deinit(self: *CompareScratch) void {
         self.allocator.free(self.groups);
-        self.offsets.deinit();
-        self.seen_query_votes.deinit();
-        self.seen_reference_votes.deinit();
+        self.allocator.free(self.row_of);
+        self.allocator.free(self.rows);
+        self.allocator.free(self.entry_frames);
+        self.allocator.free(self.entry_sources);
+        self.allocator.free(self.query_seen);
+        self.counts.deinit(self.allocator);
+        self.votes.deinit(self.allocator);
+        self.votes_by_group.deinit(self.allocator);
+        self.positions.deinit(self.allocator);
+        self.reference_seen.deinit(self.allocator);
         self.* = undefined;
     }
 
-    fn resetBounded(map: anytype) void {
-        if (map.capacity() > MAX_RETAINED_VOTE_CAP) map.clearAndFree() else map.clearRetainingCapacity();
+    fn runEnd(landmarks: []const Landmark, start: usize) usize {
+        var end = start + 1;
+        while (end < landmarks.len and landmarks[end].hash == landmarks[start].hash) : (end += 1) {}
+        return end;
     }
 
-    pub fn compare(self: *CompareScratch, reference: []const Landmark) !Match {
-        if (self.query_len == 0 or reference.len == 0) return .{};
-        resetBounded(&self.offsets);
-        resetBounded(&self.seen_query_votes);
-        resetBounded(&self.seen_reference_votes);
-        for (self.groups) |*group| {
-            try query_cancel.check();
-            for (group.neighborhood[0..group.neighborhood_len]) |neighbor| {
-                const r_start = lowerBoundHash(reference, neighbor);
-                if (r_start == reference.len or reference[r_start].hash != neighbor) continue;
-                var r_end = r_start + 1;
-                while (r_end < reference.len and reference[r_end].hash == neighbor) : (r_end += 1) {}
-                const r_count = @min(r_end - r_start, 16);
-                for (0..group.sample_count) |q_sample| {
-                    const query_index = group.sampled_indices[q_sample];
-                    const q_frame = group.sampled_frames[q_sample];
-                    for (0..r_count) |r_sample| {
-                        const reference_index = r_start + sampledOccurrence(r_end - r_start, r_count, r_sample);
-                        const r = reference[reference_index];
-                        const delta64 = @as(i64, r.frame) - @as(i64, q_frame);
-                        if (delta64 < std.math.minInt(i32) or delta64 > std.math.maxInt(i32)) continue;
-                        const delta: i32 = @intCast(delta64);
-                        const bucket = @divFloor(delta, 2);
-                        const query_vote_key = (@as(u64, query_index) << 32) | @as(u32, @bitCast(bucket));
-                        const reference_vote_key = (@as(u64, reference_index) << 32) | @as(u32, @bitCast(bucket));
-                        if (self.seen_query_votes.contains(query_vote_key) or self.seen_reference_votes.contains(reference_vote_key)) continue;
-                        try self.seen_query_votes.put(query_vote_key, {});
-                        try self.seen_reference_votes.put(reference_vote_key, {});
-                        const entry = try self.offsets.getOrPut(bucket);
-                        if (!entry.found_existing) entry.value_ptr.* = 0;
-                        entry.value_ptr.* += 1;
-                    }
+    fn sampledIndex(group: Group, sample: usize) usize {
+        return group.start + sampledOccurrence(group.len, @min(group.len, SAMPLES), sample);
+    }
+
+    /// Offsets are quantized to two frames and shifted so none is negative.
+    fn bucketBase(self: *const CompareScratch) u32 {
+        return (self.max_query_frame + 1) / 2;
+    }
+
+    /// Walks every vote. Counting fills `counts`; collecting keeps the
+    /// votes for offsets that received at least `contender`.
+    fn walk(self: *CompareScratch, reference: []const Landmark, comptime collect: bool, contender: u32) !void {
+        const counts = self.counts.items;
+        const shift = self.bucketBase() * 2;
+        var frames: [SAMPLES]u32 = undefined;
+        var samples: [SAMPLES]u8 = undefined;
+        var start: usize = 0;
+        var runs: usize = 0;
+        while (start < reference.len) : (runs += 1) {
+            const hash = reference[start].hash;
+            const end = runEnd(reference, start);
+            const group = Group{ .start = @intCast(start), .len = @intCast(end - start) };
+            start = end;
+            if (runs % 256 == 0) try query_cancel.check();
+            if (hash >> 22 != 0) continue;
+            const row = self.row_of[hash >> 8];
+            if (row == NO_ROW) continue;
+            const first = self.rows[row][hash & 0xff];
+            const last = self.rows[row][(hash & 0xff) + 1];
+            if (first == last) continue;
+            var used: usize = 0;
+            for (0..@min(group.len, SAMPLES)) |sample| {
+                const frame = reference[sampledIndex(group, sample)].frame;
+                if (frame > MAX_FRAME) continue;
+                frames[used] = frame + shift;
+                samples[used] = @intCast(sample);
+                used += 1;
+            }
+            for (self.entry_frames[first..last], self.entry_sources[first..last]) |query_frame, source| {
+                if (query_frame > MAX_FRAME) continue;
+                for (frames[0..used], samples[0..used]) |frame, sample| {
+                    const bucket = (frame - query_frame) / 2;
+                    if (!collect) {
+                        counts[bucket] += 1;
+                    } else if (counts[bucket] >= contender) try self.votes.append(self.allocator, .{
+                        .bucket = bucket,
+                        .group = source >> 4,
+                        .reference = group.start << 8 | (source & 15) << 4 | sample,
+                    });
                 }
             }
         }
+    }
+
+    /// Puts votes in the order they are considered: offset, query group,
+    /// reference hash, query sample, reference sample. `walk` emits the last
+    /// three in order, so two stable counting passes finish the job.
+    fn orderVotes(self: *CompareScratch, minimum: u32) !void {
+        const count = self.votes.items.len;
+        try self.votes_by_group.resize(self.allocator, count);
+        try self.positions.resize(self.allocator, self.groups.len + 1);
+        @memset(self.positions.items, 0);
+        const by_group = self.positions.items;
+        for (self.votes.items) |vote| by_group[vote.group + 1] += 1;
+        for (1..by_group.len) |i| by_group[i] += by_group[i - 1];
+        for (self.votes.items) |vote| {
+            self.votes_by_group.items[by_group[vote.group]] = vote;
+            by_group[vote.group] += 1;
+        }
+        try self.positions.resize(self.allocator, self.counts.items.len);
+        var next: u32 = 0;
+        for (self.counts.items, self.positions.items) |votes, *position| {
+            position.* = next;
+            if (votes >= minimum) next += votes;
+        }
+        for (self.votes_by_group.items) |vote| {
+            self.votes.items[self.positions.items[vote.bucket]] = vote;
+            self.positions.items[vote.bucket] += 1;
+        }
+    }
+
+    /// Exact score of the best offset whose vote count reaches `minimum`.
+    fn bestAmong(self: *CompareScratch, reference: []const Landmark, minimum: u32) !Match {
+        self.votes.clearRetainingCapacity();
+        try self.walk(reference, true, minimum);
+        try self.orderVotes(minimum);
+        @memset(self.query_seen, std.math.maxInt(u32));
+        try self.reference_seen.resize(self.allocator, reference.len);
+        @memset(self.reference_seen.items, std.math.maxInt(u32));
         var best = Match{};
-        var it = self.offsets.iterator();
-        while (it.next()) |entry| {
+        var index: usize = 0;
+        while (index < self.votes.items.len) {
             try query_cancel.check();
-            const votes = entry.value_ptr.*;
-            const offset_frames = entry.key_ptr.* * 2;
-            if (votes > best.aligned or (votes == best.aligned and offset_frames < best.offset_frames)) {
-                best.aligned = votes;
-                best.offset_frames = offset_frames;
+            const bucket = self.votes.items[index].bucket;
+            var aligned: u32 = 0;
+            while (index < self.votes.items.len and self.votes.items[index].bucket == bucket) : (index += 1) {
+                const vote = self.votes.items[index];
+                const run = vote.reference >> 8;
+                const query_index = sampledIndex(self.groups[vote.group], vote.reference >> 4 & 15);
+                const reference_index = sampledIndex(.{ .start = run, .len = @intCast(runEnd(reference, run) - run) }, vote.reference & 15);
+                if (self.query_seen[query_index] == bucket or self.reference_seen.items[reference_index] == bucket) continue;
+                self.query_seen[query_index] = bucket;
+                self.reference_seen.items[reference_index] = bucket;
+                aligned += 1;
+            }
+            const offset: i32 = (@as(i32, @intCast(bucket)) - @as(i32, @intCast(self.bucketBase()))) * 2;
+            if (aligned > best.aligned or (aligned == best.aligned and offset < best.offset_frames)) {
+                best.aligned = aligned;
+                best.offset_frames = offset;
             }
         }
-        const denominator = @min(self.query_len, reference.len);
+        for ([_]*std.ArrayList(Vote){ &self.votes, &self.votes_by_group }) |list| {
+            if (list.capacity > MAX_RETAINED_ITEMS) list.clearAndFree(self.allocator);
+        }
+        return best;
+    }
+
+    pub fn compare(self: *CompareScratch, reference: []const Landmark, floor: MatchFloor) !Match {
+        if (self.query_len == 0 or reference.len == 0) return .{};
+        const denominator: u64 = @min(self.query_len, reference.len);
+        const needed: u32 = @intCast(@max(1, floor.aligned, (floor.score_ppm * denominator + 999_999) / 1_000_000));
+        var max_frame: u32 = 0;
+        for (reference) |landmark| if (landmark.frame <= MAX_FRAME) {
+            max_frame = @max(max_frame, landmark.frame);
+        };
+        try self.counts.resize(self.allocator, self.bucketBase() + max_frame / 2 + 1);
+        @memset(self.counts.items, 0);
+        try self.walk(reference, false, 0);
+        const most = std.mem.max(u32, self.counts.items);
+        if (most < needed) return .{};
+        // Counting each landmark once lowers a real peak somewhat. Offsets with
+        // fewer votes than the exact winner cannot beat it.
+        const contending = @max(needed, most - most / 3);
+        var best = try self.bestAmong(reference, contending);
+        if (best.aligned < contending and contending > needed) best = try self.bestAmong(reference, @max(best.aligned, needed));
         best.score_ppm = @intCast(@min(@as(u64, 1_000_000), @as(u64, best.aligned) * 1_000_000 / denominator));
         return best;
     }
@@ -408,17 +602,7 @@ pub fn compare(allocator: std.mem.Allocator, query: []const Landmark, reference:
     if (query.len == 0 or reference.len == 0) return .{};
     var scratch = try CompareScratch.init(allocator, query);
     defer scratch.deinit();
-    return scratch.compare(reference);
-}
-
-fn lowerBoundHash(landmarks: []const Landmark, hash: u32) usize {
-    var low: usize = 0;
-    var high = landmarks.len;
-    while (low < high) {
-        const middle = low + (high - low) / 2;
-        if (landmarks[middle].hash < hash) low = middle + 1 else high = middle;
-    }
-    return low;
+    return scratch.compare(reference, .{});
 }
 
 fn sampledOccurrence(total: usize, sampled: usize, index: usize) usize {
@@ -640,4 +824,91 @@ test "lossless grouped fingerprint storage preserves legacy landmarks and reject
     const decoded = try deserialize(allocator, tiny);
     defer allocator.free(decoded);
     try std.testing.expectEqualSlices(Landmark, &extremes, decoded);
+}
+
+/// The definition `CompareScratch` must reproduce: every fuzzy pair votes in
+/// query order, and each landmark counts once per offset.
+fn compareByDefinition(allocator: std.mem.Allocator, query: []const Landmark, reference: []const Landmark) !Match {
+    var offsets = std.AutoHashMap(i32, u32).init(allocator);
+    defer offsets.deinit();
+    var query_votes = std.AutoHashMap(u64, void).init(allocator);
+    defer query_votes.deinit();
+    var reference_votes = std.AutoHashMap(u64, void).init(allocator);
+    defer reference_votes.deinit();
+    var q_start: usize = 0;
+    while (q_start < query.len) {
+        const q_end = CompareScratch.runEnd(query, q_start);
+        defer q_start = q_end;
+        var storage: [27]u32 = undefined;
+        for (neighborHashes(query[q_start].hash, &storage)) |neighbor| {
+            const r_start = for (reference, 0..) |landmark, i| {
+                if (landmark.hash == neighbor) break i;
+            } else continue;
+            const r_end = CompareScratch.runEnd(reference, r_start);
+            const q_count = @min(q_end - q_start, 16);
+            const r_count = @min(r_end - r_start, 16);
+            for (0..q_count) |q| for (0..r_count) |r| {
+                const qi = q_start + sampledOccurrence(q_end - q_start, q_count, q);
+                const ri = r_start + sampledOccurrence(r_end - r_start, r_count, r);
+                const bucket: i32 = @intCast(@divFloor(@as(i64, reference[ri].frame) - query[qi].frame, 2));
+                const query_key = @as(u64, qi) << 32 | @as(u32, @bitCast(bucket));
+                const reference_key = @as(u64, ri) << 32 | @as(u32, @bitCast(bucket));
+                if (query_votes.contains(query_key) or reference_votes.contains(reference_key)) continue;
+                try query_votes.put(query_key, {});
+                try reference_votes.put(reference_key, {});
+                const entry = try offsets.getOrPutValue(bucket, 0);
+                entry.value_ptr.* += 1;
+            };
+        }
+    }
+    var best = Match{};
+    var it = offsets.iterator();
+    while (it.next()) |entry| {
+        const offset = entry.key_ptr.* * 2;
+        if (entry.value_ptr.* > best.aligned or (entry.value_ptr.* == best.aligned and offset < best.offset_frames)) {
+            best.aligned = entry.value_ptr.*;
+            best.offset_frames = offset;
+        }
+    }
+    best.score_ppm = @intCast(@min(1_000_000, @as(u64, best.aligned) * 1_000_000 / @min(query.len, reference.len)));
+    return best;
+}
+
+test "bounded comparison reproduces the exact alignment definition" {
+    const allocator = std.testing.allocator;
+    var random = std.Random.DefaultPrng.init(7);
+    const rng = random.random();
+    for (0..300) |round| {
+        // Small hash spaces force repeated hashes, collisions and ties; the
+        // edges exercise neighborhoods clipped at 0, 255 and 63.
+        const spread: u32 = 1 + rng.uintLessThan(u32, 6);
+        const edge = round % 3 == 0;
+        var storage: [2][240]Landmark = undefined;
+        var sides: [2][]Landmark = undefined;
+        for (&storage, &sides) |*landmarks, *side| {
+            side.* = landmarks[0 .. 1 + rng.uintLessThan(usize, landmarks.len)];
+            for (side.*) |*landmark| {
+                const q1 = rng.uintLessThan(u32, spread);
+                const q2 = rng.uintLessThan(u32, spread);
+                const delta = rng.uintLessThan(u32, spread);
+                landmark.* = .{ .hash = if (edge) packHash(255 - q1, 255 - q2, 63 - delta) else packHash(q1, q2, delta), .frame = rng.uintLessThan(u32, 200) };
+            }
+        }
+        // Half the rounds share content at an offset, so a real peak exists.
+        if (round % 2 == 0) for (0..@min(sides[0].len, sides[1].len) / 2) |i| {
+            sides[1][i] = .{ .hash = sides[0][i].hash, .frame = sides[0][i].frame + 37 };
+        };
+        for (sides) |side| std.mem.sort(Landmark, side, {}, landmarkLessThan);
+        const expected = try compareByDefinition(allocator, sides[0], sides[1]);
+        try std.testing.expectEqual(expected, try compare(allocator, sides[0], sides[1]));
+        // A floor may only turn matches that miss it into empty ones.
+        var scratch = try CompareScratch.init(allocator, sides[0]);
+        defer scratch.deinit();
+        const floor = MatchFloor{ .aligned = 6, .score_ppm = 120_000 };
+        const floored = try scratch.compare(sides[1], floor);
+        if (expected.aligned >= floor.aligned and expected.score_ppm >= floor.score_ppm)
+            try std.testing.expectEqual(expected, floored)
+        else
+            try std.testing.expect(floored.aligned < floor.aligned or floored.score_ppm < floor.score_ppm);
+    }
 }

@@ -303,7 +303,7 @@
 "Search failed" = "Ha fallado la búsqueda";
 "Search filenames and metadata, or enter a duration filter" = "Busca en nombres y metadatos o introduce un filtro de duración";
 "Search is ready · background work will resume when policy allows" = "La búsqueda está lista · el trabajo en segundo plano se reanudará cuando lo permita la política";
-"Search is ready · processing one %@ item at a time" = "La búsqueda está lista · se procesa un elemento de %@ cada vez";
+"Search is ready · processing %@ items" = "La búsqueda está lista · procesando elementos de %@";
 "Search ready" = "Búsqueda lista";
 "Search results" = "Resultados de búsqueda";
 "Search sounds" = "Buscar sonidos";

@@ -222,8 +222,9 @@ fingerprint limit still receive embeddings and record a fingerprint failure.
 Provider loading verifies files and builds sessions outside its publication lock
 so lexical search can continue. Unload detaches the provider, prevents new
 references and waits for existing provider references before freeing sessions.
-Inference is serialized by the ONNX session mutex. This reference drain does
-not drain other host filesystem/database work or pending dispatches.
+Audio inferences may run concurrently on one session; an idle audio session is
+closed only when none is running. This reference drain does not drain other host
+filesystem/database work or pending dispatches.
 
 ## Cancel and shut down
 

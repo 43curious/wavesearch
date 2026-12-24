@@ -143,12 +143,18 @@ custom locations or Linux hosts, set:
 ```sh
 export WS_ORT_LIBRARY=/absolute/path/to/libonnxruntime.dylib # .so on Linux
 export WS_CLAP_MODEL_DIR=/absolute/path/to/model
-export WS_CLAP_THREADS=1 # optional; defaults to 1 in the app
+export WS_CLAP_THREADS=2 # optional; defaults to 2 in the app
 ```
 
 The separately downloaded runtime is supported for local/developer and direct
 distribution builds. It is not an App Store-compatible executable-code delivery
 mechanism; an App Store release must bundle and sign ONNX Runtime with the app.
+The published text model declares a fixed 77-token input although its graph
+accepts any length. The core opens it from a private in-memory copy-on-write
+mapping whose two declared lengths are left open, and pads queries to a multiple
+of eight tokens; vectors stay bit-identical and the verified file is never
+changed. A model laid out differently is opened as it is, with 77 tokens.
+
 If configuration is absent, loading fails, or query inference fails, normal
 lexical search remains available. After loading, existing pending files are
 indexed resumably in the background. Long recordings use up to five uniformly

@@ -138,6 +138,21 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- Much faster sonic search and indexing with identical results: filing one
+  fingerprint took 234 ms and now takes 7.5 ms, and find-similar went from 269 ms
+  to 13 ms p50 on 400 overlapping mixes of real clips, by indexing votes per query, stopping hopeless
+  comparisons early and comparing long candidate lists on a few threads.
+  Fingerprint extraction is about twice as fast. See
+  [the benchmark](documentation/BENCHMARKS.md#acoustic-library-benchmark).
+- Background fingerprint and CLAP analysis works on up to four files at once
+  (`WS_REFINEMENT_STEP_FILES`). The macOS app runs it at utility instead of
+  background priority with two threads per inference instead of one: about six
+  times less time per window for the same CPU time. It uses more of the CPU while
+  it runs; the refinement modes decide when that is. See
+  [the measurements](documentation/history/CLAP_INFERENCE_EXPERIMENTS.md#concurrent-files-and-priority-2026-12-24).
+- Descriptions typed in search are encoded in about 4 ms instead of 16 ms by not
+  computing the CLAP text model's padding, with bit-identical vectors, and stored
+  vectors are scanned about 20% faster with integer arithmetic.
 - Slimmed `acoustic.SearchResult` and `catalog_fingerprints.candidatesForIds`
   from 3,376-byte `SearchCandidate` (carrying unused 2 KiB `search_text`) to
   1,304-byte `WSResult` (-60.7% per acoustic candidate) (#67).

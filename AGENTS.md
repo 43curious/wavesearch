@@ -97,6 +97,9 @@ historical notes against the implementation before relying on them.
   Parallel scans (`WS_INDEX_PARALLEL`) only inspect files on workers
   (`core/src/scan_inspect.zig`); the walk thread alone touches `IndexStage`.
   Enable them only for storage that serves concurrent reads well.
+- Refinement parallelism lives in `core/src/workers.zig`: a call joins its threads
+  before returning, so draining stays exact, and passes on the caller's macOS QoS.
+  Keep fingerprint publication serialized, or concurrent duplicates miss each other.
 - Native host workers can have small stacks. Use heap sort for large records
   containing paths or inline probe arrays, and allow for Linux pthread TLS. See the
   [stack budget](documentation/INDEXING_STORAGE_IDENTITIES.md#small-worker-stacks).

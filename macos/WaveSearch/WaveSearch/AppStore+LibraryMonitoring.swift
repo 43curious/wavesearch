@@ -156,7 +156,7 @@ extension AppStore {
                 PlayerController.shared.relocate(current)
             }
             // Searchability is the foreground completion boundary. Expensive
-            // refinement continues one file at a time at background priority.
+            // refinement continues in small batches at utility priority.
             saveFolders()
             refreshSearch()
             progress.indexingPhase = String(localized: "Search ready")

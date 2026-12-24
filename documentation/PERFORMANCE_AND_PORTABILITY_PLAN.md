@@ -117,7 +117,7 @@ Compact scans still do O(N×dimension) work and may need a second pass; selectiv
 - [x] Use operation-local resumable ID cursors for semantic and acoustic queues; existing source/model identity checks still re-enqueue changed rows.
 - [x] Persist pending work across bounded calls and process restarts, with re-enqueueing for changed files/model revisions and cleared failures. Schema 13 uses indexed derived queues; see [publication, recovery, and measured discovery work](REFINEMENT_QUEUES.md).
 - [x] Maintain cheap progress counters and periodically reconcile them instead of recounting the entire catalog per item. Done: schema-12 trigger-maintained `catalog_stats`, `embedding_models` and `fingerprint_algorithms` counters, reconciled by integrity checks.
-- [x] Use one-file host refinement steps so foreground admission and queue selection occur between files. Caller-selected bounded batches remain available in the core; never hold a write transaction while decoding/inferencing.
+- [x] Use small bounded host refinement steps (`WS_REFINEMENT_STEP_FILES`, originally one file) so foreground admission and queue selection occur between them. Caller-selected bounded batches remain available in the core; never hold a write transaction while decoding/inferencing.
 - [x] Interleave available queues with portable 2:1:1 weighted turns and independent per-producer folder rotation. See [the step bound, cancellation limits, and checks](REFINEMENT_QUEUES.md#fair-background-scheduling); storage-sensitive tuning remains a profiling task.
 
 ## E. Bound real filesystem scan memory and I/O
@@ -195,7 +195,7 @@ ONNX already uses configured intra-op threads, one inter-op thread, graph optimi
 - [ ] Measure idle, text-only, audio-only, combined-session, and post-unload resident memory. ([#36](https://github.com/43curious/wavesearch/issues/36))
 - [x] Separate text/audio session lifetimes: the provider opens the text session at load and the audio session on first audio inference, so a search-only provider (for example on a fully refined library) never holds the audio encoder. Both close together at unload.
 - [x] Release an idle audio session without load/unload churn: after any bounded or unbounded core refinement step, host-decoded publication, or terminal failure, `clap_provider.releaseAudioIfDrained` closes the lazy audio session once no embedding remains pending for the model in any folder or format (preserving the text session and prompt cache); the next audio inference reopens it.
-- [x] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering. Measured in [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md#batching-and-threads); the app keeps two refinement threads.
+- [x] Benchmark thread settings on representative machines; extra threads can compete with playback, scanning, and rendering. Measured in [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md#batching-and-threads); the app uses two threads per inference and up to four inferences at once.
 - [x] Evaluate accelerated execution providers only with latency, memory, numerical, and packaging tests—not as an assumed improvement. CoreML was evaluated in [CLAP inference experiments](history/CLAP_INFERENCE_EXPERIMENTS.md) and not adopted.
 
 ### SQLite memory and contention

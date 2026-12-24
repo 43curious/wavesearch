@@ -1,3 +1,8 @@
+/* open, mmap and O_CLOEXEC are hidden by -std=c11 on glibc. */
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "onnx_bridge.h"
 
 #include "onnxruntime/onnxruntime_c_api.h"
@@ -10,11 +15,6 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-typedef SRWLOCK WsRunMutex;
-static int ws_run_mutex_init(WsRunMutex *m) { InitializeSRWLock(m); return 0; }
-static void ws_run_mutex_destroy(WsRunMutex *m) { (void)m; }
-static void ws_run_mutex_lock(WsRunMutex *m) { AcquireSRWLockExclusive(m); }
-static void ws_run_mutex_unlock(WsRunMutex *m) { ReleaseSRWLockExclusive(m); }
 
 static wchar_t *ws_utf8_to_wide(const char *utf8) {
     int needed;
@@ -30,14 +30,50 @@ static wchar_t *ws_utf8_to_wide(const char *utf8) {
     }
     return wide;
 }
+
+/* Maps a file copy-on-write: changes stay in memory and never reach the file. */
+static unsigned char *map_private(const char *path, size_t *size) {
+    wchar_t *wide = ws_utf8_to_wide(path);
+    HANDLE file;
+    HANDLE mapping = NULL;
+    LARGE_INTEGER length;
+    void *view = NULL;
+    if (wide == NULL) return NULL;
+    file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileSizeEx(file, &length) && length.QuadPart > 0)
+        mapping = CreateFileMappingW(file, NULL, PAGE_WRITECOPY, 0, 0, NULL);
+    if (mapping != NULL) {
+        view = MapViewOfFile(mapping, FILE_MAP_COPY, 0, 0, 0);
+        CloseHandle(mapping);
+    }
+    CloseHandle(file);
+    *size = (size_t)length.QuadPart;
+    return (unsigned char *)view;
+}
+static void unmap_private(unsigned char *bytes, size_t size) { (void)size; (void)UnmapViewOfFile(bytes); }
 #elif defined(__APPLE__) || defined(__linux__)
 #include <dlfcn.h>
-#include <pthread.h>
-typedef pthread_mutex_t WsRunMutex;
-static int ws_run_mutex_init(WsRunMutex *m) { return pthread_mutex_init(m, NULL); }
-static void ws_run_mutex_destroy(WsRunMutex *m) { (void)pthread_mutex_destroy(m); }
-static void ws_run_mutex_lock(WsRunMutex *m) { (void)pthread_mutex_lock(m); }
-static void ws_run_mutex_unlock(WsRunMutex *m) { (void)pthread_mutex_unlock(m); }
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* Maps a file copy-on-write: changes stay in memory and never reach the file. */
+static unsigned char *map_private(const char *path, size_t *size) {
+    struct stat info;
+    void *bytes = MAP_FAILED;
+    int file = open(path, O_RDONLY | O_CLOEXEC);
+    if (file < 0) return NULL;
+    if (fstat(file, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0)
+        bytes = mmap(NULL, (size_t)info.st_size, PROT_READ | PROT_WRITE, MAP_PRIVATE, file, 0);
+    close(file);
+    if (bytes == MAP_FAILED) return NULL;
+    *size = (size_t)info.st_size;
+    return (unsigned char *)bytes;
+}
+static void unmap_private(unsigned char *bytes, size_t size) { (void)munmap(bytes, size); }
 #else
 #error "onnx_bridge currently supports macOS, Linux, and Windows dynamic loaders"
 #endif
@@ -69,8 +105,8 @@ struct WsOnnxSession {
     OrtMemoryInfo *cpu_memory;
     char *output_name;
     WsOnnxSessionKind kind;
-    WsRunMutex run_mutex;
-    int run_mutex_initialized;
+    /* The text model accepts fewer than WS_TEXT_TOKENS tokens. */
+    int any_text_length;
     WsSpinLock error_lock;
     char error[WS_ERROR_CAPACITY];
 };
@@ -431,6 +467,120 @@ static int validate_model_contract(WsOnnxSession *session) {
     return WS_ONNX_OK;
 }
 
+/* One protobuf field: `value` holds a varint, or `data`/`size` its bytes. */
+typedef struct WsField {
+    uint32_t number;
+    uint32_t wire;
+    unsigned char *data;
+    size_t size;
+    uint64_t value;
+} WsField;
+
+static int read_varint(unsigned char **cursor, const unsigned char *end, uint64_t *value) {
+    unsigned shift;
+    *value = 0;
+    for (shift = 0; shift < 64 && *cursor < end; shift += 7) {
+        const unsigned char byte = *(*cursor)++;
+        *value |= (uint64_t)(byte & 0x7f) << shift;
+        if (byte < 0x80) return 1;
+    }
+    return 0;
+}
+
+/* Reads the next field of a message, or returns 0 at its end or on bad data. */
+static int next_field(unsigned char **cursor, unsigned char *end, WsField *field) {
+    uint64_t key;
+    uint64_t size;
+    if (*cursor >= end || !read_varint(cursor, end, &key) || key >> 3 > UINT32_MAX) return 0;
+    field->number = (uint32_t)(key >> 3);
+    field->wire = (uint32_t)(key & 7);
+    field->value = 0;
+    field->data = *cursor;
+    if (field->wire == 0) {
+        if (!read_varint(cursor, end, &field->value)) return 0;
+        field->size = (size_t)(*cursor - field->data);
+        return 1;
+    }
+    if (field->wire == 2) {
+        if (!read_varint(cursor, end, &size)) return 0;
+    } else if (field->wire == 1) size = 8;
+    else if (field->wire == 5) size = 4;
+    else return 0;
+    if (size > (uint64_t)(end - *cursor)) return 0;
+    field->data = *cursor;
+    field->size = (size_t)size;
+    *cursor += size;
+    return 1;
+}
+
+/* Finds the first length-delimited field `number` of a message. */
+static int find_message(WsField *message, uint32_t number) {
+    unsigned char *cursor = message->data;
+    unsigned char *end = message->data + message->size;
+    while (next_field(&cursor, end, message))
+        if (message->number == number && message->wire == 2) return 1;
+    return 0;
+}
+
+/* The exported text model fixes its input length at 77 tokens although nothing
+ * in the graph depends on it, so short queries spend most of their time on
+ * padding. This turns the declared `dim_value: 77` of both inputs into an
+ * unknown field of the same size, which leaves that dimension open. Returns
+ * whether both were found; the bytes are otherwise untouched. */
+static int open_text_length(unsigned char *bytes, size_t size) {
+    unsigned char *lengths[2];
+    size_t found = 0;
+    WsField graph = {0, 2, bytes, size, 0};
+    unsigned char *cursor;
+    unsigned char *end;
+    WsField input;
+    if (!find_message(&graph, 7)) return 0; /* ModelProto.graph */
+    cursor = graph.data;
+    end = graph.data + graph.size;
+    while (next_field(&cursor, end, &input)) {
+        WsField shape = input;
+        WsField dimension;
+        unsigned char *dimensions;
+        unsigned char *dimensions_end;
+        size_t index = 0;
+        if (input.number != 11 || input.wire != 2) continue; /* GraphProto.input */
+        /* ValueInfoProto.type, TypeProto.tensor_type, Tensor.shape */
+        if (!find_message(&shape, 2) || !find_message(&shape, 1) || !find_message(&shape, 2)) return 0;
+        dimensions = shape.data;
+        dimensions_end = shape.data + shape.size;
+        while (next_field(&dimensions, dimensions_end, &dimension)) {
+            if (dimension.number != 1 || dimension.wire != 2 || index++ != 1) continue;
+            if (dimension.size != 2 || dimension.data[0] != 0x08 || dimension.data[1] != WS_TEXT_TOKENS || found == 2) return 0;
+            lengths[found++] = dimension.data;
+        }
+    }
+    if (found != 2) return 0;
+    for (found = 0; found < 2; ++found) {
+        lengths[found][0] = 0x78; /* Field 15, unused by TensorShapeProto.Dimension. */
+        lengths[found][1] = 0;
+    }
+    return 1;
+}
+
+/* Leaves the session unopened when the model is not laid out as expected; the
+ * caller then opens the file as it is. */
+static void open_any_length_text(WsOnnxSession *session, const OrtSessionOptions *options, const char *model_path) {
+    const OrtApi *api = session->runtime->api;
+    size_t size = 0;
+    unsigned char *bytes = map_private(model_path, &size);
+    OrtStatus *status;
+    if (bytes == NULL) return;
+    if (open_text_length(bytes, size)) {
+        status = api->CreateSessionFromArray(session->runtime->env, bytes, size, options, &session->session);
+        if (status != NULL) {
+            api->ReleaseStatus(status);
+            session->session = NULL;
+        }
+        session->any_text_length = session->session != NULL;
+    }
+    unmap_private(bytes, size);
+}
+
 int ws_onnx_session_open(WsOnnxRuntime *runtime, const char *model_path,
                          WsOnnxSessionKind kind, int intra_op_threads,
                          WsOnnxSession **out_session,
@@ -453,12 +603,6 @@ int ws_onnx_session_open(WsOnnxRuntime *runtime, const char *model_path,
         return WS_ONNX_OUT_OF_MEMORY;
     }
     lock_init(&session->error_lock);
-    if (ws_run_mutex_init(&session->run_mutex) != 0) {
-        copy_string(error, error_capacity, "failed to create ONNX session mutex");
-        free(session);
-        return WS_ONNX_OUT_OF_MEMORY;
-    }
-    session->run_mutex_initialized = 1;
     session->runtime = runtime;
     session->kind = kind;
     runtime_retain(runtime);
@@ -484,6 +628,8 @@ int ws_onnx_session_open(WsOnnxRuntime *runtime, const char *model_path,
         goto fail;
     }
     /* The CPU execution provider is ONNX Runtime's default provider. No platform EP is appended. */
+    if (kind == WS_ONNX_SESSION_TEXT) open_any_length_text(session, options, model_path);
+    if (session->session == NULL) {
 #if defined(_WIN32)
     {
         wchar_t *wide_model_path = ws_utf8_to_wide(model_path);
@@ -497,6 +643,7 @@ int ws_onnx_session_open(WsOnnxRuntime *runtime, const char *model_path,
 #else
     status = runtime->api->CreateSession(runtime->env, model_path, options, &session->session);
 #endif
+    }
     runtime->api->ReleaseSessionOptions(options);
     options = NULL;
     if (status != NULL) {
@@ -521,7 +668,6 @@ fail:
     if (session->cpu_memory != NULL) runtime->api->ReleaseMemoryInfo(session->cpu_memory);
     if (session->session != NULL) runtime->api->ReleaseSession(session->session);
     free(session->output_name);
-    if (session->run_mutex_initialized) ws_run_mutex_destroy(&session->run_mutex);
     runtime_release(runtime);
     free(session);
     return result;
@@ -537,7 +683,6 @@ void ws_onnx_session_close(WsOnnxSession **session_pointer) {
     if (session->cpu_memory != NULL) runtime->api->ReleaseMemoryInfo(session->cpu_memory);
     if (session->session != NULL) runtime->api->ReleaseSession(session->session);
     free(session->output_name);
-    if (session->run_mutex_initialized) ws_run_mutex_destroy(&session->run_mutex);
     free(session);
     runtime_release(runtime);
 }
@@ -636,7 +781,6 @@ int ws_onnx_run_audio(WsOnnxSession *session,
     if (session->kind != WS_ONNX_SESSION_AUDIO)
         return session_fail(session, WS_ONNX_WRONG_SESSION_KIND, "audio inference requires an audio session");
 
-    ws_run_mutex_lock(&session->run_mutex);
     api = session->runtime->api;
     status = api->CreateTensorWithDataAsOrtValue(session->cpu_memory, (void *)waveform,
                                                   waveform_count * sizeof(float), shape, 2,
@@ -650,7 +794,6 @@ int ws_onnx_run_audio(WsOnnxSession *session,
         api->ReleaseValue(input);
     }
     if (result == WS_ONNX_OK) session_set_error(session, "");
-    ws_run_mutex_unlock(&session->run_mutex);
     return result;
 }
 
@@ -659,7 +802,7 @@ int ws_onnx_run_text(WsOnnxSession *session,
                      const int64_t *attention_mask, size_t attention_mask_count,
                      float *embedding, size_t embedding_count) {
     const OrtApi *api;
-    const int64_t shape[2] = {1, WS_TEXT_TOKENS};
+    int64_t shape[2] = {1, WS_TEXT_TOKENS};
     const char *names[2] = {"input_ids", "attention_mask"};
     OrtValue *values[2] = {NULL, NULL};
     OrtStatus *status;
@@ -672,8 +815,15 @@ int ws_onnx_run_text(WsOnnxSession *session,
                session_fail(session, WS_ONNX_INVALID_ARGUMENT, "text inputs must be int64 [1,77] and output capacity 512");
     if (session->kind != WS_ONNX_SESSION_TEXT)
         return session_fail(session, WS_ONNX_WRONG_SESSION_KIND, "text inference requires a text session");
+    if (session->any_text_length) {
+        /* Eight-token steps keep vectors bit-identical to the padded input. */
+        size_t used = WS_TEXT_TOKENS;
+        while (used > 1 && attention_mask[used - 1] == 0) --used;
+        used = (used + 7) / 8 * 8;
+        if (used < WS_TEXT_TOKENS) shape[1] = (int64_t)used;
+        input_ids_count = attention_mask_count = (size_t)shape[1];
+    }
 
-    ws_run_mutex_lock(&session->run_mutex);
     api = session->runtime->api;
     status = api->CreateTensorWithDataAsOrtValue(session->cpu_memory, (void *)input_ids,
                                                   input_ids_count * sizeof(int64_t), shape, 2,
@@ -695,6 +845,5 @@ done:
     if (values[1] != NULL) api->ReleaseValue(values[1]);
     if (values[0] != NULL) api->ReleaseValue(values[0]);
     if (result == WS_ONNX_OK) session_set_error(session, "");
-    ws_run_mutex_unlock(&session->run_mutex);
     return result;
 }

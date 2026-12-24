@@ -11,6 +11,10 @@ suppresses common selectors. Persisted edges and deterministic connected
 components provide transitive family IDs; dirty components are rebuilt once at
 the end of an indexing operation rather than after every file batch.
 
+Verification counts votes through a per-query index of neighbor hashes and stops
+early once a reference cannot reach the weakest accepted alignment, so results are
+those of the full vote. Long candidate lists are compared on a few threads.
+
 Extraction streams bounded canonical PCM into the same v3 algorithm. Schema 14
 adds lossless grouped storage and explicit source strength. See
 [contracts, measurements, and compatibility](INDEXING_STORAGE_IDENTITIES.md).

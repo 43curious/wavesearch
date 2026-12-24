@@ -271,7 +271,7 @@ final class AppStore: ObservableObject {
             : ""
         let runtime = environment["WS_ORT_LIBRARY"] ?? defaultRuntime
         let configuredThreads = Int32(environment["WS_CLAP_THREADS"] ?? "")
-        let threads = max(1, configuredThreads ?? 1)
+        let threads = max(1, configuredThreads ?? 2)
         refinementCoordinator.start(
             configuration: .init(
                 runtimeLibraryPath: runtime,

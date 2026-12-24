@@ -52,6 +52,7 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, mode, "trigram-detail")) return trigramDetailBench(path, count);
     if (std.mem.eql(u8, mode, "fingerprint-file")) return fingerprintFileBench(io, path, count);
     if (std.mem.eql(u8, mode, "clap-windows")) return clapWindowsBench(io, path, count);
+    if (std.mem.eql(u8, mode, "acoustic-corpus")) return acousticCorpusBench(io, path, count);
     if (std.mem.eql(u8, mode, "metadata-scan")) return metadataScanBench(io, path, count);
     if (std.mem.eql(u8, mode, "scan")) return scanBench(io, path, count, workers);
     if (std.mem.eql(u8, mode, "stage")) return stageBench(io, path, count);
@@ -210,6 +211,89 @@ fn acousticBench(io: std.Io, count: usize) !void {
     }
     report("acoustic_candidates", &times);
     std.debug.print("peak_rss_bytes={d}\n", .{perf.peakRssBytes()});
+}
+
+/// Real fingerprints at library scale. The caller supplies PATH.audio, a folder
+/// of WAVs this mode only reads. Each catalog file is one clip mixed with
+/// another at its own offset, so files share landmarks the way takes and
+/// layered effects do; every tenth is a trimmed copy of the file before it.
+/// Reports publication (candidates, exact comparison, edges) as the catalog
+/// grows, find-similar latency, and a digest of every edge and ranking.
+fn acousticCorpusBench(io: std.Io, path: []const u8, count: usize) !void {
+    const acoustic = @import("acoustic.zig");
+    const directory = try std.fmt.allocPrint(allocator, "{s}.audio", .{path});
+    defer allocator.free(directory);
+    var names: std.ArrayList([]u8) = .empty;
+    var dir = try std.Io.Dir.cwd().openDir(io, directory, .{ .iterate = true });
+    defer dir.close(io);
+    var walker = dir.iterate();
+    while (try walker.next(io)) |entry| if (std.ascii.endsWithIgnoreCase(entry.name, ".wav")) {
+        try names.append(allocator, try std.fs.path.join(allocator, &.{ directory, entry.name }));
+    };
+    std.mem.sort([]u8, names.items, {}, struct {
+        fn less(_: void, a: []u8, b: []u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    const clips = try allocator.alloc([]f32, names.items.len);
+    if (clips.len < 2) return error.MissingAudio;
+    for (names.items, clips) |name, *clip| {
+        var reader = try @import("clap_audio.zig").CoreSharedDecoder.initFingerprint(allocator, io, name);
+        defer reader.deinit();
+        var samples: std.ArrayList(f32) = .empty;
+        var buffer: [4096]f32 = undefined;
+        while (true) {
+            const n = try reader.nextFingerprint(&buffer);
+            if (n == 0) break;
+            try samples.appendSlice(allocator, buffer[0..n]);
+        }
+        clip.* = try samples.toOwnedSlice(allocator);
+    }
+    try db.insertSyntheticBenchmarkFiles(count);
+    const algorithm = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
+    var digest = std.hash.Wyhash.init(0);
+    var extraction: u64 = 0;
+    var publication: u64 = 0;
+    var mixed: []f32 = &.{};
+    var published: usize = 0;
+    for (0..count) |row| {
+        const duplicate = row % 10 == 9;
+        const base = if (duplicate) row - 1 else row;
+        const a = clips[base % clips.len];
+        const b = clips[(base / clips.len * 7 + base + 1) % clips.len];
+        const shift = (base * 7919) % b.len;
+        const length = if (duplicate) a.len * 4 / 5 else a.len;
+        mixed = try allocator.realloc(mixed, length);
+        for (mixed, 0..) |*sample, i| sample.* = a[i] + 0.7 * b[(i + shift) % b.len];
+        var start = std.Io.Clock.awake.now(io);
+        const landmarks = fingerprint.fromSamples(allocator, mixed) catch |err| switch (err) {
+            error.InsufficientFingerprintDetail => continue,
+            else => return err,
+        };
+        defer allocator.free(landmarks);
+        extraction += elapsed(io, start);
+        start = std.Io.Clock.awake.now(io);
+        const id: i32 = @intCast(row + 1);
+        if (!try acoustic.publishLandmarks(allocator, algorithm, id, id, landmarks, null, .{ .generation = @import("cancellation.zig").currentGeneration() })) return error.AcousticRegression;
+        publication += elapsed(io, start);
+        published += 1;
+        if ((row + 1) % @max(1, count / 5) == 0) {
+            std.debug.print("files={d} extraction_ms_per_file={d:.3} publish_ms_per_file={d:.3}\n", .{ row + 1, perf.milliseconds(extraction) / @as(f64, @floatFromInt(published)), perf.milliseconds(publication) / @as(f64, @floatFromInt(published)) });
+            extraction = 0;
+            publication = 0;
+            published = 0;
+        }
+    }
+    try db.fingerprints.rebuildAcousticGroups(allocator, algorithm);
+    var times: [runs]u64 = undefined;
+    for (&times, 0..) |*time, i| {
+        const start = std.Io.Clock.awake.now(io);
+        const results = (try acoustic.searchByFileId(allocator, @intCast(1 + i * (count - 1) / runs), null, 100)) orelse continue;
+        time.* = elapsed(io, start);
+        for (results) |result| digest.update(std.mem.asBytes(&[_]i64{ result.candidate.file_id, result.fingerprint_score_ppm, result.fingerprint_votes, result.offset_frames, result.group_id }));
+    }
+    report("find_similar", &times);
+    std.debug.print("ranking_digest={x} peak_rss_bytes={d}\n", .{ digest.final(), perf.peakRssBytes() });
 }
 
 fn fingerprintBench(io: std.Io, seconds: usize) !void {

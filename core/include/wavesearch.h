@@ -427,6 +427,9 @@ int ws_search_by_example_id_v1(WSQueryRequest *request, int file_id, int folder_
 // No model or runtime is downloaded by the library.
 int  ws_clap_load(const char *runtime_library_path, const char *model_dir,
                   int intra_op_threads);
+// Files a background refinement step should pass as max_files below. One call
+// works on several files at once.
+#define WS_REFINEMENT_STEP_FILES 4
 void ws_clap_unload(void);
 
 // Obtain an epoch immediately before dispatching refinement work. If refinement

@@ -22,7 +22,7 @@ the rest on CPU.
 
 | Configuration | Session open | ms/window | Min / mean cosine to CPU |
 | --- | ---: | ---: | --- |
-| CPU, 2 threads (app default) | 0.2 s | 73 | — |
+| CPU, 2 threads | 0.2 s | 73 | — |
 | CoreML ALL, NeuralNetwork | 13.9 s | 141 | −0.031 / 0.619 |
 | CoreML CPU+Neural Engine, NeuralNetwork | 13.4 s | 111 | 0.112 / 0.833 |
 | CoreML CPU+GPU, NeuralNetwork | 12.0 s | 140 | 0.999999 / 1.000000 |
@@ -44,5 +44,37 @@ Milliseconds per window. Batched vectors are bit-identical to batch 1. Batching
 gains at most about 6%, within run-to-run variation, while multiplying input
 memory (1.9 MB per window) and coarsening cancellation, so it was not adopted.
 Intra-op threads matter more: 1 thread took 85 ms and 6 threads 41 ms per
-window with identical vectors. Raising the app's two refinement threads trades
-background throughput against foreground CPU and was left unchanged.
+window with identical vectors. At the time the macOS app used one thread and the
+Qt app two; neither was changed. The follow-up below supersedes this.
+
+## Concurrent files and priority (2026-12-24)
+
+ONNX Runtime 1.32.0 on the same host, measured through the Python API on a machine
+with other work running, so treat the figures as approximate. Every configuration
+produced identical vectors.
+
+| Priority | Threads × files at once | ms/window |
+| --- | --- | ---: |
+| Background | 1 × 1 (previous macOS app) | 337–541 |
+| Utility | 2 × 4 (current) | about 55 |
+| Normal | 2 × 1 | 66.6 |
+| Normal | 1 × 4 | 33.9 |
+| Normal | 2 × 4 | 28.6 |
+| Normal | 1 × 8 | 21.0 |
+
+Background priority used about as much CPU time per window as utility priority
+(about 200 ms); it only spread it over the slowest cores. Each additional file in
+flight adds about 30–50 MiB. Four files at two threads were chosen as the limit
+for work that runs behind the user's own applications.
+
+Indexing 250 ESC-50 clips and running 50 judged queries through the core at
+normal priority went from 22.8 s to 9.4 s (CPU 40.6 s to 38.9 s, peak RSS 1,264
+to 1,277 MB) with identical English and Spanish rankings.
+
+## Text input length (2026-12-24)
+
+The text model spent most of its time on padding: a query of up to eight tokens
+took 16 ms at the declared 77 tokens and about 4.3 ms at eight, with bit-identical
+vectors at every length tested. About a fifth of one audio inference is the
+spectrogram computed as convolutions inside the model; computing it natively would
+need a different model file and was not attempted.

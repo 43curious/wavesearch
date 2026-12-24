@@ -10,15 +10,21 @@ const host_audio = @import("host_audio.zig");
 const query_cancel = @import("query.zig");
 const sync = @import("sync.zig");
 const types = @import("types.zig");
+const workers = @import("workers.zig");
 
 const CANDIDATE_LIMIT: usize = 128;
 const EDGE_CANDIDATE_LIMIT: usize = 1024;
+/// Weakest alignment shown in find-similar results, and the stronger one
+/// stored as a duplicate edge (`fingerprint.Match.highConfidence`).
+const SEARCH_FLOOR = fingerprint.MatchFloor{ .aligned = 3, .score_ppm = 30_000 };
+const EDGE_FLOOR = fingerprint.MatchFloor{ .aligned = 6, .score_ppm = 120_000 };
 const RRF_SCALE: u64 = 1_000_000_000;
 const RRF_OFFSET: u64 = 60;
 /// Bounded maintenance rebuild interval so long refinement runs surface groups
 /// periodically without rebuilding on every file or empty folder turn.
 pub const MAINTENANCE_REBUILD_INTERVAL: u32 = 256;
 
+var publish_mutex: sync.Mutex = .{};
 var publications_since_rebuild = std.atomic.Value(u32).init(0);
 
 pub const IndexResult = struct { successful: usize = 0, failed: usize = 0 };
@@ -50,12 +56,9 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     var result = IndexResult{};
     var cursor: i32 = 0;
-    var groups_dirty = false;
-    var remaining = max_files;
-    const io = sync.blockingIo();
-    while (max_files == 0 or remaining > 0) {
+    while (max_files == 0 or result.successful + result.failed < max_files) {
         if (cancel.isCancelled()) return error.Cancelled;
-        const batch_size = if (max_files == 0) @as(usize, 16) else @min(remaining, 16);
+        const batch_size = if (max_files == 0) @as(usize, 16) else @min(max_files - result.successful - result.failed, 16);
         // With host decoding, compressed files wait for the host instead of
         // failing here; they stay pending, so groups rebuild after them.
         const formats: db.embeddings.PendingFormats = if (host_audio.enabled()) .built_in else .all;
@@ -63,118 +66,15 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         defer db.embeddings.freePendingSemanticFiles(allocator, files);
         if (files.len == 0) break;
         cursor = files[files.len - 1].id;
-        for (files) |file| {
-            if (cancel.isCancelled()) return error.Cancelled;
-            db.captureMoveIdentity(file.id, file.source_content_hash, cancel) catch |err| {
-                if (err == error.Cancelled) return err;
-                // A proof is optional for indexing; unreadable or legacy sources
-                // retain the established decode/failure path and cannot move-match.
-            };
-            // When CLAP is loaded and this file also awaits an embedding, share
-            // one file open and decode pass for both fingerprint and CLAP windows.
-            var provider_ref = clap_provider.acquire();
-            defer if (provider_ref) |*ref| ref.release();
-            const also_semantic = if (provider_ref) |ref|
-                (db.embeddings.isFilePendingForModel(ref.provider.model_id, file.id) catch false)
-            else
-                false;
-            if (also_semantic) {
-                const provider = provider_ref.?.provider;
-                defer clap_provider.releaseAudioIfDrained(provider);
-                var shared = clap_audio.CoreSharedDecoder.initFile(allocator, io, file.path, true, true) catch |err| {
-                    if (!isTerminalAudioError(err)) return err;
-                    try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
-                    result.failed += 1;
-                    if (max_files != 0) remaining -= 1;
-                    continue;
-                };
-                defer shared.deinit();
-                var fp_analyzer: ?fingerprint.Analyzer = if (shared.fingerprint_limit == null) fingerprint.Analyzer.init(allocator) else null;
-                defer if (fp_analyzer) |*a| a.deinit();
-                var fp_buf: [4096]f32 = undefined;
-                var decode_err: ?anyerror = null;
-                while (true) {
-                    if (cancel.isCancelled()) return error.Cancelled;
-                    const more = shared.step() catch |err| {
-                        decode_err = err;
-                        break;
-                    };
-                    if (fp_analyzer) |*a| {
-                        while (true) {
-                            const n = shared.stream.nextFingerprint(&fp_buf) catch |err| {
-                                decode_err = err;
-                                break;
-                            };
-                            if (n == 0) break;
-                            try a.push(fp_buf[0..n]);
-                        }
-                    }
-                    if (decode_err != null or !more) break;
-                }
-                if (decode_err) |err| {
-                    if (!isTerminalAudioError(err)) return err;
-                    try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
-                    result.failed += 1;
-                    if (max_files != 0) remaining -= 1;
-                    continue;
-                }
-                if (cancel.isCancelled()) return error.Cancelled;
-                if (fp_analyzer) |*a| {
-                    if (a.finish()) |landmarks| {
-                        defer allocator.free(landmarks);
-                        if (try publishLandmarks(allocator, algorithm_id, file.id, file.source_content_hash, landmarks, folder_id, cancel)) {
-                            groups_dirty = true;
-                            result.successful += 1;
-                            if (max_files != 0) remaining -= 1;
-                        }
-                    } else |err| {
-                        if (!isTerminalAudioError(err)) return err;
-                        try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
-                        result.failed += 1;
-                        if (max_files != 0) remaining -= 1;
-                    }
-                } else {
-                    try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(shared.fingerprint_limit.?));
-                    result.failed += 1;
-                    if (max_files != 0) remaining -= 1;
-                }
-                // Publish CLAP embedding from the already-rendered windows; an
-                // inference failure leaves the file pending for semantic retry.
-                if (!cancel.isCancelled()) {
-                    if (shared.stream.windowReader()) |w_val| {
-                        var windows = w_val;
-                        var embedding: [512]f32 = undefined;
-                        if (provider.embedAudioReader(&windows, cancel, &embedding)) {
-                            db.embeddings.upsertSemanticEmbeddingForModel(allocator, provider.model_id, file.id, file.source_content_hash, &embedding) catch |err| switch (err) {
-                                error.StaleContentHash, error.FileNotFound => {},
-                                else => return err,
-                            };
-                        } else |err| {
-                            if (err == error.Cancelled) return err;
-                        }
-                    } else |_| {}
-                }
-                continue;
-            }
-            const landmarks = fingerprint.fromFile(allocator, io, file.path) catch |err| {
-                if (!isTerminalAudioError(err)) return err;
-                try db.fingerprints.recordFingerprintFailure(algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
-                result.failed += 1;
-                if (max_files != 0) remaining -= 1;
-                continue;
-            };
-            defer allocator.free(landmarks);
-            if (cancel.isCancelled()) return error.Cancelled;
-            if (!try publishLandmarks(allocator, algorithm_id, file.id, file.source_content_hash, landmarks, folder_id, cancel)) continue;
-            groups_dirty = true;
-            result.successful += 1;
-            if (max_files != 0) remaining -= 1;
-        }
+        var batch = Batch{ .allocator = allocator, .algorithm_id = algorithm_id, .folder_id = folder_id, .cancel = cancel, .files = files };
+        try workers.forEach(workers.count(files.len), files.len, &batch, Batch.index);
+        result.successful += batch.successful.load(.acquire);
+        result.failed += batch.failed.load(.acquire);
     }
     // Bounded background calls leave dirty groups hidden until all catalog
     // queues drain or the bounded maintenance interval is reached.
     if (max_files == 0) {
-        if (groups_dirty or try db.fingerprints.acousticGroupsDirty(algorithm_id)) {
+        if (result.successful > 0 or try db.fingerprints.acousticGroupsDirty(algorithm_id)) {
             try db.fingerprints.rebuildAcousticGroups(allocator, algorithm_id);
             publications_since_rebuild.store(0, .release);
         }
@@ -182,19 +82,100 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
     return result;
 }
 
+const Batch = struct {
+    allocator: std.mem.Allocator,
+    algorithm_id: i64,
+    folder_id: ?i32,
+    cancel: cancellation.Token,
+    files: []const db.embeddings.PendingSemanticFile,
+    successful: std.atomic.Value(usize) = .init(0),
+    failed: std.atomic.Value(usize) = .init(0),
+
+    fn index(self: *Batch, position: usize) anyerror!void {
+        const file = self.files[position];
+        if (self.cancel.isCancelled()) return error.Cancelled;
+        db.captureMoveIdentity(file.id, file.source_content_hash, self.cancel) catch |err| {
+            if (err == error.Cancelled) return err;
+            // A proof is optional for indexing; unreadable or legacy sources
+            // retain the established decode/failure path and cannot move-match.
+        };
+        // When CLAP is loaded and this file also awaits an embedding, share
+        // one file open and decode pass for both fingerprint and CLAP windows.
+        var provider_ref = clap_provider.acquire();
+        defer if (provider_ref) |*ref| ref.release();
+        if (provider_ref) |ref| {
+            if (db.embeddings.isFilePendingForModel(ref.provider.model_id, file.id) catch false) return self.indexWithEmbedding(file, ref.provider);
+        }
+        const landmarks = fingerprint.fromFile(self.allocator, sync.blockingIo(), file.path) catch |err| return self.fail(file, err);
+        defer self.allocator.free(landmarks);
+        try self.publish(file, landmarks);
+    }
+
+    fn indexWithEmbedding(self: *Batch, file: db.embeddings.PendingSemanticFile, provider: *clap_provider.Provider) !void {
+        defer clap_provider.releaseAudioIfDrained(provider);
+        var shared = clap_audio.CoreSharedDecoder.initFile(self.allocator, sync.blockingIo(), file.path, true, true) catch |err| return self.fail(file, err);
+        defer shared.deinit();
+        var analyzer: ?fingerprint.Analyzer = if (shared.fingerprint_limit == null) fingerprint.Analyzer.init(self.allocator) else null;
+        defer if (analyzer) |*a| a.deinit();
+        var buffer: [4096]f32 = undefined;
+        while (true) {
+            if (self.cancel.isCancelled()) return error.Cancelled;
+            const more = shared.step() catch |err| return self.fail(file, err);
+            if (analyzer) |*a| while (true) {
+                const n = shared.stream.nextFingerprint(&buffer) catch |err| return self.fail(file, err);
+                if (n == 0) break;
+                try a.push(buffer[0..n]);
+            };
+            if (!more) break;
+        }
+        if (analyzer) |*a| {
+            if (a.finish()) |landmarks| {
+                defer self.allocator.free(landmarks);
+                try self.publish(file, landmarks);
+            } else |err| try self.fail(file, err);
+        } else try self.fail(file, shared.fingerprint_limit.?);
+        // Publish CLAP embedding from the already-rendered windows; an
+        // inference failure leaves the file pending for semantic retry.
+        if (self.cancel.isCancelled()) return;
+        var windows = shared.stream.windowReader() catch return;
+        var embedding: [512]f32 = undefined;
+        provider.embedAudioReader(&windows, self.cancel, &embedding) catch |err| return if (err == error.Cancelled) err else {};
+        db.embeddings.upsertSemanticEmbeddingForModel(self.allocator, provider.model_id, file.id, file.source_content_hash, &embedding) catch |err| switch (err) {
+            error.StaleContentHash, error.FileNotFound => {},
+            else => return err,
+        };
+    }
+
+    fn publish(self: *Batch, file: db.embeddings.PendingSemanticFile, landmarks: []const fingerprint.Landmark) !void {
+        if (self.cancel.isCancelled()) return error.Cancelled;
+        if (try publishLandmarks(self.allocator, self.algorithm_id, file.id, file.source_content_hash, landmarks, self.folder_id, self.cancel)) _ = self.successful.fetchAdd(1, .acq_rel);
+    }
+
+    /// Records defects of the audio itself. Anything else ends the call and
+    /// leaves the file pending for a retry.
+    fn fail(self: *Batch, file: db.embeddings.PendingSemanticFile, err: anyerror) !void {
+        if (!isTerminalAudioError(err)) return err;
+        try db.fingerprints.recordFingerprintFailure(self.algorithm_id, file.id, file.source_content_hash, "decode", @errorName(err));
+        _ = self.failed.fetchAdd(1, .acq_rel);
+    }
+};
+
 /// Publishes a file's landmarks with its verified duplicate edges. Returns
-/// false when the file changed or vanished, leaving it pending.
+/// false when the file changed or vanished, leaving it pending. Publications
+/// are serialized: two duplicates published at once would miss each other.
 pub fn publishLandmarks(allocator: std.mem.Allocator, algorithm_id: i64, file_id: i32, source_content_hash: i64, landmarks: []const fingerprint.Landmark, folder_id: ?i32, cancel: cancellation.Token) !bool {
     const blob = try fingerprint.serialize(allocator, landmarks);
     defer allocator.free(blob);
+    publish_mutex.lock();
+    defer publish_mutex.unlock();
     const selected = try fingerprint.selectors(allocator, landmarks);
     defer allocator.free(selected);
-    const scored = try scoreLandmarks(allocator, algorithm_id, landmarks, selected, folder_id, EDGE_CANDIDATE_LIMIT);
+    const scored = try scoreLandmarks(allocator, algorithm_id, landmarks, selected, folder_id, EDGE_CANDIDATE_LIMIT, EDGE_FLOOR);
     defer allocator.free(scored);
     var edges: std.ArrayList(db.fingerprints.AcousticEdge) = .empty;
     defer edges.deinit(allocator);
     for (scored) |item| {
-        if (item.id == file_id or item.match.aligned < 6 or item.match.score_ppm < 120_000) continue;
+        if (item.id == file_id) continue;
         try edges.append(allocator, .{
             .other_file_id = item.id,
             .score_ppm = item.match.score_ppm,
@@ -311,6 +292,49 @@ pub fn searchByFileId(allocator: std.mem.Allocator, file_id: i32, folder_id: ?i3
 
 const ScoredLandmark = struct { id: i32, source_hash: i64, match: fingerprint.Match };
 
+/// Candidates shared by a few threads, each taking the next batch.
+const Scoring = struct {
+    const BATCH = 8;
+
+    allocator: std.mem.Allocator,
+    algorithm_id: i64,
+    landmarks: []const fingerprint.Landmark,
+    ids: []const i32,
+    floor: fingerprint.MatchFloor,
+    request: ?*query_cancel.Request,
+    next: std.atomic.Value(usize) = .init(0),
+    mutex: sync.Mutex = .{},
+    scored: std.ArrayList(ScoredLandmark) = .empty,
+
+    fn work(self: *Scoring, _: usize) anyerror!void {
+        // Other threads observe the caller's request too.
+        const previous = query_cancel.current;
+        query_cancel.current = self.request;
+        defer query_cancel.current = previous;
+        var scratch = try fingerprint.CompareScratch.init(self.allocator, self.landmarks);
+        defer scratch.deinit();
+        while (true) {
+            const start = self.next.fetchAdd(BATCH, .acq_rel);
+            if (start >= self.ids.len) return;
+            const batch = try db.fingerprints.loadFingerprintBatch(self.allocator, self.algorithm_id, self.ids[start..@min(self.ids.len, start + BATCH)]);
+            defer {
+                for (batch) |stored| self.allocator.free(stored.landmarks);
+                self.allocator.free(batch);
+            }
+            for (batch) |stored| {
+                try query_cancel.check();
+                const reference = try fingerprint.deserialize(self.allocator, stored.landmarks);
+                defer self.allocator.free(reference);
+                const match = try scratch.compare(reference, self.floor);
+                if (match.aligned < self.floor.aligned or match.score_ppm < self.floor.score_ppm) continue;
+                self.mutex.lock();
+                defer self.mutex.unlock();
+                try self.scored.append(self.allocator, .{ .id = stored.file_id, .source_hash = stored.source_content_hash, .match = match });
+            }
+        }
+    }
+};
+
 fn scoreLandmarks(
     allocator: std.mem.Allocator,
     algorithm_id: i64,
@@ -318,31 +342,17 @@ fn scoreLandmarks(
     selected: []const u32,
     folder_id: ?i32,
     candidate_limit: usize,
+    floor: fingerprint.MatchFloor,
 ) ![]ScoredLandmark {
     const ids = try db.fingerprints.fingerprintCandidateIds(allocator, algorithm_id, selected, folder_id, candidate_limit);
     defer allocator.free(ids);
 
-    var scratch = try fingerprint.CompareScratch.init(allocator, landmarks);
-    defer scratch.deinit();
-    var scored: std.ArrayList(ScoredLandmark) = .empty;
-    errdefer scored.deinit(allocator);
-    var offset: usize = 0;
-    while (offset < ids.len) {
-        const end = @min(ids.len, offset + 8);
-        const batch = try db.fingerprints.loadFingerprintBatch(allocator, algorithm_id, ids[offset..end]);
-        defer {
-            for (batch) |stored| allocator.free(stored.landmarks);
-            allocator.free(batch);
-        }
-        offset = end;
-        for (batch) |stored| {
-            try query_cancel.check();
-            const reference = try fingerprint.deserialize(allocator, stored.landmarks);
-            defer allocator.free(reference);
-            const match = try scratch.compare(reference);
-            if (match.aligned >= 3 and match.score_ppm >= 30_000) try scored.append(allocator, .{ .id = stored.file_id, .source_hash = stored.source_content_hash, .match = match });
-        }
-    }
+    var scoring = Scoring{ .allocator = allocator, .algorithm_id = algorithm_id, .landmarks = landmarks, .ids = ids, .floor = floor, .request = query_cancel.current };
+    defer scoring.scored.deinit(allocator);
+    // A short candidate list is done before another thread would start.
+    const threads = workers.count(ids.len / 64 + 1);
+    try workers.forEach(threads, threads, &scoring, Scoring.work);
+    const scored = &scoring.scored;
     std.mem.sort(ScoredLandmark, scored.items, {}, struct {
         fn lessThan(_: void, a: ScoredLandmark, b: ScoredLandmark) bool {
             const ah = a.match.highConfidence();
@@ -361,7 +371,7 @@ pub fn searchLandmarks(allocator: std.mem.Allocator, landmarks: []const fingerpr
     const selected = try fingerprint.selectors(allocator, landmarks);
     defer allocator.free(selected);
     const candidate_limit = @min(EDGE_CANDIDATE_LIMIT, @max(limit * 8, @as(usize, 32)));
-    const scored = try scoreLandmarks(allocator, algorithm_id, landmarks, selected, folder_id, candidate_limit);
+    const scored = try scoreLandmarks(allocator, algorithm_id, landmarks, selected, folder_id, candidate_limit, SEARCH_FLOOR);
     defer allocator.free(scored);
     const count = @min(limit, scored.len);
     const ranked_ids = try allocator.alloc(i32, count);

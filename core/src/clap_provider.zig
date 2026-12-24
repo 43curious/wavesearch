@@ -11,6 +11,7 @@ const sync = @import("sync.zig");
 const vector_mod = @import("vector.zig");
 const query_cancel = @import("query.zig");
 const spanish_prompts = @import("spanish_prompts.zig");
+const workers = @import("workers.zig");
 
 pub const CACHE_CAPACITY: usize = 32;
 pub const INDEX_BATCH_SIZE: usize = 32;
@@ -104,8 +105,7 @@ pub const Provider = struct {
     tokenizer: tokenizer_mod.Tokenizer,
     model_id: i64,
     cache_mutex: sync.Mutex = .{},
-    // Serializes cache misses (ONNX text inference is already serialized in
-    // onnx_bridge.c) so concurrent identical misses share one inference.
+    // Serializes cache misses so concurrent identical misses share one inference.
     text_infer_mutex: sync.Mutex = .{},
     text_cache: TextCache = .{},
 
@@ -325,39 +325,53 @@ pub fn indexPendingExpected(allocator: std.mem.Allocator, folder_id: ?i32, max_f
         if (pending.len == 0) break;
         cursor = pending[pending.len - 1].id;
 
-        for (pending) |file| {
-            if (cancel.isCancelled()) return error.Cancelled;
-            result.attempted += 1;
-            if (!audio_formats.isCoreDecodedPath(file.path)) {
-                try db.embeddings.recordEmbeddingFailureForModel(provider.model_id, file.id, file.source_content_hash, "unsupported", "built-in semantic indexing supports WAV and uncompressed AIFF/AIFC");
-                result.failed += 1;
-                continue;
-            }
-            db.captureMoveIdentity(file.id, file.source_content_hash, cancel) catch |err| {
-                if (err == error.Cancelled) return err;
-            };
-            var embedding: [onnx.EMBEDDING_DIMENSION]f32 = undefined;
-            provider.embedAudioWithCancellation(file.path, cancel, &embedding) catch |err| {
-                // Only deterministic file/codec defects are terminal. Runtime,
-                // memory, I/O, and model failures remain pending and abort this
-                // pass so a later call can retry them.
-                if (!clap_audio.isTerminalDecodeError(err)) return err;
-                try db.embeddings.recordEmbeddingFailureForModel(provider.model_id, file.id, file.source_content_hash, "decode", @errorName(err));
-                result.failed += 1;
-                continue;
-            };
-            if (cancel.isCancelled()) return error.Cancelled;
-            db.embeddings.upsertSemanticEmbeddingForModel(allocator, provider.model_id, file.id, file.source_content_hash, &embedding) catch |err| {
-                // A stale row is an indexing race, not a permanent audio
-                // failure. Leave it pending under its new content hash.
-                if (err == error.StaleContentHash or err == error.FileNotFound) continue;
-                return err;
-            };
-            result.successful += 1;
-        }
+        var batch = Batch{ .allocator = allocator, .provider = provider, .cancel = cancel, .files = pending };
+        try workers.forEach(workers.count(pending.len), pending.len, &batch, Batch.index);
+        result.attempted += pending.len;
+        result.successful += batch.successful.load(.acquire);
+        result.failed += batch.failed.load(.acquire);
     }
     return result;
 }
+
+const Batch = struct {
+    allocator: std.mem.Allocator,
+    provider: *Provider,
+    cancel: cancellation.Token,
+    files: []const db.embeddings.PendingSemanticFile,
+    successful: std.atomic.Value(usize) = .init(0),
+    failed: std.atomic.Value(usize) = .init(0),
+
+    fn index(self: *Batch, position: usize) anyerror!void {
+        const file = self.files[position];
+        if (self.cancel.isCancelled()) return error.Cancelled;
+        if (!audio_formats.isCoreDecodedPath(file.path)) return self.fail(file, "unsupported", "built-in semantic indexing supports WAV and uncompressed AIFF/AIFC");
+        db.captureMoveIdentity(file.id, file.source_content_hash, self.cancel) catch |err| {
+            if (err == error.Cancelled) return err;
+        };
+        var embedding: [onnx.EMBEDDING_DIMENSION]f32 = undefined;
+        self.provider.embedAudioWithCancellation(file.path, self.cancel, &embedding) catch |err| {
+            // Only deterministic file/codec defects are terminal. Runtime,
+            // memory, I/O, and model failures remain pending and abort this
+            // pass so a later call can retry them.
+            if (!clap_audio.isTerminalDecodeError(err)) return err;
+            return self.fail(file, "decode", @errorName(err));
+        };
+        if (self.cancel.isCancelled()) return error.Cancelled;
+        db.embeddings.upsertSemanticEmbeddingForModel(self.allocator, self.provider.model_id, file.id, file.source_content_hash, &embedding) catch |err| {
+            // A stale row is an indexing race, not a permanent audio
+            // failure. Leave it pending under its new content hash.
+            if (err == error.StaleContentHash or err == error.FileNotFound) return;
+            return err;
+        };
+        _ = self.successful.fetchAdd(1, .acq_rel);
+    }
+
+    fn fail(self: *Batch, file: db.embeddings.PendingSemanticFile, code: []const u8, detail: []const u8) !void {
+        try db.embeddings.recordEmbeddingFailureForModel(self.provider.model_id, file.id, file.source_content_hash, code, detail);
+        _ = self.failed.fetchAdd(1, .acq_rel);
+    }
+};
 
 test "TextCache normalizes case/whitespace and evicts least-recently-used entries" {
     const allocator = std.testing.allocator;

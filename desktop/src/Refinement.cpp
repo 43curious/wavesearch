@@ -255,7 +255,8 @@ bool Refinement::pendingStep(uint32_t queue, uint64_t generation)
     const int folder = nextFolder(queue);
     if (folder < 0) return false;
     const bool acoustic = queue == WS_REFINEMENT_QUEUE_ACOUSTIC;
-    const int completed = acoustic ? ws_acoustic_index_pending_v2(folder, 1, generation) : ws_clap_index_pending_v2(folder, 1, generation);
+    const int completed = acoustic ? ws_acoustic_index_pending_v2(folder, WS_REFINEMENT_STEP_FILES, generation)
+                                   : ws_clap_index_pending_v2(folder, WS_REFINEMENT_STEP_FILES, generation);
     bool progressed = completed > 0;
     if (completed == 0) progressed = hostAudioStep(folder, generation) == HostStep::Resolved;
     if (interrupted_) return false;

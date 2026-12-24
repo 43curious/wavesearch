@@ -463,7 +463,9 @@ final class BackgroundRefinementCoordinator {
     ) async -> Int64 {
         guard !Task.isCancelled, let folderID = schedule.nextFolder(for: queue, from: folderIDs) else { return 0 }
         let expectedGeneration = ws_refinement_generation()
-        let outcome = await Task.detached(priority: .background) { () -> (Int32, Int64?, String?) in
+        // Background priority would confine inference to the slowest cores for
+        // the same total CPU time; the policy already yields to foreground use.
+        let outcome = await Task.detached(priority: .utility) { () -> (Int32, Int64?, String?) in
             let (coreResult, pending) = stepCore(folderID, expectedGeneration)
             return (coreResult, pending, coreResult < 0 ? ifBackendError() : nil)
         }.value
@@ -484,8 +486,10 @@ final class BackgroundRefinementCoordinator {
                 schedule.deferQueue(queue, forSeconds: 30)
             }
         }
-        // One-file calls can also resolve a terminal failure without a ready result.
-        return outcome.0 >= 0 ? min(1, max(Int64(outcome.0), pendingBefore - (outcome.1 ?? pendingBefore))) : 0
+        // Calls can also resolve a terminal failure without a ready result.
+        return outcome.0 >= 0
+            ? min(Int64(WS_REFINEMENT_STEP_FILES), max(Int64(outcome.0), pendingBefore - (outcome.1 ?? pendingBefore)))
+            : 0
     }
 
     private func runAcousticStep(folderIDs: [Int32], pendingBefore: Int64) async -> Int64 {
@@ -495,7 +499,7 @@ final class BackgroundRefinementCoordinator {
             pendingBefore: pendingBefore,
             failureMessage: String(localized: "Acoustic refinement failed"),
             stepCore: { folderID, expectedGeneration in
-                var result = ws_acoustic_index_pending_v2(folderID, 1, expectedGeneration)
+                var result = ws_acoustic_index_pending_v2(folderID, WS_REFINEMENT_STEP_FILES, expectedGeneration)
                 if result == 0 { result = Self.hostAudioStep(folderID: folderID, expectedGeneration: expectedGeneration) }
                 var status = WSAcousticStatus()
                 status.struct_size = UInt32(MemoryLayout<WSAcousticStatus>.size)
@@ -520,7 +524,7 @@ final class BackgroundRefinementCoordinator {
             pendingBefore: pendingBefore,
             failureMessage: String(localized: "Semantic refinement failed"),
             stepCore: { folderID, expectedGeneration in
-                var result = ws_clap_index_pending_v2(folderID, 1, expectedGeneration)
+                var result = ws_clap_index_pending_v2(folderID, WS_REFINEMENT_STEP_FILES, expectedGeneration)
                 if result == 0 { result = Self.hostAudioStep(folderID: folderID, expectedGeneration: expectedGeneration) }
                 var status = WSSemanticStatus()
                 status.struct_size = UInt32(MemoryLayout<WSSemanticStatus>.size)

@@ -303,7 +303,7 @@
 "Search failed" = "Search failed";
 "Search filenames and metadata, or enter a duration filter" = "Search filenames and metadata, or enter a duration filter";
 "Search is ready · background work will resume when policy allows" = "Search is ready · background work will resume when policy allows";
-"Search is ready · processing one %@ item at a time" = "Search is ready · processing one %@ item at a time";
+"Search is ready · processing %@ items" = "Search is ready · processing %@ items";
 "Search ready" = "Search ready";
 "Search results" = "Search results";
 "Search sounds" = "Search sounds";

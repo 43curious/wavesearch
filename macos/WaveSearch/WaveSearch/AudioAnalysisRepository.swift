@@ -41,7 +41,7 @@ actor AudioAnalysisRepository {
             file: file,
             signature: signature,
             purpose: .backgroundUniversal,
-            priority: .background
+            priority: .utility
         )
         try Task.checkCancellation()
         try await persist(exact, fileID: file.id)

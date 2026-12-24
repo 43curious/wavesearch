@@ -252,7 +252,7 @@ nonisolated struct RefinementSnapshot: Sendable, Equatable {
         }
         if let blocker { return blocker.message }
         if let activeQueue {
-            return String(localized: "Search is ready · processing one \(activeQueue.title) item at a time")
+            return String(localized: "Search is ready · processing \(activeQueue.title) items")
         }
         if hasPendingWork {
             return String(localized: "Search is ready · background work will resume when policy allows")

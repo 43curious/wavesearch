@@ -32,7 +32,7 @@ publication. Restarting the operation resumes safely from the previous live
 snapshot; semantic and acoustic derived indexes independently resume from their
 persisted pending rows. The macOS app uses `WS_INDEX_FAST`, refreshes lexical
 results immediately after publication, then refines acoustic and semantic work
-in bounded one-file steps on a single background worker, subject to the modes
+in bounded steps of up to four files, one step at a time, subject to the modes
 below. Schema 13 reads [durable pending indexes](REFINEMENT_QUEUES.md)
 so new calls and reopen avoid rescanning completed files. The worker yields
 while interactive search is active and pauses under serious thermal pressure. Accuracy algorithms
@@ -183,9 +183,10 @@ The mode never gates selected-file waveform or loudness analysis.
   rows remain intact. CLAP is unloaded to release model memory.
 - **Balanced** waits for 30 seconds of system-wide keyboard/mouse idle time and
   AC power. It interleaves universal waveform, acoustic, and semantic work in
-  2:1:1 turns, skipping unavailable or parked queues. Files are analyzed serially.
+  2:1:1 turns, skipping unavailable or parked queues. Acoustic and semantic
+  steps analyze up to four files at once.
 - **Complete** drains every currently available queue with the same bounded
-  one-file steps without requiring idle time or AC power.
+  steps without requiring idle time or AC power.
 
 The portable `ws_refinement_schedule_*` scheduler selects admitted queue turns;
 native hosts supply readiness and own OS admission/backoff. Each continuously

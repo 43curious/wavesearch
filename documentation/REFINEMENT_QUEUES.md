@@ -4,8 +4,9 @@ Schema 13 stores unfinished work in `pending_embeddings` and
 `pending_fingerprints`. Each row identifies a file, its folder, and a registered
 semantic model or fingerprint algorithm revision. A bounded call reads these
 indexes directly instead of scanning completed catalog rows. Existing C APIs
-retain their caller-selected batch sizes; the macOS coordinator uses one-file
-steps so that queue selection and foreground admission happen between files.
+retain their caller-selected batch sizes; the desktop hosts use steps of
+`WS_REFINEMENT_STEP_FILES` (four) files, so that queue selection and foreground
+admission happen between small groups of files.
 
 ## Fair background scheduling
 
@@ -21,15 +22,23 @@ The macOS host keeps separate folder cursors for acoustic and semantic work.
 One shared cursor with alternating queues could otherwise send acoustic work
 only to one of two folders and semantic work only to the other. Missing-drive
 backoff, optional model availability, and Fast only/Balanced/Complete admission
-continue to determine readiness. One file runs at a time; the existing policy
-watchdog requests cancellation and stop waits for actual work to finish.
+continue to determine readiness. One step runs at a time. Within an acoustic or
+semantic step the core analyzes up to four files at once, on at most half of the
+CPU's threads (`core/src/workers.zig`), and joins them before returning, so the
+existing policy watchdog still cancels a step and stop still waits for all of its
+work. Waveform backfill and host-decoded files stay one at a time.
+
+macOS runs these steps at utility rather than background priority. Background
+priority confined inference to the slowest cores for about the same CPU time per
+file; see [the measurements](history/CLAP_INFERENCE_EXPERIMENTS.md#concurrent-files-and-priority-2026-12-24).
+Fingerprint publications are serialized: two duplicates published at the same
+time would each miss the other.
 
 This is fairness by completed step, not equal CPU time or a wall-clock deadline.
 Long source reads, fingerprint neighbor verification, group rebuilding, and
-native inference can still delay the next turn. One-file steps also amortize
-status/discovery calls less than 16-file batches; the change establishes early
-queue progress rather than a throughput or power improvement. The host does not increase
-concurrency or thread counts by guessing the storage type. Decode sharing,
+native inference can still delay the next turn. Four-file steps amortize
+status/discovery calls less than 16-file batches. Neither the host nor the core
+adjusts concurrency by guessing the storage type. Decode sharing,
 storage-specific tuning, session lifetime/threading, and quantized model packs
 remain experiments requiring independent profiling and opt-in model acceptance.
 
@@ -44,7 +53,7 @@ idle wakeups, or warm/cold/removable/network-storage throughput and p95 latency.
 ## Native processing estimates
 
 The macOS indexing popover estimates each queue independently from a bounded
-window of its last 20 completed one-file steps. Three samples are required
+window of its last 20 completed steps, divided by the files in each. Three samples are required
 before showing throughput and approximate remaining active processing time.
 Samples use monotonic elapsed time around actual work, including decode,
 storage, inference and publication. Successful files and published terminal
@@ -64,7 +73,7 @@ fairness and work admission remain unchanged.
 
 `scripts/test-refinement-policy.sh` checks warm-up, bounded adaptation, queue
 isolation, changing pending counts, suspended display and session reset. The
-lifecycle check exercises real one-file work, playback interruption and drain.
+lifecycle check exercises one real bounded step, playback interruption and drain.
 These checks do not calibrate estimates against representative long recordings,
 slow drives or real CLAP inference.
 

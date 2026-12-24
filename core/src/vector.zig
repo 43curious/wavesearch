@@ -189,24 +189,60 @@ pub fn quantize(allocator: std.mem.Allocator, values: []const f32) ![]u8 {
     return bytes;
 }
 
-pub fn quantizedDot(query: []const f32, bytes: []const u8) !f32 {
-    if (query.len == 0 or query.len > MAX_DIMENSION or bytes.len != query.len + 8) return error.InvalidQuantizedVector;
-    const scale: f32 = @bitCast(std.mem.readInt(u32, bytes[0..4], .little));
-    if (!std.math.isFinite(scale) or scale <= 0 or scale > 1.001 / 127.0) return error.InvalidQuantizedVector;
-    var accum: Vec = @splat(0);
-    var i: usize = 0;
-    const encoded = bytes[8..];
-    while (i + LANES <= query.len) : (i += LANES) {
-        const encoded_lanes: @Vector(LANES, u8) = encoded[i..][0..LANES].*;
-        const signed: @Vector(LANES, i8) = @bitCast(encoded_lanes);
-        const decoded: Vec = @floatFromInt(signed);
-        const q: Vec = query[i..][0..LANES].*;
-        accum += q * decoded;
+/// A query rounded to 16-bit integers for scoring SQ8 codes: integer sums are
+/// several times faster than converting every code to floating point.
+pub const ScanQuery = struct {
+    const SUMS = 8;
+
+    values: []i16,
+    inverse_scale: f64,
+    /// Largest effect of the rounding on the score of any unit vector.
+    rounding_error: f32,
+
+    pub fn init(allocator: std.mem.Allocator, query: []const f32) !ScanQuery {
+        try validateNormalized(query);
+        var peak: f32 = 0;
+        for (query) |value| peak = @max(peak, @abs(value));
+        // Each of the 2 * SUMS integer sums must fit 32 bits.
+        const terms = query.len / (2 * SUMS) + 1;
+        const limit: f64 = @floatFromInt(@min(std.math.maxInt(i16), std.math.maxInt(i32) / (127 * terms)));
+        const scale = limit / @as(f64, peak);
+        const values = try allocator.alloc(i16, query.len);
+        var error_squared: f64 = 0;
+        for (query, values) |value, *rounded| {
+            rounded.* = @intFromFloat(@max(-limit, @min(limit, @round(value * scale))));
+            const delta = value - @as(f64, @floatFromInt(rounded.*)) / scale;
+            error_squared += delta * delta;
+        }
+        return .{ .values = values, .inverse_scale = 1 / scale, .rounding_error = @floatCast(@sqrt(error_squared) * 1.0001 + 1e-9) };
     }
-    var score = @reduce(.Add, accum);
-    while (i < query.len) : (i += 1) score += query[i] * @as(f32, @floatFromInt(@as(i8, @bitCast(encoded[i]))));
-    return score * scale;
-}
+
+    pub fn deinit(self: *ScanQuery, allocator: std.mem.Allocator) void {
+        allocator.free(self.values);
+        self.* = undefined;
+    }
+
+    pub fn dot(self: *const ScanQuery, bytes: []const u8) !f32 {
+        const query = self.values;
+        if (query.len == 0 or query.len > MAX_DIMENSION or bytes.len != query.len + 8) return error.InvalidQuantizedVector;
+        const inverse_norm: f32 = @bitCast(std.mem.readInt(u32, bytes[0..4], .little));
+        if (!std.math.isFinite(inverse_norm) or inverse_norm <= 0 or inverse_norm > 1.001 / 127.0) return error.InvalidQuantizedVector;
+        const encoded = bytes[8..];
+        const Half = @Vector(SUMS, i32);
+        var low: Half = @splat(0);
+        var high: Half = @splat(0);
+        var i: usize = 0;
+        while (i + 2 * SUMS <= query.len) : (i += 2 * SUMS) {
+            const codes: @Vector(2 * SUMS, i8) = @bitCast(encoded[i..][0 .. 2 * SUMS].*);
+            const wide: [2 * SUMS]i16 = @as(@Vector(2 * SUMS, i16), codes);
+            low +%= @as(Half, @as(@Vector(SUMS, i16), wide[0..SUMS].*)) *% @as(Half, @as(@Vector(SUMS, i16), query[i..][0..SUMS].*));
+            high +%= @as(Half, @as(@Vector(SUMS, i16), wide[SUMS..].*)) *% @as(Half, @as(@Vector(SUMS, i16), query[i + SUMS ..][0..SUMS].*));
+        }
+        var sum: i64 = @reduce(.Add, @as(@Vector(SUMS, i64), low)) + @reduce(.Add, @as(@Vector(SUMS, i64), high));
+        while (i < query.len) : (i += 1) sum += @as(i64, query[i]) * @as(i8, @bitCast(encoded[i]));
+        return @floatCast(@as(f64, @floatFromInt(sum)) * self.inverse_scale * inverse_norm);
+    }
+};
 
 pub fn quantizedError(bytes: []const u8) !f32 {
     if (bytes.len < 8) return error.InvalidQuantizedVector;
@@ -217,7 +253,8 @@ pub fn quantizedError(bytes: []const u8) !f32 {
 }
 
 pub fn dotRoundingMargin(dimension: usize) f32 {
-    // Cover rounding in BOTH eight-lane reductions, including scalar tails.
+    // Covers the eight-lane reduction in `dot`, including its scalar tail, and
+    // the final conversion in `ScanQuery.dot`, whose sums are exact.
     return @as(f32, @floatFromInt(dimension / LANES + LANES + 4)) * std.math.floatEps(f32) * 4;
 }
 
@@ -227,11 +264,13 @@ test "SQ8 encoding validates inputs and approximates cosine including scalar tai
     const bytes = try quantize(std.testing.allocator, &values);
     defer std.testing.allocator.free(bytes);
     try std.testing.expectEqual(values.len + 8, bytes.len);
-    try std.testing.expectApproxEqAbs(try dot(&values, &values), try quantizedDot(&values, bytes), 0.01);
-    try std.testing.expect(@abs(try dot(&values, &values) - try quantizedDot(&values, bytes)) <= try quantizedError(bytes) + dotRoundingMargin(values.len));
-    try std.testing.expectError(error.InvalidQuantizedVector, quantizedDot(&values, bytes[1..]));
+    var scan = try ScanQuery.init(std.testing.allocator, &values);
+    defer scan.deinit(std.testing.allocator);
+    try std.testing.expectApproxEqAbs(try dot(&values, &values), try scan.dot(bytes), 0.01);
+    try std.testing.expect(@abs(try dot(&values, &values) - try scan.dot(bytes)) <= try quantizedError(bytes) + scan.rounding_error + dotRoundingMargin(values.len));
+    try std.testing.expectError(error.InvalidQuantizedVector, scan.dot(bytes[1..]));
     @memset(bytes[0..4], 0);
-    try std.testing.expectError(error.InvalidQuantizedVector, quantizedDot(&values, bytes));
+    try std.testing.expectError(error.InvalidQuantizedVector, scan.dot(bytes));
     try std.testing.expectError(error.VectorNotNormalized, quantize(std.testing.allocator, &.{2}));
 }
 
@@ -251,8 +290,10 @@ test "SQ8 pruning bound covers dot error at small, SIMD-tail, CLAP and maximum d
             try normalize(values);
             const bytes = try quantize(std.testing.allocator, values);
             defer std.testing.allocator.free(bytes);
-            const delta = @abs(try dot(query, values) - try quantizedDot(query, bytes));
-            try std.testing.expect(delta <= try quantizedError(bytes) + dotRoundingMargin(dimension));
+            var scan = try ScanQuery.init(std.testing.allocator, query);
+            defer scan.deinit(std.testing.allocator);
+            const delta = @abs(try dot(query, values) - try scan.dot(bytes));
+            try std.testing.expect(delta <= try quantizedError(bytes) + scan.rounding_error + dotRoundingMargin(dimension));
         }
     }
 }
@@ -333,6 +374,21 @@ test "normalized float32 serialization is little endian and validated" {
     const non_finite = [_]u8{ 0, 0, 128, 127, 0, 0, 0, 0 };
     var invalid_out: [2]f32 = undefined;
     try std.testing.expectError(error.NonFiniteVector, decodeNormalizedInto(&non_finite, &invalid_out));
+}
+
+test "integer scan sums cannot overflow at the extremes" {
+    const allocator = std.testing.allocator;
+    for ([_]usize{ 512, MAX_DIMENSION }) |dimension| {
+        const flat = try allocator.alloc(f32, dimension);
+        defer allocator.free(flat);
+        @memset(flat, 1);
+        try normalize(flat);
+        const bytes = try quantize(allocator, flat);
+        defer allocator.free(bytes);
+        var scan = try ScanQuery.init(allocator, flat);
+        defer scan.deinit(allocator);
+        try std.testing.expectApproxEqAbs(@as(f32, 1), try scan.dot(bytes), 1e-3);
+    }
 }
 
 test "exact top K filters and uses stable file ID ties" {
