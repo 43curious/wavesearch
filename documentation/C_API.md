@@ -87,6 +87,8 @@ host-rendered PCM as a WAV with its source's metadata. `ws_metadata_read_v1`,
 `ws_metadata_ucs_name_v1`, `ws_metadata_edit_v1` and `ws_ucs_categories_v1`
 (`WS_CAP_METADATA_EDIT`) edit the metadata of WAV files; see
 [metadata editing](AUDIO_METADATA.md#editing-metadata).
+`ws_shared_tags_sync_v1` (`WS_CAP_SHARED_TAGS`) merges tags through a library's
+folder; see [shared tags](PORTABLE_SELECTS.md#shared-tags).
 
 ### Changes in ABI 2
 

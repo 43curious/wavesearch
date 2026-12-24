@@ -398,6 +398,14 @@ std::optional<std::string> Engine::ucsName(const std::string& path, const std::s
     return takeText(ws_metadata_ucs_name_v1(path.c_str(), json.c_str()), nullptr, "");
 }
 
+std::optional<uint32_t> Engine::syncSharedTags(int folderId, const std::string& path, std::string* errorOut) {
+    WSSharedTagsReport report{};
+    report.struct_size = sizeof(report);
+    if (ws_shared_tags_sync_v1(folderId, path.c_str(), &report) == 0) return report.received;
+    assignError(errorOut, "Failed to share tags");
+    return std::nullopt;
+}
+
 bool Engine::editMetadata(int fileId, const std::string& json, bool renameToUcs, std::string* errorOut) {
     if (ws_metadata_edit_v1(fileId, json.c_str(), renameToUcs ? 1 : 0) == 0) return true;
     assignError(errorOut, "Failed to edit metadata");

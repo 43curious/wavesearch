@@ -390,6 +390,7 @@
 "Set in / out point at the playhead" = "Set in / out point at the playhead";
 "Set in point" = "Set in point";
 "Set out point" = "Set out point";
+"Share Tags with Your Team" = "Share Tags with Your Team";
 "Show" = "Show";
 "Show %@ in Finder" = "Show %@ in Finder";
 "Show / hide sidebar" = "Show / hide sidebar";
@@ -409,6 +410,7 @@
 "Similar to %@ · %@" = "Similar to %@ · %@";
 "Skipped in %@" = "Skipped in %@";
 "Some files could not be read. Show them." = "Some files could not be read. Show them.";
+"Someone shares tags in %@ from a newer WaveSearch. Update to keep receiving them." = "Someone shares tags in %@ from a newer WaveSearch. Update to keep receiving them.";
 "Sorts the results" = "Sorts the results";
 "Source" = "Source";
 "Space" = "Space";
@@ -431,6 +433,7 @@
 "The preview plays at its original rate and pitch" = "The preview plays at its original rate and pitch";
 "The selected library folder is unavailable." = "The selected library folder is unavailable.";
 "The source changed while it was being decoded. Try again." = "The source changed while it was being decoded. Try again.";
+"The tags in %@ are not shared: %@" = "The tags in %@ are not shared: %@";
 "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable." = "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable.";
 "This JSON uses an unsupported WaveSearch selects version." = "This JSON uses an unsupported WaveSearch selects version.";
 "This audio format is unavailable or has no readable audio." = "This audio format is unavailable or has no readable audio.";
@@ -476,6 +479,7 @@
 "Waiting for the metadata scan to finish" = "Waiting for the metadata scan to finish";
 "WaveSearch" = "WaveSearch";
 "WaveSearch can only write metadata into standard WAV files." = "WaveSearch can only write metadata into standard WAV files.";
+"WaveSearch cannot write in %@, so its tags are not shared." = "WaveSearch cannot write in %@, so its tags are not shared.";
 "Waveform" = "Waveform";
 "Waveform cache deleted. Waveforms regenerate when previewed or during background refinement. Freed database space will be reused." = "Waveform cache deleted. Waveforms regenerate when previewed or during background refinement. Freed database space will be reused.";
 "Waveform cache is included in the index size. Detailed cache limit: %@." = "Waveform cache is included in the index size. Detailed cache limit: %@.";

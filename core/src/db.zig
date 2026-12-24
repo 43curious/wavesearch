@@ -31,7 +31,7 @@ pub const applyFolderIndex = index_stage.applyFolderIndex;
 pub const applyFolderIndexCancellable = index_stage.applyFolderIndexCancellable;
 pub extern fn ws_sqlite_transient() c.sqlite3_destructor_type;
 
-pub const SCHEMA_VERSION: i32 = 22;
+pub const SCHEMA_VERSION: i32 = 23;
 pub const Testing = if (builtin.is_test) struct {} else struct {};
 const file_identity = @import("file_identity.zig");
 const selects = @import("selects.zig");
@@ -863,6 +863,7 @@ pub fn removeFolder(folder_id: i32) !void {
     defer _ = c.sqlite3_finalize(stmt);
     try bindInt(stmt, 1, folder_id);
     if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.DeleteFailed;
+    try @import("shared_tags.zig").forgetLocked(folder_id);
     // files_ad maintains both FTS tables; foreign-key cascades remove semantic
     // vectors and terminal failures in the same transaction.
     try execLocked("COMMIT;");

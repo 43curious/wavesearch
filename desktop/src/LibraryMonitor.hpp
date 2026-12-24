@@ -20,6 +20,7 @@ struct LibraryEntry {
     QString path;
     QString volume; // Mount point when added; empty for older settings.
     int fileCount = 0;
+    bool sharesTags = false; // Through the folder itself.
 };
 
 /// Whether one folder is, or contains, the other.

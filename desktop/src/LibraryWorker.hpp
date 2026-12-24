@@ -51,6 +51,7 @@ public:
     void editTag(const std::vector<int>& fileIds, const QString& tag, bool enabled);
     void editCollection(const std::vector<int>& fileIds, const SavedCollection& collection, bool enabled);
     void renameSelects(uint32_t kind, const QString& from, const QString& to);
+    void syncSharedTags(int folderId, const QString& path);
     void readMetadata(const QString& path);
     void editMetadata(const std::vector<int>& fileIds, const QByteArray& json, bool renameToUcs);
     void exportSelectsJson(const QString& destination);
@@ -67,6 +68,8 @@ signals:
     void metadataLoaded(int fileId, ws::FileMetadata metadata);
     void selectsLoaded(ws::ui::Selects selects);
     void backupRestored(bool ok);
+    void selectsEdited();
+    void sharedTagsSynced(int folderId, bool received, const QString& error);
     void metadataRead(const QByteArray& json, const QString& error);
     /// `error` is the first failure's.
     void metadataEdited(int changed, int total, const QString& error);

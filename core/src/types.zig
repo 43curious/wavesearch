@@ -54,6 +54,15 @@ pub const WSCategory = extern struct {
     taxonomy_version: [16]u8,
 };
 
+pub const WSSharedTagsReport = extern struct {
+    struct_size: u32,
+    version: u32,
+    members: u32,
+    skipped: u32,
+    received: u32,
+    sent: u32,
+};
+
 pub const WSSelectsImportReport = extern struct {
     struct_size: u32,
     version: u32,

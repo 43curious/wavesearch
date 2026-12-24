@@ -23,6 +23,8 @@
 #include <QSettings>
 #include <QTableView>
 #include <QThread>
+#include <QTimer>
+#include <QSet>
 #include <optional>
 
 namespace ws::ui {
@@ -83,6 +85,8 @@ private:
     void removeSelectedLibrary();
     void showSkippedFiles(int folderId);
     void reindexSelectedLibrary(bool deep);
+    void setSharesTags(int folderId, bool shares);
+    void syncSharedTags();
     void revealSelectedFile() const;
     void restoreBackup(const QString& source);
     void showAnalysis(const AnalysisStatus& status);
@@ -102,6 +106,9 @@ private:
     AudioExporter* exporter_ = nullptr;
     QAction* exportAction_ = nullptr;
     SearchMemory* searches_ = nullptr;
+    QTimer sharedTagsTimer_; // Other people's changes arrive only when something looks for them.
+    QSet<int> sharedTagsQueued_;
+    QString sharedTagsProblem_;
     QAction* metadataAction_ = nullptr;
     std::vector<SoundFile> metadataSounds_; // Waiting for their stored fields.
     QList<QAction*> insertActions_; // One for each installed editor.

@@ -40,7 +40,8 @@ JSON bounds are retained.
 Schema 18 stores `user_sources`, `user_tags`, `user_collections` and a one-time
 legacy-migration marker in SQLite. Catalog/query/merge rules live in
 [`selects.zig`](../core/src/selects.zig); Swift owns dialogs, permissions and
-bounded JSON file reads/writes. Source audio and sidecars are never written.
+bounded JSON file reads/writes. Selects never write source audio or sidecars;
+[shared tags](#shared-tags) use a separate folder in the library.
 Catalog backup/restore includes the annotation tables. Digest and reference-path
 indexes keep import resolution from scanning the entire library for each source. The old favourite-path
 UserDefaults value and backup manifest remain compatibility mirrors. On first
@@ -130,6 +131,39 @@ reads still run off the main actor and drain before catalog shutdown.
 The app's privacy manifest declares metadata inspection of user-selected files
 under `3B52.1`; Apple's [API reason reference](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)
 includes `fstat` in the file-timestamp category even when used for type/size.
+
+## Shared tags
+
+**Share Tags with Your Team** is off by default and set for each library. The
+library's own folder carries the changes, so a file server is enough. There is no
+WaveSearch server or account. [`shared_tags.zig`](../core/src/shared_tags.zig)
+owns the rules; hosts call `ws_shared_tags_sync_v1` after an edit, after a scan
+and every minute.
+
+- `.wavesearch/tags` in the library holds one JSON file for each member, named by
+  a random ID. Members write only their own file, through a partial file and a
+  rename, so no locks are needed. Files contain relative paths, tag and
+  collection names, ranges and times, but no user or computer names. Anyone who
+  can read the library can read them.
+- For each file, name and range the newest change wins. A tie keeps the tag. New
+  changes are dated after every change already seen, so a slow clock does not
+  lose them.
+- Schema 23 keeps the merged entries and whether each was applied here. This
+  separates a tag removed here from one that has not arrived. Files that are
+  missing, moved or not yet scanned never count as removals. Backups include
+  this state.
+- Files match by relative path, with accents canonically decomposed, so a name
+  written on macOS matches one written on Linux or Windows. Everyone should add
+  the same folder: a library that starts at a different level does not match.
+- A member who removes the library, or turns sharing on with older tags, joins as
+  a union. Tags the team removed earlier can return that way.
+- Unreadable or damaged files are skipped. A file from a later format version
+  stops the exchange with a message instead of guessing.
+- Someone without write access receives changes but cannot offer any.
+- Limits: 100,000 shared entries, 256 members and 16 MiB for each file.
+
+Checks cover two catalogs over one folder, removals, moves, accents and damaged
+files. Real SMB or NFS servers and simultaneous users have not been tested.
 
 ## C API and validation
 

@@ -343,6 +343,24 @@ struct LibraryWatchCheck {
         await store.waitForSearch()
         await store.refreshSelects()
         precondition(store.selectsDocument.sources.count == 1)
+
+        let shared = sounds.appendingPathComponent(".wavesearch/tags")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let teammate = shared.appendingPathComponent("teammate.json")
+        try Data(#"{"version":1,"entries":[{"path":"AIRBlow_new.wav","kind":1,"name":"equipo","changed_ms":5,"present":true}]}"#.utf8).write(to: teammate)
+        store.setSharesTags(true, in: store.folders[0])
+        await store.sharedTagsTask?.value
+        precondition(store.selectsDocument.sources[0].tags == ["equipo", "雨 café"], "A teammate's tag arrives through the library folder")
+        try Data(#"{"version":1,"entries":[{"path":"AIRBlow_new.wav","kind":1,"name":"equipo","changed_ms":6,"present":false}]}"#.utf8).write(to: teammate)
+        store.syncSharedTags()
+        await store.sharedTagsTask?.value
+        precondition(store.selectsDocument.sources[0].tags == ["雨 café"], "A teammate's removal arrives")
+        let own = try FileManager.default.contentsOfDirectory(at: shared, includingPropertiesForKeys: nil).first { $0 != teammate && $0.lastPathComponent != "teammate.json" }
+        let offers = try own.map { String(decoding: try Data(contentsOf: $0), as: UTF8.self).contains("雨 café") }
+        precondition(offers == true, "Local tags are offered")
+        precondition(LibraryRescan.containing(sounds.path + "/.wavesearch/tags/x.json", root: sounds.path) == nil)
+        store.setSharesTags(false, in: store.folders[0])
+        print("PASS: tags shared through the library folder")
         let saved = store.selectsDocument.sources[0]
         precondition(saved.path == new.path && saved.favourite && saved.tags == ["雨 café"] && saved.collections == [membership],
                      "Verified moves must retain catalog annotations and saved ranges")

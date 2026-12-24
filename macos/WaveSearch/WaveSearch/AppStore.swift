@@ -145,6 +145,9 @@ final class AppStore: ObservableObject {
         await hybridSearchWorker.drain()
     }
     var lastSearchRequest: String = ""
+    var sharedTagsTask: Task<Void, Never>?
+    var sharedTagsTimer: Task<Void, Never>?
+    var sharedTagsAgain = false
     var nextResultOffset = 0
     let refinementCoordinator = BackgroundRefinementCoordinator()
     let modelInstaller: CLAPInstallationController
@@ -199,6 +202,7 @@ final class AppStore: ObservableObject {
         indexTask?.cancel()
         indexProgressTask?.cancel()
         stopAvailabilityMonitoring()
+        sharedTagsTimer?.cancel()
         libraryWatcher.stop()
         refinementCoordinator.stop()
         modelInstaller.cancel()
@@ -219,6 +223,7 @@ final class AppStore: ObservableObject {
             await indexProgressTask?.value
             await drainSearches()
             await availabilityTask?.value
+            await sharedTagsTask?.value
             let scopes = Array(activeScopes.values)
             activeScopes.removeAll()
             let close = ownsBackend
@@ -257,6 +262,8 @@ final class AppStore: ObservableObject {
             await refreshSelects()
             startRefinement()
             startAvailabilityMonitoring()
+            startSharedTagsMonitoring()
+            syncSharedTags()
             updateLibraryWatching()
             modelInstaller.refresh()
             refreshSearch()

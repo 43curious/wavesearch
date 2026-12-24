@@ -80,6 +80,7 @@ extension AppStore {
                 onSuccess()
                 selects.status = status
                 if selectsFilter != nil { refreshSearch() }
+                syncSharedTags()
             case .failure(let error): selects.status = error.localizedDescription
             }
         }

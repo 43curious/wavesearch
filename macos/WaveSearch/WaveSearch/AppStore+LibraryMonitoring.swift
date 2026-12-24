@@ -147,6 +147,7 @@ extension AppStore {
             // refinement continues in small batches at utility priority.
             saveFolders()
             refreshSearch()
+            syncSharedTags()
             progress.indexingPhase = String(localized: "Search ready")
             progress.indexingProgress = String(localized: "\(folderName) is searchable; background refinement follows the selected mode")
             refinementCoordinator.librariesDidChange()

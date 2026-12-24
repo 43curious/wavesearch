@@ -140,6 +140,7 @@ void MainWindow::connectWorker() {
         else if (error != QStringLiteral("Cancelled")) statusLabel_->setText(tr("Scan failed: %1").arg(error));
         // Refresh in place: a background rescan must not discard tag or similar results.
         if (shown_.kind != BrowseRequest::Kind::Similar) browse(shown_);
+        syncSharedTags();
     });
     connect(worker_, &LibraryWorker::folderRemoved, this, [this](int, const QString& error) {
         if (!error.isEmpty()) statusLabel_->setText(error);
@@ -184,6 +185,21 @@ void MainWindow::connectWorker() {
         }
     });
     connect(worker_, &LibraryWorker::metadataLoaded, resultsModel_, &ResultsModel::setMetadata);
+    connect(worker_, &LibraryWorker::selectsEdited, this, &MainWindow::syncSharedTags);
+    connect(&sharedTagsTimer_, &QTimer::timeout, this, &MainWindow::syncSharedTags);
+    sharedTagsTimer_.start(60'000);
+    connect(worker_, &LibraryWorker::sharedTagsSynced, this, [this](int id, bool received, const QString& error) {
+        sharedTagsQueued_.remove(id);
+        // The results may be what these tags select.
+        if (received && (shown_.kind == BrowseRequest::Kind::Tag || shown_.kind == BrowseRequest::Kind::Collection)) browse(shown_);
+        const auto library = std::ranges::find(libraries_, id, &LibraryEntry::id);
+        if (error == std::exchange(sharedTagsProblem_, error) || error.isEmpty() || library == libraries_.end()) return;
+        if (error == QLatin1String("UnsupportedSharedTags"))
+            statusLabel_->setText(tr("Someone shares tags in %1 from a newer WaveSearch. Update to keep receiving them.").arg(library->name));
+        else if (error == QLatin1String("AccessDenied") || error == QLatin1String("PermissionDenied") || error == QLatin1String("ReadOnlyFileSystem"))
+            statusLabel_->setText(tr("WaveSearch cannot write in %1, so its tags are not shared.").arg(library->name));
+        else statusLabel_->setText(tr("The tags in %1 are not shared: %2").arg(library->name, error));
+    });
     connect(worker_, &LibraryWorker::metadataRead, this, [this](const QByteArray& json, const QString& error) {
         const auto sounds = std::exchange(metadataSounds_, {});
         if (sounds.empty()) return;
@@ -269,6 +285,14 @@ void MainWindow::buildMenus() {
     menu->addAction(tr("Re-index Selected Library"), this, [this] { reindexSelectedLibrary(false); });
     menu->addAction(tr("Deep Re-index Selected Library"), this, [this] { reindexSelectedLibrary(true); });
     menu->addAction(tr("Skipped Files…"), this, [this] { showSkippedFiles(selectedFolderId_); });
+    auto* share = menu->addAction(tr("Share Tags with Your Team"));
+    share->setCheckable(true);
+    connect(share, &QAction::triggered, this, [this](bool checked) { setSharesTags(selectedFolderId_, checked); });
+    connect(menu, &QMenu::aboutToShow, this, [this, share] {
+        const auto library = std::ranges::find(libraries_, selectedFolderId_, &LibraryEntry::id);
+        share->setEnabled(library != libraries_.end());
+        share->setChecked(library != libraries_.end() && library->sharesTags);
+    });
     menu->addAction(tr("Remove Selected Library"), this, &MainWindow::removeSelectedLibrary);
     menu->addSeparator();
     menu->addAction(tr("Tags, Collections && Selects…"), this, &MainWindow::openSelectsDialog);
@@ -583,6 +607,7 @@ void MainWindow::loadSettings() {
         entry.path = settings_.value(QStringLiteral("path")).toString();
         entry.volume = settings_.value(QStringLiteral("volume")).toString();
         entry.fileCount = settings_.value(QStringLiteral("fileCount")).toInt();
+        entry.sharesTags = settings_.value(QStringLiteral("sharesTags")).toBool();
         if (entry.id <= 0 || entry.path.isEmpty()) continue;
         libraries_.append(entry);
         nextFolderId_ = std::max(nextFolderId_, entry.id + 1);
@@ -601,6 +626,7 @@ void MainWindow::saveSettings() {
         settings_.setValue(QStringLiteral("path"), libraries_[i].path);
         settings_.setValue(QStringLiteral("volume"), libraries_[i].volume);
         settings_.setValue(QStringLiteral("fileCount"), libraries_[i].fileCount);
+        settings_.setValue(QStringLiteral("sharesTags"), libraries_[i].sharesTags);
     }
     settings_.endArray();
     settings_.setValue(QStringLiteral("nextLibraryId"), nextFolderId_);
@@ -962,6 +988,23 @@ void MainWindow::removeSelectedLibrary() {
     if (scansRunning_ > 0) ws::Engine::cancelIndexing();
     rebuildSidebar();
     onWorker([id](LibraryWorker& w) { w.removeFolder(id); });
+}
+
+void MainWindow::setSharesTags(int folderId, bool shares) {
+    const auto library = std::ranges::find(libraries_, folderId, &LibraryEntry::id);
+    if (library == libraries_.end()) return;
+    library->sharesTags = shares;
+    saveSettings();
+    if (shares) syncSharedTags();
+}
+
+void MainWindow::syncSharedTags() {
+    if (scansRunning_ > 0) return; // Finishing one comes back here.
+    for (const auto& library : std::as_const(libraries_)) {
+        if (!library.sharesTags || !monitor_->isAvailable(library.id) || sharedTagsQueued_.contains(library.id)) continue;
+        sharedTagsQueued_.insert(library.id);
+        onWorker([id = library.id, path = library.path](LibraryWorker& w) { w.syncSharedTags(id, path); });
+    }
 }
 
 void MainWindow::installSemanticModel() {

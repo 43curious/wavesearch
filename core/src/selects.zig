@@ -62,7 +62,7 @@ pub const Catalog = struct {
         if (c.sqlite3_exec(self.handle, sql, null, null, null) != c.SQLITE_OK) return error.SelectsWriteFailed;
     }
 
-    fn validateCapacity(self: Catalog) !void {
+    pub fn validateCapacity(self: Catalog) !void {
         const stmt = try self.prepare("SELECT (SELECT COALESCE(SUM(length(CAST(json_quote(COALESCE(f.path,s.path)) AS BLOB))+512),0) FROM user_sources s LEFT JOIN files f ON f.id=s.file_id)+(SELECT COALESCE(SUM(length(CAST(json_quote(name) AS BLOB))+4),0) FROM user_tags)+(SELECT COALESCE(SUM(length(CAST(json_quote(name) AS BLOB))+64),0) FROM user_collections), (SELECT COALESCE(MAX(n),0) FROM (SELECT COUNT(*) n FROM user_tags GROUP BY source_id)),(SELECT COALESCE(MAX(n),0) FROM (SELECT COUNT(*) n FROM user_collections GROUP BY source_id))");
         defer _ = c.sqlite3_finalize(stmt);
         if (!try stepRow(stmt) or c.sqlite3_column_int64(stmt, 0) > MAX_JSON or c.sqlite3_column_int64(stmt, 1) > 256 or c.sqlite3_column_int64(stmt, 2) > 256) return error.SelectsLimit;
@@ -130,7 +130,7 @@ pub const Catalog = struct {
         return allocator.dupeSentinel(u8, bytes, 0);
     }
 
-    fn boundSource(self: Catalog, allocator: std.mem.Allocator, file_id: i32) !Source {
+    pub fn boundSource(self: Catalog, allocator: std.mem.Allocator, file_id: i32) !Source {
         const stmt = try self.prepare("SELECT COALESCE(s.id,''),f.id,f.path,f.file_size,f.mtime_ns,f.content_hash,f.identity_kind,f.hash_algorithm,(SELECT lower(hex(sha256)) FROM file_move_identities WHERE file_id=f.id),COALESCE(s.favourite,0) FROM files f LEFT JOIN user_sources s ON s.file_id=f.id WHERE f.id=?");
         defer _ = c.sqlite3_finalize(stmt);
         try integer(stmt, 1, file_id);
@@ -140,7 +140,7 @@ pub const Catalog = struct {
         return source;
     }
 
-    fn insert(self: Catalog, allocator: std.mem.Allocator, source: Source) ![]const u8 {
+    pub fn insert(self: Catalog, allocator: std.mem.Allocator, source: Source) ![]const u8 {
         const count = try self.prepare("SELECT COUNT(*) FROM user_sources");
         defer _ = c.sqlite3_finalize(count);
         if (!try stepRow(count) or c.sqlite3_column_int64(count, 0) >= MAX_SOURCES) return error.SelectsLimit;
@@ -170,7 +170,7 @@ pub const Catalog = struct {
         try done(stmt);
     }
 
-    fn membership(self: Catalog, id: []const u8, kind: Kind, name: []const u8, start: i64, end: i64, enabled: bool) !void {
+    pub fn membership(self: Catalog, id: []const u8, kind: Kind, name: []const u8, start: i64, end: i64, enabled: bool) !void {
         if (enabled) {
             const capacity = try self.prepare(if (kind == .tag)
                 "SELECT COUNT(*)<256 OR EXISTS(SELECT 1 FROM user_tags WHERE source_id=?1 AND name=?2) FROM user_tags WHERE source_id=?1"
@@ -480,13 +480,13 @@ fn charge(budget: *usize, count: usize) !void {
     if (count > budget.*) return error.SelectsLimit;
     budget.* -= count;
 }
-fn validatePath(path: []const u8) !void {
+pub fn validatePath(path: []const u8) !void {
     if (path.len == 0 or path.len > 4096 or std.mem.indexOfScalar(u8, path, 0) != null or !std.unicode.utf8ValidateSlice(path)) return error.InvalidSelectsPath;
 }
-fn validateName(name: []const u8) !void {
+pub fn validateName(name: []const u8) !void {
     if (name.len == 0 or name.len > 128 or std.mem.trim(u8, name, " \t\r\n").len == 0 or std.mem.indexOfScalar(u8, name, 0) != null or !std.unicode.utf8ValidateSlice(name)) return error.InvalidSelectsName;
 }
-fn validateRange(start: i64, end: i64) !void {
+pub fn validateRange(start: i64, end: i64) !void {
     if (!((start == -1 and end == -1) or (start >= 0 and end > start and end <= std.math.maxInt(i32)))) return error.InvalidSelectsRange;
 }
 fn validateSource(source: Source) !void {

@@ -157,6 +157,8 @@ struct LibraryFolderActions: View {
             .disabled(folder.isMissing || !store.canModifyLibraries)
         Button("Reconnect Library…") { store.reconnectFolder(folder) }
             .disabled(!store.canModifyLibraries)
+        Toggle("Share Tags with Your Team", isOn: Binding(get: { folder.sharesTags == true }, set: { store.setSharesTags($0, in: folder) }))
+            .disabled(folder.isMissing || !store.canUseLibrary)
         if folder.skipped.total > 0 {
             Button("Show Skipped Files…") { store.skippedFilesFolderID = folder.id }
         }

@@ -338,6 +338,25 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         check(waitFor([&] { return indexed() == expected + 1; }), "deleted file disappears", QString::number(indexed()));
 #endif
 
+        {   // A teammate's file in the library adds a tag; ours carries the local ones.
+            const QDir shared(root + QStringLiteral("/.wavesearch/tags"));
+            shared.mkpath(QStringLiteral("."));
+            QFile teammate(shared.filePath(QStringLiteral("teammate.json")));
+            const QByteArray lines = R"({"version":1,"entries":[{"path":"Weather/Heavy Rain.wav","kind":1,"name":"equipo","changed_ms":5,"present":true}]})";
+            check(teammate.open(QIODevice::WriteOnly) && teammate.write(lines) == lines.size(), "teammate's tags written");
+            teammate.close();
+            window.setSharesTags(window.libraries_.first().id, true);
+            check(finds(QStringLiteral("tag:equipo"), QStringLiteral("Heavy Rain.wav")), "a teammate's tag arrives", status());
+            const auto offered = [&](const QByteArray& name) {
+                for (const QFileInfo& file : shared.entryInfoList({QStringLiteral("*.json")}, QDir::Files))
+                    if (file.fileName() != QStringLiteral("teammate.json") && contents(file.filePath()).contains(name)) return true;
+                return false;
+            };
+            check(waitFor([&] { return offered("keeper") && offered("Teaser"); }, 5'000), "local tags and collections are offered");
+            window.onWorker([id = rain.fileId](LibraryWorker& w) { w.editTag({id}, QStringLiteral("nuevo"), true); });
+            check(waitFor([&] { return offered("nuevo"); }, 5'000), "a new tag is offered at once", status());
+        }
+
         {   // Metadata goes into the file, which keeps its audio, tags and analysis.
             const QByteArray original = contents(rainPath);
             const auto stored = [](const QString& path) {

@@ -32,6 +32,8 @@ nonisolated enum LibraryRescan: Equatable, Sendable {
         let end = isDirectory ? relative.endIndex : relative.lastIndex(of: "/")
         guard let end, end > relative.startIndex else { return .full }
         let directory = String(relative[..<end])
+        // Shared tags, which hold no sounds.
+        if directory == ".wavesearch" || directory.hasPrefix(".wavesearch/") { return nil }
         let parts = directory.split(separator: "/", omittingEmptySubsequences: false)
         guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return .full }
         return .subtrees([directory])

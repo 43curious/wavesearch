@@ -122,6 +122,11 @@ The `xcframework` build step requires a macOS host. Linux and Windows share a
    your editor. **Copy files to Exports** copies whole files unchanged and
    renders partial selections as trimmed PCM24 WAVs in a persistent folder.
 
+To share tags with a team, put the library on a file server that everyone can
+write to and turn on **Share Tags with Your Team** in its context menu (or the
+**Library** menu on Linux and Windows) on each computer. Tags and collections
+arrive within a minute. Favourites and saved searches stay yours.
+
 Use **Library → Tags, Collections & Favourites…** to add tags, save sounds or
 preview ranges into named collections, and import/export your selects as JSON.
 **Browse** opens a tag, collection or favourites in results. Unresolved references

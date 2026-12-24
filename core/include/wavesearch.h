@@ -36,6 +36,7 @@ extern "C" {
 #define WS_CAP_TIMELINE_SCRIPT   (UINT64_C(1) << 23)
 #define WS_CAP_WAV_EXPORT        (UINT64_C(1) << 24)
 #define WS_CAP_METADATA_EDIT     (UINT64_C(1) << 25)
+#define WS_CAP_SHARED_TAGS       (UINT64_C(1) << 26)
 // Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -124,6 +125,15 @@ typedef struct WSQueryRequest WSQueryRequest;
 typedef struct {
     uint32_t struct_size, version, imported, merged, unresolved, conflicts;
 } WSSelectsImportReport;
+// members: other people's files; skipped: files that could not be read;
+// received: tags and collections changed here; sent: local changes offered.
+typedef struct {
+    uint32_t struct_size, version, members, skipped, received, sent;
+} WSSharedTagsReport;
+// Merges tags and collections with everyone who syncs the same library folder,
+// through one JSON file for each member in its ".wavesearch/tags" directory.
+// Favourites stay personal. Blocks on the folder's storage (WS_CAP_SHARED_TAGS).
+int ws_shared_tags_sync_v1(int folder_id, const char *path, WSSharedTagsReport *out);
 // Owned version-1 UTF-8 JSON snapshot (<=16 MiB); NULL on error. Free exactly
 // once with the paired free call. Snapshot remains valid after catalog close.
 char *ws_selects_export_v1(void);

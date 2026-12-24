@@ -59,7 +59,7 @@ Read these references when touching the corresponding behavior:
 | Fingerprints, duplicate families, or example search | [Acoustic search](documentation/ACOUSTIC_SEARCH.md) |
 | Fingerprint storage, decoding, or source hash strength | [Storage and identity](documentation/INDEXING_STORAGE_IDENTITIES.md) |
 | Database lifecycle, backups, recovery, or library moves | [Operations](documentation/OPERATIONS.md) |
-| Tags, collections, favourites, or selects JSON | [Portable selects](documentation/PORTABLE_SELECTS.md) |
+| Tags, collections, favourites, team sharing, or selects JSON | [Portable selects](documentation/PORTABLE_SELECTS.md) |
 | Platform boundaries, concurrency, or resource scheduling | [Performance and portability plan](documentation/PERFORMANCE_AND_PORTABILITY_PLAN.md); [fair scheduling](documentation/REFINEMENT_QUEUES.md#fair-background-scheduling) |
 | Global search activation or macOS discovery integration | [macOS integration](documentation/MACOS_INTEGRATION.md) |
 | Interface copy, counts, number/time formatting, or localization | [English/Spanish interface](documentation/LOCALIZATION.md) |
@@ -136,7 +136,8 @@ historical notes against the implementation before relying on them.
   to pointer-only interactions. See [accessibility](documentation/ACCESSIBILITY.md).
 - Only an explicit metadata edit may change a user's source file. It goes through
   `core/src/file_edit.zig`, which never moves or rewrites audio bytes. See
-  [metadata editing](documentation/AUDIO_METADATA.md#editing-metadata).
+  [metadata editing](documentation/AUDIO_METADATA.md#editing-metadata). Opt-in team
+  sharing writes only the member's own file under `.wavesearch/tags` in a library.
 - Editor imports default to **Keep the files in place**, passing the full
   original URL even for a selected range. **Copy files to Exports** copies whole
   files unchanged and renders partial selections as PCM24 WAVs. Exports are

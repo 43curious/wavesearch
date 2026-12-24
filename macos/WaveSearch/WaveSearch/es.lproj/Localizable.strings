@@ -390,6 +390,7 @@
 "Set in / out point at the playhead" = "Marcar entrada / salida en el cabezal de reproducción";
 "Set in point" = "Marcar punto de entrada";
 "Set out point" = "Marcar punto de salida";
+"Share Tags with Your Team" = "Compartir etiquetas con tu equipo";
 "Show" = "Mostrar";
 "Show %@ in Finder" = "Mostrar %@ en el Finder";
 "Show / hide sidebar" = "Mostrar / ocultar barra lateral";
@@ -409,6 +410,7 @@
 "Similar to %@ · %@" = "Similar a %@ · %@";
 "Skipped in %@" = "Omitidos en %@";
 "Some files could not be read. Show them." = "Algunos archivos no se han podido leer. Mostrarlos.";
+"Someone shares tags in %@ from a newer WaveSearch. Update to keep receiving them." = "Alguien comparte etiquetas en %@ desde un WaveSearch más nuevo. Actualiza para seguir recibiéndolas.";
 "Sorts the results" = "Ordena los resultados";
 "Source" = "Origen";
 "Space" = "Espacio";
@@ -431,6 +433,7 @@
 "The preview plays at its original rate and pitch" = "La escucha suena a su velocidad y tono originales";
 "The selected library folder is unavailable." = "La carpeta de biblioteca seleccionada no está disponible.";
 "The source changed while it was being decoded. Try again." = "El archivo ha cambiado durante la decodificación. Vuelve a intentarlo.";
+"The tags in %@ are not shared: %@" = "Las etiquetas de %@ no se comparten: %@";
 "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable." = "No se han podido leer en el último análisis. El resto se ha actualizado, y los sonidos que ya estaban en la biblioteca siguen disponibles en las búsquedas.";
 "This JSON uses an unsupported WaveSearch selects version." = "Este JSON usa una versión de selecciones de WaveSearch no compatible.";
 "This audio format is unavailable or has no readable audio." = "Este formato de audio no está disponible o no contiene audio legible.";
@@ -476,6 +479,7 @@
 "Waiting for the metadata scan to finish" = "Esperando a que termine el análisis de metadatos";
 "WaveSearch" = "WaveSearch";
 "WaveSearch can only write metadata into standard WAV files." = "WaveSearch solo puede escribir metadatos en archivos WAV estándar.";
+"WaveSearch cannot write in %@, so its tags are not shared." = "WaveSearch no puede escribir en %@, así que sus etiquetas no se comparten.";
 "Waveform" = "Forma de onda";
 "Waveform cache deleted. Waveforms regenerate when previewed or during background refinement. Freed database space will be reused." = "Caché de formas de onda borrada. Se regenerarán durante la escucha previa o el refinamiento en segundo plano. La base de datos reutilizará el espacio liberado.";
 "Waveform cache is included in the index size. Detailed cache limit: %@." = "La caché de formas de onda se incluye en el tamaño del índice. Límite de caché detallada: %@.";

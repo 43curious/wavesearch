@@ -26,13 +26,15 @@ nonisolated struct LibraryFolder: Identifiable, Codable, Sendable {
     var fileCount: Int = 0
     var bookmark: Data?
     var volumeUUID: String?
+    /// Whether tags and collections are shared through the folder itself.
+    var sharesTags: Bool?
     // Availability is a runtime observation, never a filesystem operation in a view.
     var isMissing = true
     /// What the last scan could not read; kept in memory only, like the core's list.
     var skipped = SkippedFiles()
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, path, fileCount, bookmark, volumeUUID
+        case id, name, path, fileCount, bookmark, volumeUUID, sharesTags
     }
 }
 

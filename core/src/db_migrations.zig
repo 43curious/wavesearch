@@ -21,6 +21,7 @@ const schemaVersion = db.schemaVersion;
 const search_page = @import("search_page.zig");
 const selects = @import("selects.zig");
 const semantic_blocks = @import("semantic_blocks.zig");
+const shared_tags = @import("shared_tags.zig");
 const storage_schema = @import("storage_schema.zig");
 const userVersionLocked = db.userVersionLocked;
 
@@ -95,6 +96,11 @@ const migration_steps = [_]MigrationStep{
     .{ .from = &.{21}, .to = 22, .apply = struct {
         fn apply(_: i32) !void {
             try execLocked(search_page.schema);
+        }
+    }.apply },
+    .{ .from = &.{22}, .to = 23, .apply = struct {
+        fn apply(_: i32) !void {
+            try execLocked(shared_tags.schema);
         }
     }.apply },
 };
@@ -416,7 +422,7 @@ pub fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) 
         11 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8')",
         12 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df')",
         13, 14, 15, 16, 17, 18 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints')",
-        19, 20, 21, 22 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints','semantic_sq8_blocks','semantic_sq8_dirty')",
+        19, 20, 21, 22, 23 => "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','files_fts','files_trigram','embedding_models','file_embeddings','semantic_state','embedding_failures','fingerprint_algorithms','file_fingerprints','fingerprint_postings','fingerprint_failures','acoustic_edges','acoustic_groups','acoustic_group_state','waveform_analyses','waveform_tiers','waveform_cache_state','waveform_failures','semantic_sq8','file_search_keys','files_vocab','catalog_stats','fingerprint_df','pending_embeddings','pending_fingerprints','semantic_sq8_blocks','semantic_sq8_dirty')",
         else => return error.UnsupportedSchemaVersion,
     };
     const expected_tables: c_int = switch (version) {
@@ -431,7 +437,7 @@ pub fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) 
         11 => 19,
         12 => 23,
         13, 14, 15, 16, 17, 18 => 25,
-        19, 20, 21, 22 => 27,
+        19, 20, 21, 22, 23 => 27,
         else => unreachable,
     };
     var tables: ?*c.sqlite3_stmt = null;
@@ -449,6 +455,10 @@ pub fn validateRestoreSchema(handle: *c.sqlite3, version: i32, canonical: bool) 
     var contract: ?*c.sqlite3_stmt = null;
     if (c.sqlite3_prepare_v2(handle, file_contract, -1, &contract, null) != c.SQLITE_OK) return error.InvalidBackupSchema;
     _ = c.sqlite3_finalize(contract);
+    if (version >= 23) {
+        const shared = try prepareOn(handle, shared_tags.contract);
+        _ = c.sqlite3_finalize(shared);
+    }
     if (version >= 18) {
         const user_sources = try prepareOn(handle, "SELECT id,file_id,path,file_size,mtime_ns,content_hash,identity_kind,hash_algorithm,sha256,favourite FROM user_sources LIMIT 0");
         defer _ = c.sqlite3_finalize(user_sources);
@@ -627,9 +637,10 @@ test "every migration step chain reproduces the schema of a new catalog" {
     defer close();
     const fresh = try Schema.dump(allocator);
     defer allocator.free(fresh);
-    // Removing what versions 11...22 added, cumulatively, yields each older
+    // Removing what versions 11...23 added, cumulatively, yields each older
     // schema; reopening must step it back to the new-catalog schema.
     const removals = [_][:0]const u8{
+        shared_tags.dropForTests ++ "PRAGMA user_version=22;",
         search_page.dropForTests ++ "PRAGMA user_version=21;",
         refinement_schema.downgradeToV20ForTests ++ "PRAGMA user_version=20;",
         optimization_schema.duplicate_waveform_lru ++ "PRAGMA user_version=19;",

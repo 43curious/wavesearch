@@ -112,12 +112,22 @@ void LibraryWorker::finishEdit(bool ok, const std::string& error, const QString&
     if (!ok) emit operationNotice(QString::fromStdString(error), true);
     else if (!notice.isEmpty()) emit operationNotice(notice, false);
     loadSelects(); // Also after a failure, so the interface returns to the saved state.
+    if (ok) emit selectsEdited();
 }
 
 void LibraryWorker::setFavourite(const std::vector<int>& fileIds, bool enabled) {
     std::string error;
     const bool ok = engine_.setFavourite(fileIds, enabled, &error);
     finishEdit(ok, error);
+}
+
+void LibraryWorker::syncSharedTags(int folderId, const QString& path) {
+    std::string error;
+    const auto received = engine_.syncSharedTags(folderId, nativePath(path).toStdString(), &error);
+    // Changes may have arrived even when this member's own could not be written.
+    const bool changed = received.value_or(1) > 0;
+    if (changed) loadSelects();
+    emit sharedTagsSynced(folderId, changed, QString::fromStdString(error));
 }
 
 void LibraryWorker::readMetadata(const QString& path) {

@@ -97,6 +97,8 @@ void LibraryMonitor::refreshAvailability() {
 
 void LibraryMonitor::enqueue(int id, const QString& directory) {
     if (!available_.contains(id)) return;
+    // Shared tags, which hold no sounds.
+    if (directory == u".wavesearch" || directory.startsWith(u".wavesearch/")) return;
     Pending& pending = pending_[id];
     // Root-level changes and ambiguous events need the complete walk.
     if (directory.isEmpty() || directory == u"." || directory.startsWith(u"..") ||

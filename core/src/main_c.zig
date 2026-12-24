@@ -20,7 +20,9 @@ const query_cancel = @import("query.zig");
 const refinement_schedule = @import("refinement_schedule.zig");
 pub const WSResult = types.WSResult;
 pub const WSSelectsImportReport = types.WSSelectsImportReport;
+pub const WSSharedTagsReport = types.WSSharedTagsReport;
 const selects = @import("selects.zig");
+const shared_tags = @import("shared_tags.zig");
 const timeline_script = @import("timeline_script.zig");
 const wav_export = @import("wav_export.zig");
 const wav_edit = @import("wav_edit.zig");
@@ -59,7 +61,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT | c.WS_CAP_WAV_EXPORT | c.WS_CAP_METADATA_EDIT;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT | c.WS_CAP_WAV_EXPORT | c.WS_CAP_METADATA_EDIT | c.WS_CAP_SHARED_TAGS;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -603,6 +605,15 @@ pub export fn ws_selects_import_v1(json: ?[*]const u8, length: u64, out: ?*WSSel
     const bytes = selectsInput(json, length) catch |err| return failErr(err);
     const report = db.selectsImport(allocator, bytes) catch |err| return failErr(err);
     dst.* = .{ .struct_size = @sizeOf(WSSelectsImportReport), .version = 1, .imported = report.imported, .merged = report.merged, .unresolved = report.unresolved, .conflicts = report.conflicts };
+    return 0;
+}
+pub export fn ws_shared_tags_sync_v1(folder_id: c_int, path: ?[*:0]const u8, out: ?*WSSharedTagsReport) c_int {
+    const dst = validateOutStruct(WSSharedTagsReport, out, "InvalidSharedTagsReport", "InvalidSharedTagsReport") orelse return -1;
+    if (folder_id < 0) return fail("InvalidFolderId");
+    const io = sync.blockingIo();
+    const now: i64 = @intCast(@divFloor(std.Io.Clock.real.now(io).nanoseconds, std.time.ns_per_ms));
+    const report = shared_tags.sync(allocator, io, folder_id, std.mem.span(path orelse return fail("NullFolderPath")), now) catch |err| return failErr(err);
+    dst.* = .{ .struct_size = @sizeOf(WSSharedTagsReport), .version = 1, .members = report.members, .skipped = report.skipped, .received = report.received, .sent = report.sent };
     return 0;
 }
 pub export fn ws_selects_seed_favourites_v1(json: ?[*]const u8, length: u64) c_int {

@@ -8,6 +8,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- **Share Tags with Your Team** keeps the tags and collections of a library in
+  step for everyone who opens the same folder on a file server. Nothing else to
+  install; favourites stay personal (`WS_CAP_SHARED_TAGS`, schema 23).
 - Saved searches, with their library, and the latest 15 searches that found
   something, in a menu beside the search field.
 - **Edit Metadata…** writes the description, FX name, UCS category, keywords,
