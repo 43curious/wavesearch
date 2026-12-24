@@ -120,6 +120,23 @@ void LibraryWorker::setFavourite(const std::vector<int>& fileIds, bool enabled) 
     finishEdit(ok, error);
 }
 
+void LibraryWorker::readMetadata(const QString& path) {
+    std::string error;
+    const auto json = ws::Engine::readMetadata(path.toStdString(), &error);
+    emit metadataRead(QByteArray::fromStdString(json.value_or(std::string())), QString::fromStdString(error));
+}
+
+void LibraryWorker::editMetadata(const std::vector<int>& fileIds, const QByteArray& json, bool renameToUcs) {
+    int changed = 0;
+    QString failure;
+    for (const int id : fileIds) {
+        std::string error;
+        if (engine_.editMetadata(id, json.toStdString(), renameToUcs, &error)) ++changed;
+        else if (failure.isEmpty()) failure = QString::fromStdString(error);
+    }
+    emit metadataEdited(changed, static_cast<int>(fileIds.size()), failure);
+}
+
 void LibraryWorker::editTag(const std::vector<int>& fileIds, const QString& tag, bool enabled) {
     std::string error;
     const bool ok = engine_.editTag(fileIds, tag.toStdString(), enabled, &error);

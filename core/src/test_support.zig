@@ -134,6 +134,37 @@ pub fn writeFingerprintAiff(dir: std.Io.Dir, relative_path: []const u8, rate: u3
     try dir.writeFile(io, .{ .sub_path = relative_path, .data = bytes });
 }
 
+/// Stores a one-sample overview for an indexed file.
+pub fn storeWaveform(old: db.FileInfo) !void {
+    const waveform = @import("waveform.zig");
+    const config = waveform.types.WSWaveformAnalyzerConfig{
+        .struct_size = @sizeOf(waveform.types.WSWaveformAnalyzerConfig),
+        .version = 1,
+        .purpose = waveform.PURPOSE_DETAILED,
+        .flags = waveform.FLAG_LOUDNESS,
+        .backend = waveform.BACKEND_PORTABLE,
+        .reserved0 = 0,
+        .sample_rate = 8000,
+        .total_frames = 1,
+        .channel_count = 1,
+        .reserved1 = 0,
+        .source_file_size = old.file_size,
+        .source_mtime_ns = old.mtime_ns,
+        .source_content_hash = old.content_hash,
+        .reserved = .{ 0, 0 },
+    };
+    const analyzer = try waveform.Analyzer.create(allocator, config);
+    defer analyzer.deinit();
+    const sample = [_]f32{0.25};
+    try analyzer.push(.{ .struct_size = @sizeOf(waveform.types.WSWaveformPCMBuffer), .version = 1, .layout = waveform.LAYOUT_INTERLEAVED, .channel_count = 1, .frame_count = 1, .interleaved = &sample, .planes = null, .reserved = .{ 0, 0 } });
+    const result = try analyzer.finish();
+    defer result.deinit();
+    const blob = try allocator.alloc(u8, try waveform.serializedSize(result, waveform.TIER_UNIVERSAL));
+    defer allocator.free(blob);
+    _ = try waveform.serialize(result, waveform.TIER_UNIVERSAL, blob);
+    try db.waveforms.storeWaveformTiers(@intCast(old.id), old.content_hash, old.file_size, old.mtime_ns, 3, blob, null);
+}
+
 pub fn resultName(result: *const main_c.WSResult) []const u8 {
     return result.name[0..(std.mem.indexOfScalar(u8, &result.name, 0) orelse result.name.len)];
 }

@@ -35,6 +35,7 @@ extern "C" {
 #define WS_CAP_SELECTS_BATCH     (UINT64_C(1) << 22)
 #define WS_CAP_TIMELINE_SCRIPT   (UINT64_C(1) << 23)
 #define WS_CAP_WAV_EXPORT        (UINT64_C(1) << 24)
+#define WS_CAP_METADATA_EDIT     (UINT64_C(1) << 25)
 // Allocation-free, thread-safe, valid with no open engine. Capabilities
 // describe compiled APIs, not model installation, provider loading or DB state.
 // Ignore unknown bits. WS_CAP_CLAP never promises a model/runtime is available.
@@ -158,6 +159,23 @@ int ws_export_write_v1(void *writer, const float *interleaved, uint64_t frames);
 int ws_export_finish_v1(void *writer, uint64_t *clipped);
 // Always required after create; deletes the file unless finish succeeded.
 void ws_export_destroy(void *writer);
+
+// Descriptive metadata of WAV files (WS_CAP_METADATA_EDIT), as a UTF-8 JSON
+// object of strings: description, fxName, catId, keywords, notes, library,
+// creatorId, sourceId. Returned text is freed with ws_selects_json_free_v1;
+// NULL reports an error. Other formats fail with MetadataNotEditable.
+char *ws_metadata_read_v1(const char *path);
+// The Universal Category System name for these fields, without an extension.
+// Parts they lack come from the file's present name; fails with
+// IncompleteUCSName when neither gives a category.
+char *ws_metadata_ucs_name_v1(const char *path, const char *json);
+// Writes the given fields into an indexed file: absent ones stay, empty ones are
+// cleared. Audio is never moved or rewritten. rename_to_ucs also gives the file its
+// UCS name in the same folder without replacing another. The catalog keeps the
+// file's ID, tags and analysis. The file must match its indexed identity.
+int ws_metadata_edit_v1(int file_id, const char *json, int rename_to_ucs);
+// Every UCS category as "CatID<tab>CATEGORY<tab>SUBCATEGORY" lines. Static.
+const char *ws_ucs_categories_v1(void);
 // Merge only: union tags/ranges/favourites, retain unresolved/conflicting refs.
 // Input length excludes NUL. Unknown versions/fields or invalid input abort all.
 int ws_selects_import_v1(const char *json, uint64_t length, WSSelectsImportReport *out);

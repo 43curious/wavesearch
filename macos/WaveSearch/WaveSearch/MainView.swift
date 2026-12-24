@@ -29,6 +29,7 @@ struct MainView: View {
         }
         .background(SelectsSheetPresenter(store: store, selects: store.selects))
         .background(ExportSheetPresenter())
+        .background(MetadataSheetPresenter(store: store))
         .background(RefinementPauseAnnouncer(settings: store.settings))
         .background(ScanAnnouncer(store: store))
         .background(AppTheme.panel)
@@ -325,6 +326,21 @@ private struct ExportSheetPresenter: View {
                 ExportView(files: exporter.choosing)
             }
             .onChange(of: exporter.isExporting) { _, _ in announceAccessibility(exporter.status) }
+    }
+}
+
+private struct MetadataSheetPresenter: View {
+    let store: AppStore
+    @ObservedObject private var editor = MetadataEditor.shared
+
+    var body: some View {
+        Color.clear
+            .sheet(isPresented: Binding(get: { !editor.editing.isEmpty }, set: { if !$0 { editor.editing = [] } })) {
+                MetadataView(store: store, files: editor.editing)
+            }
+            .alert("Edit Metadata", isPresented: Binding(get: { editor.failure != nil }, set: { if !$0 { editor.failure = nil } })) {
+                Button("OK") {}
+            } message: { Text(verbatim: editor.failure ?? "") }
     }
 }
 

@@ -15,10 +15,12 @@
 "%@ · %u" = "%@ · %u";
 "%@ – %@" = "%@ – %@";
 "%@, %@ to %@" = "%@, %@ to %@";
+"%@. Fields left empty stay as they are." = "%@. Fields left empty stay as they are.";
 "%@. Some peaks were too loud and clipped; 32-bit float keeps them." = "%@. Some peaks were too loud and clipped; 32-bit float keeps them.";
 "%lld percent" = "%lld percent";
 "%lld points" = "%lld points";
 "? or ⌘?" = "? or ⌘?";
+"A UCS name needs a category." = "A UCS name needs a category.";
 "About %@ remaining" = "About %@ remaining";
 "Acoustic" = "Acoustic";
 "Acoustic family" = "Acoustic family";
@@ -37,6 +39,7 @@
 "Analyzing %@ and finding matches…" = "Analyzing %@ and finding matches…";
 "Analyzing waveform" = "Analyzing waveform";
 "Analyzing waveform…" = "Analyzing waveform…";
+"Another file already has that name." = "Another file already has that name.";
 "App appearance" = "App appearance";
 "Appearance" = "Appearance";
 "Apply the preview's rate (%@) and pitch (%@ st)" = "Apply the preview's rate (%@) and pitch (%@ st)";
@@ -75,6 +78,9 @@
 "Cannot read UCS categories" = "Cannot read UCS categories";
 "Cannot update tags and collections" = "Cannot update tags and collections";
 "Cannot use %@: %@" = "Cannot use %@: %@";
+"Change File" = "Change File";
+"Change Files" = "Change Files";
+"Changed %@ of %@ files." = "Changed %@ of %@ files.";
 "Channels" = "Channels";
 "Check Integrity" = "Check Integrity";
 "Checking free disk space…" = "Checking free disk space…";
@@ -122,6 +128,7 @@
 "Could not use %@ as a search example. Make sure it opens or choose another audio file." = "Could not use %@ as a search example. Make sure it opens or choose another audio file.";
 "Create Backup…" = "Create Backup…";
 "Creating backup…" = "Creating backup…";
+"Creator" = "Creator";
 "Custom semantic provider paths are configured. Installing the default pack does not change them." = "Custom semantic provider paths are configured. Installing the default pack does not change them.";
 "Dark" = "Dark";
 "Database initialization failed" = "Database initialization failed";
@@ -133,6 +140,7 @@
 "Delete waveform cache?" = "Delete waveform cache?";
 "Deleting waveform cache…" = "Deleting waveform cache…";
 "Descending" = "Descending";
+"Description" = "Description";
 "Detailed waveforms" = "Detailed waveforms";
 "Disabled by Fast only mode" = "Disabled by Fast only mode";
 "Disk or name error" = "Disk or name error";
@@ -145,6 +153,9 @@
 "Drop one audio file to find similar sounds." = "Drop one audio file to find similar sounds.";
 "Duration" = "Duration";
 "Duration unknown" = "Duration unknown";
+"Edit Metadata" = "Edit Metadata";
+"Edit Metadata…" = "Edit Metadata…";
+"Edit the metadata inside WAV files" = "Edit the metadata inside WAV files";
 "Editor copy status" = "Editor copy status";
 "Export" = "Export";
 "Export JSON…" = "Export JSON…";
@@ -157,6 +168,7 @@
 "Exporting %@ of %@…" = "Exporting %@ of %@…";
 "Exports are persistent media that editing projects may reference." = "Exports are persistent media that editing projects may reference.";
 "Export…" = "Export…";
+"FX name" = "FX name";
 "Fade in" = "Fade in";
 "Fade out" = "Fade out";
 "Failed to read library count" = "Failed to read library count";
@@ -218,9 +230,11 @@
 "Keep the files in place" = "Keep the files in place";
 "Keyboard Shortcuts" = "Keyboard Shortcuts";
 "Keyboard Shortcuts…" = "Keyboard Shortcuts…";
+"Keywords" = "Keywords";
 "L" = "L";
 "LAION CLAP · Apache 2.0" = "LAION CLAP · Apache 2.0";
 "Learning processing speed…" = "Learning processing speed…";
+"Leave as it is" = "Leave as it is";
 "Libraries" = "Libraries";
 "Library" = "Library";
 "Library changes" = "Library changes";
@@ -249,8 +263,11 @@
 "No libraries connected." = "No libraries connected.";
 "No permission to read it" = "No permission to read it";
 "No recognized UCS categories. Re-index to refresh metadata." = "No recognized UCS categories. Re-index to refresh metadata.";
+"None" = "None";
 "Not a favourite" = "Not a favourite";
 "Not installed. Downloads start only when you choose them." = "Not installed. Downloads start only when you choose them.";
+"Notes" = "Notes";
+"OK" = "OK";
 "ONNX Runtime integrity check failed. Retry to repair it." = "ONNX Runtime integrity check failed. Retry to repair it.";
 "ONNX Runtime is missing or empty." = "ONNX Runtime is missing or empty.";
 "ONNX Runtime receipt is corrupt. Retry to repair it." = "ONNX Runtime receipt is corrupt. Retry to repair it.";
@@ -316,6 +333,9 @@
 "Rename Collection" = "Rename Collection";
 "Rename Tag" = "Rename Tag";
 "Rename" = "Rename";
+"Rename the file to %@" = "Rename the file to %@";
+"Rename the file with its UCS name (needs a category)" = "Rename the file with its UCS name (needs a category)";
+"Rename the files with their Universal Category System names" = "Rename the files with their Universal Category System names";
 "Renamed in the catalog." = "Renamed in the catalog.";
 "Restore" = "Restore";
 "Restore Backup…" = "Restore Backup…";
@@ -382,6 +402,7 @@
 "Skipped in %@" = "Skipped in %@";
 "Some files could not be read. Show them." = "Some files could not be read. Show them.";
 "Sorts the results" = "Sorts the results";
+"Source" = "Source";
 "Space" = "Space";
 "Speed and pitch changes support mono and stereo sounds" = "Speed and pitch changes support mono and stereo sounds";
 "Start playback once the newest selected sound is ready. Off by default." = "Start playback once the newest selected sound is ready. Off by default.";
@@ -397,6 +418,8 @@
 "The audio ended before its declared length." = "The audio ended before its declared length.";
 "The catalog is opening…" = "The catalog is opening…";
 "The decoded example exceeds the 64 MiB limit. Choose a shorter clip." = "The decoded example exceeds the 64 MiB limit. Choose a shorter clip.";
+"The file changed after it was indexed. Re-index its library first." = "The file changed after it was indexed. Re-index its library first.";
+"The file is read-only." = "The file is read-only.";
 "The preview plays at its original rate and pitch" = "The preview plays at its original rate and pitch";
 "The selected library folder is unavailable." = "The selected library folder is unavailable.";
 "The source changed while it was being decoded. Try again." = "The source changed while it was being decoded. Try again.";
@@ -404,6 +427,7 @@
 "This JSON uses an unsupported WaveSearch selects version." = "This JSON uses an unsupported WaveSearch selects version.";
 "This audio format is unavailable or has no readable audio." = "This audio format is unavailable or has no readable audio.";
 "This backup has an unsupported or invalid library manifest." = "This backup has an unsupported or invalid library manifest.";
+"This changes the original files. Their audio stays exactly the same." = "This changes the original files. Their audio stays exactly the same.";
 "This deletes generated waveforms and loudness analysis. Waveforms will regenerate when previewed or during background refinement. Freed database space will be reused. Your audio files, index, favourites, and exported clips stay available." = "This deletes generated waveforms and loudness analysis. Waveforms will regenerate when previewed or during background refinement. Freed database space will be reused. Your audio files, index, favourites, and exported clips stay available.";
 "This exceeds the supported document or annotation limit." = "This exceeds the supported document or annotation limit.";
 "This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime %@ from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded." = "This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime %@ from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded.";
@@ -412,6 +436,8 @@
 "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations." = "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations.";
 "Timeline insertion status" = "Timeline insertion status";
 "UCS Categories" = "UCS Categories";
+"UCS category" = "UCS category";
+"UCS subcategory" = "UCS subcategory";
 "Unable to allocate search request" = "Unable to allocate search request";
 "Unavailable — install the optional CLAP model" = "Unavailable — install the optional CLAP model";
 "Universal waveforms" = "Universal waveforms";
@@ -441,6 +467,7 @@
 "Waiting for the Mac to cool down" = "Waiting for the Mac to cool down";
 "Waiting for the metadata scan to finish" = "Waiting for the metadata scan to finish";
 "WaveSearch" = "WaveSearch";
+"WaveSearch can only write metadata into standard WAV files." = "WaveSearch can only write metadata into standard WAV files.";
 "Waveform" = "Waveform";
 "Waveform cache deleted. Waveforms regenerate when previewed or during background refinement. Freed database space will be reused." = "Waveform cache deleted. Waveforms regenerate when previewed or during background refinement. Freed database space will be reused.";
 "Waveform cache is included in the index size. Detailed cache limit: %@." = "Waveform cache is included in the index size. Detailed cache limit: %@.";

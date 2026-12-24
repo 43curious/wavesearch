@@ -15,10 +15,12 @@
 "%@ · %u" = "%@ · %u";
 "%@ – %@" = "%@ – %@";
 "%@, %@ to %@" = "%@, de %@ a %@";
+"%@. Fields left empty stay as they are." = "%@. Los campos vacíos se quedan como están.";
 "%@. Some peaks were too loud and clipped; 32-bit float keeps them." = "%@. Algunos picos eran demasiado fuertes y se han recortado; 32 bits flotante los conserva.";
 "%lld percent" = "%lld por ciento";
 "%lld points" = "%lld puntos";
 "? or ⌘?" = "? o ⌘?";
+"A UCS name needs a category." = "Un nombre UCS necesita una categoría.";
 "About %@ remaining" = "Quedan aproximadamente %@";
 "Acoustic" = "Acústico";
 "Acoustic family" = "Familia acústica";
@@ -37,6 +39,7 @@
 "Analyzing %@ and finding matches…" = "Analizando %@ y buscando coincidencias…";
 "Analyzing waveform" = "Analizando la forma de onda";
 "Analyzing waveform…" = "Analizando la forma de onda…";
+"Another file already has that name." = "Otro archivo ya tiene ese nombre.";
 "App appearance" = "Apariencia de la app";
 "Appearance" = "Apariencia";
 "Apply the preview's rate (%@) and pitch (%@ st)" = "Aplicar la velocidad (%@) y el tono (%@ st) de la escucha";
@@ -75,6 +78,9 @@
 "Cannot read UCS categories" = "No se pueden leer las categorías UCS";
 "Cannot update tags and collections" = "No se pueden actualizar las etiquetas y colecciones";
 "Cannot use %@: %@" = "No se puede usar %@: %@";
+"Change File" = "Cambiar archivo";
+"Change Files" = "Cambiar archivos";
+"Changed %@ of %@ files." = "%@ de %@ archivos cambiados.";
 "Channels" = "Canales";
 "Check Integrity" = "Comprobar integridad";
 "Checking free disk space…" = "Comprobando el espacio libre en disco…";
@@ -122,6 +128,7 @@
 "Could not use %@ as a search example. Make sure it opens or choose another audio file." = "No se ha podido usar %@ como ejemplo de búsqueda. Comprueba que se pueda abrir o elige otro archivo de audio.";
 "Create Backup…" = "Crear copia de seguridad…";
 "Creating backup…" = "Creando copia de seguridad…";
+"Creator" = "Creador";
 "Custom semantic provider paths are configured. Installing the default pack does not change them." = "Hay rutas personalizadas del proveedor semántico. Instalar el paquete predeterminado no las cambia.";
 "Dark" = "Oscuro";
 "Database initialization failed" = "Ha fallado la inicialización de la base de datos";
@@ -133,6 +140,7 @@
 "Delete waveform cache?" = "¿Borrar la caché de formas de onda?";
 "Deleting waveform cache…" = "Borrando la caché de formas de onda…";
 "Descending" = "Descendente";
+"Description" = "Descripción";
 "Detailed waveforms" = "Formas de onda detalladas";
 "Disabled by Fast only mode" = "Desactivado en el modo Solo rápido";
 "Disk or name error" = "Error del disco o del nombre";
@@ -145,6 +153,9 @@
 "Drop one audio file to find similar sounds." = "Suelta un archivo de audio para buscar sonidos similares.";
 "Duration" = "Duración";
 "Duration unknown" = "Duración desconocida";
+"Edit Metadata" = "Editar metadatos";
+"Edit Metadata…" = "Editar metadatos…";
+"Edit the metadata inside WAV files" = "Editar los metadatos de los archivos WAV";
 "Editor copy status" = "Estado de copia para el editor";
 "Export" = "Exportar";
 "Export JSON…" = "Exportar JSON…";
@@ -157,6 +168,7 @@
 "Exporting %@ of %@…" = "Exportando %@ de %@…";
 "Exports are persistent media that editing projects may reference." = "Las exportaciones son archivos persistentes que los proyectos de edición pueden utilizar.";
 "Export…" = "Exportar…";
+"FX name" = "Nombre del efecto";
 "Fade in" = "Fundido de entrada";
 "Fade out" = "Fundido de salida";
 "Failed to read library count" = "No se ha podido leer el número de archivos de la biblioteca";
@@ -218,9 +230,11 @@
 "Keep the files in place" = "Mantener los archivos en su ubicación";
 "Keyboard Shortcuts" = "Atajos de teclado";
 "Keyboard Shortcuts…" = "Atajos de teclado…";
+"Keywords" = "Palabras clave";
 "L" = "L";
 "LAION CLAP · Apache 2.0" = "LAION CLAP · Apache 2.0";
 "Learning processing speed…" = "Aprendiendo la velocidad de procesamiento…";
+"Leave as it is" = "Dejar como está";
 "Libraries" = "Bibliotecas";
 "Library" = "Biblioteca";
 "Library changes" = "Cambios en las bibliotecas";
@@ -249,8 +263,11 @@
 "No libraries connected." = "No hay bibliotecas conectadas.";
 "No permission to read it" = "Sin permiso para leerlo";
 "No recognized UCS categories. Re-index to refresh metadata." = "No hay categorías UCS reconocidas. Reindexa para actualizar los metadatos.";
+"None" = "Ninguna";
 "Not a favourite" = "No es favorito";
 "Not installed. Downloads start only when you choose them." = "No está instalado. Las descargas solo empiezan cuando las eliges.";
+"Notes" = "Notas";
+"OK" = "OK";
 "ONNX Runtime integrity check failed. Retry to repair it." = "Ha fallado la comprobación de integridad de ONNX Runtime. Reinténtalo para repararlo.";
 "ONNX Runtime is missing or empty." = "ONNX Runtime no existe o está vacío.";
 "ONNX Runtime receipt is corrupt. Retry to repair it." = "El registro de ONNX Runtime está dañado. Reinténtalo para repararlo.";
@@ -316,6 +333,9 @@
 "Rename Collection" = "Renombrar colección";
 "Rename Tag" = "Renombrar etiqueta";
 "Rename" = "Renombrar";
+"Rename the file to %@" = "Renombrar el archivo como %@";
+"Rename the file with its UCS name (needs a category)" = "Renombrar el archivo con su nombre UCS (necesita una categoría)";
+"Rename the files with their Universal Category System names" = "Renombrar los archivos con sus nombres del Universal Category System";
 "Renamed in the catalog." = "Nombre cambiado en el catálogo.";
 "Restore" = "Restaurar";
 "Restore Backup…" = "Restaurar copia de seguridad…";
@@ -382,6 +402,7 @@
 "Skipped in %@" = "Omitidos en %@";
 "Some files could not be read. Show them." = "Algunos archivos no se han podido leer. Mostrarlos.";
 "Sorts the results" = "Ordena los resultados";
+"Source" = "Origen";
 "Space" = "Espacio";
 "Speed and pitch changes support mono and stereo sounds" = "Los cambios de velocidad y tono admiten sonidos mono y estéreo";
 "Start playback once the newest selected sound is ready. Off by default." = "Iniciar la reproducción cuando el último sonido seleccionado esté listo. Desactivado por defecto.";
@@ -397,6 +418,8 @@
 "The audio ended before its declared length." = "El audio ha terminado antes de su duración declarada.";
 "The catalog is opening…" = "El catálogo se está abriendo…";
 "The decoded example exceeds the 64 MiB limit. Choose a shorter clip." = "El ejemplo decodificado supera el límite de 64 MiB. Elige un clip más corto.";
+"The file changed after it was indexed. Re-index its library first." = "El archivo cambió después de indexarse. Vuelve a indexar su biblioteca primero.";
+"The file is read-only." = "El archivo es de solo lectura.";
 "The preview plays at its original rate and pitch" = "La escucha suena a su velocidad y tono originales";
 "The selected library folder is unavailable." = "La carpeta de biblioteca seleccionada no está disponible.";
 "The source changed while it was being decoded. Try again." = "El archivo ha cambiado durante la decodificación. Vuelve a intentarlo.";
@@ -404,6 +427,7 @@
 "This JSON uses an unsupported WaveSearch selects version." = "Este JSON usa una versión de selecciones de WaveSearch no compatible.";
 "This audio format is unavailable or has no readable audio." = "Este formato de audio no está disponible o no contiene audio legible.";
 "This backup has an unsupported or invalid library manifest." = "Esta copia tiene un manifiesto de bibliotecas no válido o de una versión no compatible.";
+"This changes the original files. Their audio stays exactly the same." = "Esto cambia los archivos originales. Su audio queda exactamente igual.";
 "This deletes generated waveforms and loudness analysis. Waveforms will regenerate when previewed or during background refinement. Freed database space will be reused. Your audio files, index, favourites, and exported clips stay available." = "Esto borra las formas de onda y el análisis de sonoridad generados. Se regenerarán durante la escucha previa o el refinamiento en segundo plano. La base de datos reutilizará el espacio liberado. El audio, el índice, los favoritos y los clips exportados seguirán disponibles.";
 "This exceeds the supported document or annotation limit." = "Se supera el límite admitido para el documento o las anotaciones.";
 "This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime %@ from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded." = "Esta acción descarga el modelo CLAP fijado desde Hugging Face y ONNX Runtime %@ de Microsoft. Los archivos se verifican antes de activarlos. Las descargas canceladas se descartan; las reparaciones conservan el paquete anterior. No se sube ningún audio.";
@@ -412,6 +436,8 @@
 "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations." = "Esto sustituye el índice, la lista de bibliotecas y los favoritos actuales. WaveSearch guardará antes una copia de recuperación del catálogo actual. El audio original y los clips exportados permanecerán en sus ubicaciones.";
 "Timeline insertion status" = "Estado de la inserción";
 "UCS Categories" = "Categorías UCS";
+"UCS category" = "Categoría UCS";
+"UCS subcategory" = "Subcategoría UCS";
 "Unable to allocate search request" = "No se ha podido crear la solicitud de búsqueda";
 "Unavailable — install the optional CLAP model" = "No disponible — instala el modelo CLAP opcional";
 "Universal waveforms" = "Formas de onda universales";
@@ -441,6 +467,7 @@
 "Waiting for the Mac to cool down" = "Esperando a que se enfríe el Mac";
 "Waiting for the metadata scan to finish" = "Esperando a que termine el análisis de metadatos";
 "WaveSearch" = "WaveSearch";
+"WaveSearch can only write metadata into standard WAV files." = "WaveSearch solo puede escribir metadatos en archivos WAV estándar.";
 "Waveform" = "Forma de onda";
 "Waveform cache deleted. Waveforms regenerate when previewed or during background refinement. Freed database space will be reused." = "Caché de formas de onda borrada. Se regenerarán durante la escucha previa o el refinamiento en segundo plano. La base de datos reutilizará el espacio liberado.";
 "Waveform cache is included in the index size. Detailed cache limit: %@." = "La caché de formas de onda se incluye en el tamaño del índice. Límite de caché detallada: %@.";

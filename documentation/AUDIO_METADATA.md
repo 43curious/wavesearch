@@ -286,3 +286,35 @@ Specifications: [ID3v2.3](https://id3.org/id3v2.3.0),
 [ID3v2.4 structure](https://id3.org/id3v2.4.0-structure),
 [ID3v2.4 frames](https://id3.org/id3v2.4.0-frames), and
 [Xiph Vorbis comments](https://xiph.org/vorbis/doc/v-comment.html).
+
+## Editing metadata
+
+**Edit Metadata…** is the only feature that changes source files, and only after
+the user confirms it. `wav_edit.zig` writes these places in little-endian RIFF
+and RF64 files:
+
+| Field | iXML | Other |
+| --- | --- | --- |
+| Description | `USER/DESCRIPTION`, `BEXT/BWF_DESCRIPTION` when present | `bext` description (first 256 bytes), `ICMT` |
+| FX name | `USER/FXNAME`, `ASWG/fxName` | `INAM` |
+| UCS category | `USER/CATID`, `CATEGORY`, `SUBCATEGORY` and their `ASWG` names | |
+| Keywords | `USER/KEYWORDS` | `IKEY` |
+| Notes, library | `USER/NOTES`, `USER/LIBRARY` and `ASWG` | |
+| Creator, source | `ASWG/creatorId`, `ASWG/sourceId` and `USER` | |
+
+`LIST INFO` entries are updated only where the file already has them. A file
+without `bext` gains one when its description is set.
+
+New chunks are appended and flushed first. The container size then takes them in,
+and only afterwards are the replaced chunks renamed to `JUNK`. Audio keeps its
+position and bytes, and an interruption leaves a readable file. Repeated edits
+therefore leave a few kilobytes of `JUNK` behind. AIFF, Wave64, RIFX and
+compressed files are refused, as are files with bytes after their container,
+UTF-16 or malformed iXML, and files that no longer match their indexed identity.
+There is no undo; keep backups of irreplaceable recordings.
+
+`file_edit.zig` updates the catalog row in the same step. The file keeps its ID,
+favourites, tags, embeddings, fingerprint and waveform. A UCS rename
+(`CatID_FXName_CreatorID_SourceID`) stays in the same folder, never replaces
+another file, and takes the parts that have no metadata from the present name.
+Projects that refer to a renamed file by path must be relinked in their editor.

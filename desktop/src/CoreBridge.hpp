@@ -144,6 +144,12 @@ public:
     static std::optional<std::string> timelineScript(uint32_t editor, const std::vector<TimelineClip>& clips,
                                                      std::string* errorOut = nullptr);
 
+    /// Descriptive metadata inside a WAV, as the JSON of `ws_metadata_read_v1`.
+    static std::optional<std::string> readMetadata(const std::string& path, std::string* errorOut = nullptr);
+    /// The Universal Category System name those fields give a file.
+    static std::optional<std::string> ucsName(const std::string& path, const std::string& json);
+    bool editMetadata(int fileId, const std::string& json, bool renameToUcs, std::string* errorOut = nullptr);
+
     /// Computes a 513-bin Hann-windowed spectrum column (dBFS in [-100, 0])
     /// from 1..32 planar Float32 channels of 1..1024 finite frames.
     static std::vector<float> spectrumColumn(const std::vector<const float*>& planes,

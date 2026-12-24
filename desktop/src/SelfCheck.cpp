@@ -1,3 +1,4 @@
+#include "MetadataDialog.hpp"
 #include "SelfCheck.hpp"
 
 #include "AudioExporter.hpp"
@@ -11,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHeaderView>
+#include <QJsonDocument>
 #include <QMimeData>
 #include <QProcess>
 #include <QSslSocket>
@@ -318,6 +320,27 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
         QFile::remove(root + QStringLiteral("/New/Deep/Glass Break.wav"));
         check(waitFor([&] { return indexed() == expected + 1; }), "deleted file disappears", QString::number(indexed()));
 #endif
+
+        {   // Metadata goes into the file, which keeps its audio, tags and analysis.
+            const QByteArray original = contents(rainPath);
+            const auto stored = [](const QString& path) {
+                return QJsonDocument::fromJson(QByteArray::fromStdString(ws::Engine::readMetadata(path.toStdString()).value_or(""))).object();
+            };
+            MetadataDialog dialog({rain}, stored(rainPath));
+            check(dialog.changes().isEmpty(), "an untouched form changes nothing");
+            dialog.description_->setPlainText(QStringLiteral("Lluvia sobre uralita"));
+            dialog.category_->setCurrentText(QStringLiteral("RAIN"));
+            dialog.subcategory_->setCurrentIndex(dialog.subcategory_->findData(QStringLiteral("RAINConc")));
+            check(dialog.changes().size() == 2 && dialog.rename_->text().contains(QStringLiteral("RAINConc_Heavy Rain_NONE_NONE")), "the UCS name is previewed", dialog.rename_->text());
+            window.applyMetadata({rain.fileId}, dialog.changes(), true);
+            const QString renamed = QStringLiteral("RAINConc_Heavy Rain_NONE_NONE.wav");
+            check(finds(QStringLiteral("uralita cat:RAINConc tag:keeper"), renamed), "edited metadata is searchable", status());
+            const QString path = model.rowCount() > 0 ? QString::fromStdString(model.fileAt(0)->path) : QString();
+            check(!QFile::exists(rainPath) && contents(path).contains(original.mid(12)), "the renamed file keeps its audio", path);
+            check(stored(path).value(QLatin1String("description")).toString() == QStringLiteral("Lluvia sobre uralita"), "metadata is stored in the file");
+            window.searchEdit_->clear();
+            waitFor([&] { return settled() && window.scansRunning_ == 0 && model.rowCount() >= expected; }, 5'000);
+        }
 
         const QString backup = scratch.filePath(QStringLiteral("copia ñ.sqlite"));
         window.onWorker([backup](LibraryWorker& w) { w.createBackup(backup); });

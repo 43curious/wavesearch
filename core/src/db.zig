@@ -502,7 +502,7 @@ pub fn columnDigest(stmt: *c.sqlite3_stmt, index: c_int) ?[32]u8 {
     return @as(*const [32]u8, @ptrCast(ptr)).*;
 }
 
-fn saveMoveDigestOn(handle: *c.sqlite3, file_id: i64, digest: [32]u8) !void {
+pub fn saveMoveDigestOn(handle: *c.sqlite3, file_id: i64, digest: [32]u8) !void {
     const stmt = try prepareOn(handle, "INSERT INTO file_move_identities(file_id,sha256) VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET sha256=excluded.sha256");
     defer _ = c.sqlite3_finalize(stmt);
     try bindInt64(stmt, 1, file_id);
@@ -1066,7 +1066,7 @@ pub fn fileIdentity(file_id: i32) !file_identity.Recorded {
     return columnIdentity(stmt, 0);
 }
 
-fn columnIdentity(stmt: *c.sqlite3_stmt, start: c_int) !file_identity.Recorded {
+pub fn columnIdentity(stmt: *c.sqlite3_stmt, start: c_int) !file_identity.Recorded {
     return .{
         .hash = c.sqlite3_column_int64(stmt, start),
         .size = c.sqlite3_column_int64(stmt, start + 1),

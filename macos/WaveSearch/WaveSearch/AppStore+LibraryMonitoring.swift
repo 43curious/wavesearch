@@ -142,20 +142,7 @@ extension AppStore {
                 folders[idx].fileCount = Int(scan.count)
                 folders[idx].skipped = scan.skipped
             }
-            // Only update favourites still present: a user may toggle one while
-            // the scan runs. Missing references remain portable/user-owned state.
-            for (oldPath, newPath) in scan.favouriteMoves where favouritePaths.contains(oldPath) {
-                favouritePaths.remove(oldPath)
-                favouritePaths.insert(newPath)
-            }
-            preferences.set(favouritePaths.sorted(), forKey: favouritesKey)
-            if selectedFile?.id == selected?.id, var current = scan.selectedFile {
-                if current.contentHash == selectedFile?.contentHash || current.path != selectedFile?.path {
-                    current.acousticGroupId = selectedFile?.acousticGroupId ?? 0
-                }
-                selectedFile = current
-                PlayerController.shared.relocate(current)
-            }
+            followFiles(moves: scan.favouriteMoves, selected: scan.selectedFile)
             // Searchability is the foreground completion boundary. Expensive
             // refinement continues in small batches at utility priority.
             saveFolders()

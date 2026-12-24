@@ -83,7 +83,10 @@ searches, folders and saved lists, with sorting, offsets and the total count.
 transaction. `ws_timeline_script_v1` (`WS_CAP_TIMELINE_SCRIPT`) returns the script
 that places sounds in a running editor. `ws_export_create_v1`, `ws_export_write_v1`,
 `ws_export_finish_v1` and `ws_export_destroy` (`WS_CAP_WAV_EXPORT`) write
-host-rendered PCM as a WAV with its source's metadata.
+host-rendered PCM as a WAV with its source's metadata. `ws_metadata_read_v1`,
+`ws_metadata_ucs_name_v1`, `ws_metadata_edit_v1` and `ws_ucs_categories_v1`
+(`WS_CAP_METADATA_EDIT`) edit the metadata of WAV files; see
+[metadata editing](AUDIO_METADATA.md#editing-metadata).
 
 ### Changes in ABI 2
 

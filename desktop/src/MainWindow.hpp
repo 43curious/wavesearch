@@ -69,6 +69,9 @@ private:
     void selectRow(int row, bool autoplay = false);
     void toggleFavourite();
     void exportSelection();
+    void editMetadata();
+    void showMetadataDialog(const std::vector<SoundFile>& sounds, const QJsonObject& stored);
+    void applyMetadata(const std::vector<int>& ids, const QJsonObject& changes, bool renameToUcs);
     void insertInTimeline(const TimelineEditor& editor);
     /// The selected rows in list order, or the sound in the player.
     std::vector<SoundFile> selection() const;
@@ -95,6 +98,8 @@ private:
     TimelineInserter* inserter_ = nullptr;
     AudioExporter* exporter_ = nullptr;
     QAction* exportAction_ = nullptr;
+    QAction* metadataAction_ = nullptr;
+    std::vector<SoundFile> metadataSounds_; // Waiting for their stored fields.
     QList<QAction*> insertActions_; // One for each installed editor.
     ResultsModel* resultsModel_ = nullptr;
 
@@ -121,6 +126,7 @@ private:
     int nextFolderId_ = 1;
     int scansRunning_ = 0;
     quint64 browseToken_ = 0;
+    QString notice_; // Shown instead of the next list's count.
     BrowseRequest shown_; // The first page of what the results list holds.
     int64_t total_ = 0;
     int64_t nextOffset_ = 0;

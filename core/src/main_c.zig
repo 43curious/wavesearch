@@ -23,6 +23,9 @@ pub const WSSelectsImportReport = types.WSSelectsImportReport;
 const selects = @import("selects.zig");
 const timeline_script = @import("timeline_script.zig");
 const wav_export = @import("wav_export.zig");
+const wav_edit = @import("wav_edit.zig");
+const file_edit = @import("file_edit.zig");
+const ucs = @import("ucs.zig");
 const WSExportOptions = @import("c").WSExportOptions;
 const WSTimelineClip = @import("c").WSTimelineClip;
 pub const WSCategory = types.WSCategory;
@@ -56,7 +59,7 @@ pub export fn ws_capabilities() u64 {
     // Compiled API families, independent of mutable catalog/provider state.
     const c = @import("c");
     return c.WS_CAP_QUERY_CANCELLATION | c.WS_CAP_WAVEFORM_V1 |
-        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT | c.WS_CAP_WAV_EXPORT;
+        c.WS_CAP_CLAP | c.WS_CAP_FILE_LOOKUP | c.WS_CAP_FILE_METADATA | c.WS_CAP_UCS_CATEGORIES | c.WS_CAP_PORTABLE_SELECTS | c.WS_CAP_SPECTRUM | c.WS_CAP_SELECTS_REMOVE | c.WS_CAP_SELECTS_RENAME | c.WS_CAP_HOST_AUDIO | c.WS_CAP_SUBTREE_SCAN | c.WS_CAP_REFINEMENT_POLICY | c.WS_CAP_CORE_FORMATS | c.WS_CAP_PARALLEL_SCAN | c.WS_CAP_LONG_PATHS | c.WS_CAP_ENGINE_HANDLE | c.WS_CAP_SCAN_ISSUES | c.WS_CAP_SEARCH_PAGES | c.WS_CAP_SELECTS_BATCH | c.WS_CAP_TIMELINE_SCRIPT | c.WS_CAP_WAV_EXPORT | c.WS_CAP_METADATA_EDIT;
 }
 
 pub export fn ws_core_decodes_path(path: ?[*:0]const u8) c_int {
@@ -507,6 +510,54 @@ fn timelineScript(editor: u32, clips: ?[*]const WSTimelineClip, count: u32) ![:0
         .stop = clip.end_seconds,
     };
     return timeline_script.write(allocator, target, items[0..count]);
+}
+fn metadataFields(arena: std.mem.Allocator, json: ?[*:0]const u8) !wav_edit.Fields {
+    const text = std.mem.span(json orelse return error.InvalidMetadataValue);
+    if (text.len > 8 * 6 * wav_edit.MAX_VALUE) return error.InvalidMetadataValue;
+    return std.json.parseFromSliceLeaky(wav_edit.Fields, arena, text, .{}) catch |err| switch (err) {
+        error.OutOfMemory => err,
+        else => error.InvalidMetadataValue,
+    };
+}
+fn metadataRead(arena: std.mem.Allocator, path: ?[*:0]const u8) ![]const u8 {
+    const fields = try wav_edit.read(arena, sync.blockingIo(), std.mem.span(path orelse return error.FileNotFound));
+    return std.json.Stringify.valueAlloc(arena, fields, .{});
+}
+fn metadataUcsName(arena: std.mem.Allocator, path: ?[*:0]const u8, json: ?[*:0]const u8) ![]const u8 {
+    const name = try wav_edit.ucsName(arena, std.mem.span(path orelse return error.FileNotFound), try metadataFields(arena, json));
+    return name orelse error.IncompleteUCSName;
+}
+/// The body's text for the host to free, or null with the diagnostic recorded.
+fn hostText(comptime body: anytype, args: anytype) ?[*:0]u8 {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const text = @call(.auto, body, .{arena.allocator()} ++ args) catch |err| {
+        setLastError(err);
+        return null;
+    };
+    const copy = allocator.dupeSentinel(u8, text, 0) catch |err| {
+        setLastError(err);
+        return null;
+    };
+    return copy.ptr;
+}
+pub export fn ws_metadata_read_v1(path: ?[*:0]const u8) ?[*:0]u8 {
+    return hostText(metadataRead, .{path});
+}
+pub export fn ws_metadata_ucs_name_v1(path: ?[*:0]const u8, json: ?[*:0]const u8) ?[*:0]u8 {
+    return hostText(metadataUcsName, .{ path, json });
+}
+pub export fn ws_metadata_edit_v1(file_id: c_int, json: ?[*:0]const u8, rename_to_ucs: c_int) c_int {
+    if (file_id <= 0 or (rename_to_ucs != 0 and rename_to_ucs != 1)) return fail("InvalidMetadataEdit");
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const fields = metadataFields(arena.allocator(), json) catch |err| return failErr(err);
+    lockMutations();
+    defer mutation_mutex.unlock();
+    return cStatus(file_edit.edit(allocator, sync.blockingIo(), file_id, fields, .{ .ucs_name = rename_to_ucs == 1 }));
+}
+pub export fn ws_ucs_categories_v1() [*:0]const u8 {
+    return ucs.table;
 }
 fn exportWriter(handle: *anyopaque) *wav_export.Writer {
     return @ptrCast(@alignCast(handle));

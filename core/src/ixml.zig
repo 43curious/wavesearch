@@ -79,8 +79,50 @@ pub fn rawText(xml: []const u8, path: []const []const u8) !?[]const u8 {
     return xml[element.inner..element.inner_end];
 }
 
-fn escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, text: []const u8) !void {
-    for (text) |byte| switch (byte) {
+/// Character data as plain text: comments and tags dropped, entities decoded.
+pub fn text(allocator: std.mem.Allocator, raw: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var pos: usize = 0;
+    while (pos < raw.len) {
+        const rest = raw[pos..];
+        if (std.mem.startsWith(u8, rest, "<![CDATA[")) {
+            const end = std.mem.indexOf(u8, rest, "]]>") orelse rest.len;
+            try out.appendSlice(allocator, rest[9..end]);
+            pos += @min(end + 3, rest.len);
+        } else if (rest[0] == '<') {
+            const closing: []const u8 = if (std.mem.startsWith(u8, rest, "<!--")) "-->" else ">";
+            pos += (std.mem.indexOf(u8, rest, closing) orelse rest.len - closing.len) + closing.len;
+        } else if (rest[0] == '&') {
+            const end = std.mem.indexOfScalar(u8, rest[0..@min(rest.len, 12)], ';') orelse {
+                try out.append(allocator, '&');
+                pos += 1;
+                continue;
+            };
+            if (entity(rest[1..end])) |scalar| {
+                var encoded: [4]u8 = undefined;
+                const len = std.unicode.utf8Encode(scalar, &encoded) catch 0;
+                try out.appendSlice(allocator, encoded[0..len]);
+            } else try out.appendSlice(allocator, rest[0 .. end + 1]);
+            pos += end + 1;
+        } else {
+            try out.append(allocator, rest[0]);
+            pos += 1;
+        }
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn entity(name: []const u8) ?u21 {
+    const known = .{ .{ "amp", '&' }, .{ "lt", '<' }, .{ "gt", '>' }, .{ "quot", '"' }, .{ "apos", '\'' } };
+    inline for (known) |pair| if (std.mem.eql(u8, name, pair[0])) return pair[1];
+    if (std.mem.startsWith(u8, name, "#x")) return std.fmt.parseInt(u21, name[2..], 16) catch null;
+    if (std.mem.startsWith(u8, name, "#")) return std.fmt.parseInt(u21, name[1..], 10) catch null;
+    return null;
+}
+
+fn escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, plain: []const u8) !void {
+    for (plain) |byte| switch (byte) {
         '&' => try out.appendSlice(allocator, "&amp;"),
         '<' => try out.appendSlice(allocator, "&lt;"),
         '>' => try out.appendSlice(allocator, "&gt;"),
@@ -91,10 +133,10 @@ fn escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, text: []const u
 
 /// Replaces the element's contents, or adds it under its parent, which is added too.
 /// The caller owns the returned document.
-pub fn set(allocator: std.mem.Allocator, xml: []const u8, path: []const []const u8, text: []const u8) ![]u8 {
+pub fn set(allocator: std.mem.Allocator, xml: []const u8, path: []const []const u8, plain: []const u8) ![]u8 {
     var value: std.ArrayList(u8) = .empty;
     defer value.deinit(allocator);
-    try escape(&value, allocator, text);
+    try escape(&value, allocator, plain);
     var missing = path.len;
     const target = while (true) : (missing -= 1) {
         if (try find(xml, path[0..missing])) |element| break element;
@@ -120,9 +162,9 @@ pub fn set(allocator: std.mem.Allocator, xml: []const u8, path: []const []const 
 }
 
 /// Like `set`, but does nothing when the document has no such element.
-pub fn replace(allocator: std.mem.Allocator, xml: []const u8, path: []const []const u8, text: []const u8) ![]u8 {
+pub fn replace(allocator: std.mem.Allocator, xml: []const u8, path: []const []const u8, plain: []const u8) ![]u8 {
     if (try find(xml, path) == null) return allocator.dupe(u8, xml);
-    return set(allocator, xml, path, text);
+    return set(allocator, xml, path, plain);
 }
 
 test "iXML edits change one element and keep the rest" {

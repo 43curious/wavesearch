@@ -53,6 +53,7 @@ test "module tests are included" {
     _ = @import("timeline_script.zig");
     _ = @import("ixml.zig");
     _ = @import("tests_wav_export.zig");
+    _ = @import("tests_file_edit.zig");
 }
 
 test "FTS query building quotes tokens and duration parsing is bounded" {
@@ -1222,32 +1223,7 @@ test "verified rename retains ID, embeddings, fingerprints and retimed waveform 
     _ = try acoustic.indexPending(allocator, 1, 1);
     const algorithm_id = try db.fingerprints.ensureFingerprintAlgorithm(fingerprint.ALGORITHM_KEY);
     const before_acoustic = try db.fingerprints.fingerprintStatus(algorithm_id);
-    const config = waveform.types.WSWaveformAnalyzerConfig{
-        .struct_size = @sizeOf(waveform.types.WSWaveformAnalyzerConfig),
-        .version = 1,
-        .purpose = waveform.PURPOSE_DETAILED,
-        .flags = waveform.FLAG_LOUDNESS,
-        .backend = waveform.BACKEND_PORTABLE,
-        .reserved0 = 0,
-        .sample_rate = 8000,
-        .total_frames = 1,
-        .channel_count = 1,
-        .reserved1 = 0,
-        .source_file_size = old.file_size,
-        .source_mtime_ns = old.mtime_ns,
-        .source_content_hash = old.content_hash,
-        .reserved = .{ 0, 0 },
-    };
-    const analyzer = try waveform.Analyzer.create(allocator, config);
-    defer analyzer.deinit();
-    const sample = [_]f32{0.25};
-    try analyzer.push(.{ .struct_size = @sizeOf(waveform.types.WSWaveformPCMBuffer), .version = 1, .layout = waveform.LAYOUT_INTERLEAVED, .channel_count = 1, .frame_count = 1, .interleaved = &sample, .planes = null, .reserved = .{ 0, 0 } });
-    const result = try analyzer.finish();
-    defer result.deinit();
-    const blob = try allocator.alloc(u8, try waveform.serializedSize(result, waveform.TIER_UNIVERSAL));
-    defer allocator.free(blob);
-    _ = try waveform.serialize(result, waveform.TIER_UNIVERSAL, blob);
-    try db.waveforms.storeWaveformTiers(@intCast(old.id), old.content_hash, old.file_size, old.mtime_ns, 3, blob, null);
+    try support.storeWaveform(old);
     try fixture.tmp.dir.rename("sounds/old.wav", fixture.tmp.dir, "sounds/nested/new.wav", io);
     var moved = try fixture.tmp.dir.openFile(io, "sounds/nested/new.wav", .{ .mode = .read_write });
     defer moved.close(io);

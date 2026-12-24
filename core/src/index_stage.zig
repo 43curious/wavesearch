@@ -26,6 +26,7 @@ const ws_sqlite_transient = db.ws_sqlite_transient;
 /// the source is unchanged. Version 8 adds compressed durations and drops
 /// machine values from XML search text.
 const METADATA_EXTRACTION_VERSION = "11";
+const SAVE_METADATA = "INSERT INTO file_audio_metadata(file_id,channels,sample_rate,bit_depth,encoding,limited,extraction_version) VALUES(?,?,?,?,?,?," ++ METADATA_EXTRACTION_VERSION ++ ") ON CONFLICT(file_id) DO UPDATE SET channels=excluded.channels,sample_rate=excluded.sample_rate,bit_depth=excluded.bit_depth,encoding=excluded.encoding,limited=excluded.limited,extraction_version=" ++ METADATA_EXTRACTION_VERSION;
 
 // Caller holds db.index_connection_mutex, so the captured catalog cannot be closed
 // or replaced until this short-lived connection has finalized its statements.
@@ -306,7 +307,7 @@ pub const IndexStage = struct {
         _ = c.sqlite3_reset(probe);
         if (!possible) return;
         try self.ensureMoveIndexes();
-        const moves = try prepareOn(self.handle, "SELECT o.file_id,s.relative_path,s.path,s.name,s.search_text,s.duration_ms,s.mtime_ns,s.content_hash,o.content_hash,o.sha256 FROM old_files o JOIN scanned s ON s.sha256=o.sha256 AND s.file_size=o.file_size WHERE o.seen=0 AND o.sha256 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM old_files p WHERE p.relative_path=s.relative_path) AND (SELECT COUNT(*) FROM old_files d WHERE d.sha256=o.sha256)=1 AND (SELECT COUNT(*) FROM scanned d WHERE d.sha256=s.sha256)=1 ORDER BY o.relative_path");
+        const moves = try prepareOn(self.handle, "SELECT o.file_id,s.relative_path,s.path,s.name,s.search_text,s.duration_ms,s.mtime_ns,s.content_hash,o.content_hash,o.sha256,s.file_size FROM old_files o JOIN scanned s ON s.sha256=o.sha256 AND s.file_size=o.file_size WHERE o.seen=0 AND o.sha256 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM old_files p WHERE p.relative_path=s.relative_path) AND (SELECT COUNT(*) FROM old_files d WHERE d.sha256=o.sha256)=1 AND (SELECT COUNT(*) FROM scanned d WHERE d.sha256=s.sha256)=1 ORDER BY o.relative_path");
         defer _ = c.sqlite3_finalize(moves);
         // Subtree scans stage only changed directories into `old_files`, so
         // check uniqueness against the whole library's committed proofs via
@@ -332,7 +333,7 @@ pub const IndexStage = struct {
             const mtime = c.sqlite3_column_int64(moves, 6);
             const hash = c.sqlite3_column_int64(moves, 7);
             const old_hash = c.sqlite3_column_int64(moves, 8);
-            const tiers = try RetimedWaveforms.load(live, id, mtime, hash);
+            const tiers = try RetimedWaveforms.load(live, id, c.sqlite3_column_int64(moves, 10), mtime, hash);
             defer if (tiers) |value| value.deinit();
             _ = c.sqlite3_reset(move);
             for (1..5) |i| try bindText(move, @intCast(i), columnSlice(moves, @intCast(i)));
@@ -466,21 +467,22 @@ const RetimedWaveforms = struct {
     codec: i32,
     access: i64,
 
-    fn load(handle: *c.sqlite3, id: i64, mtime: i64, hash: i64) !?RetimedWaveforms {
-        const stmt = try prepareOn(handle, "SELECT universal_blob,detailed_blob,source_content_hash,source_file_size,codec_version,detailed_access_ns FROM waveform_tiers WHERE file_id=? AND (source_mtime_ns!=? OR source_content_hash!=?)");
+    fn load(handle: *c.sqlite3, id: i64, size: i64, mtime: i64, hash: i64) !?RetimedWaveforms {
+        const stmt = try prepareOn(handle, "SELECT universal_blob,detailed_blob,codec_version,detailed_access_ns FROM waveform_tiers WHERE file_id=? AND (source_mtime_ns!=? OR source_content_hash!=? OR source_file_size!=?)");
         defer _ = c.sqlite3_finalize(stmt);
         try bindInt64(stmt, 1, id);
         try bindInt64(stmt, 2, mtime);
         try bindInt64(stmt, 3, hash);
+        try bindInt64(stmt, 4, size);
         const rc = c.sqlite3_step(stmt);
         if (rc == c.SQLITE_DONE) return null;
         if (rc != c.SQLITE_ROW) return error.StepFailed;
-        const universal = (try retime(stmt, 0, mtime, hash)) orelse return null;
+        const universal = (try retime(stmt, 0, size, mtime, hash)) orelse return null;
         errdefer std.heap.c_allocator.free(universal);
-        return .{ .universal = universal, .detailed = try retime(stmt, 1, mtime, hash), .hash = hash, .size = c.sqlite3_column_int64(stmt, 3), .codec = c.sqlite3_column_int(stmt, 4), .access = c.sqlite3_column_int64(stmt, 5) };
+        return .{ .universal = universal, .detailed = try retime(stmt, 1, size, mtime, hash), .hash = hash, .size = size, .codec = c.sqlite3_column_int(stmt, 2), .access = c.sqlite3_column_int64(stmt, 3) };
     }
 
-    fn retime(stmt: *c.sqlite3_stmt, column: c_int, mtime: i64, hash: i64) !?[]u8 {
+    fn retime(stmt: *c.sqlite3_stmt, column: c_int, size: i64, mtime: i64, hash: i64) !?[]u8 {
         const waveform = @import("waveform.zig");
         const len = c.sqlite3_column_bytes(stmt, column);
         if (len <= 0 or len > 4 * 1024 * 1024) return null;
@@ -488,6 +490,7 @@ const RetimedWaveforms = struct {
         const bytes = @as([*]const u8, @ptrCast(ptr))[0..@intCast(len)];
         const result = waveform.deserialize(std.heap.c_allocator, bytes) catch return null;
         defer result.deinit();
+        result.source_file_size = size;
         result.source_mtime_ns = mtime;
         result.source_content_hash = hash;
         const output = try std.heap.c_allocator.alloc(u8, bytes.len);
@@ -519,6 +522,53 @@ const RetimedWaveforms = struct {
         if (self.detailed) |blob| std.heap.c_allocator.free(blob);
     }
 };
+
+/// Republishes one file whose descriptive metadata or name WaveSearch changed.
+/// Its audio is the same, so analysis is rebound as for a verified move.
+pub fn publishEdit(file_id: i32, old_hash: i64, file: ScannedFile) !void {
+    db.index_connection_mutex.lock();
+    defer db.index_connection_mutex.unlock();
+    const live = try IndexConnection.init();
+    defer live.deinit();
+    const h = live.handle;
+    try execOn(h, "BEGIN IMMEDIATE;");
+    errdefer execOn(h, "ROLLBACK;") catch {};
+    const tiers = try RetimedWaveforms.load(h, file_id, file.file_size, file.mtime_ns, file.content_hash);
+    defer if (tiers) |value| value.deinit();
+    {
+        const update = try prepareOn(h, "UPDATE files SET relative_path=?,path=?,name=?,search_text=?,duration_ms=?,file_size=?,mtime_ns=?,content_hash=? WHERE id=? AND content_hash=?");
+        defer _ = c.sqlite3_finalize(update);
+        for ([_][]const u8{ file.relative_path, file.path, file.name, file.search_text }, 1..) |value, i| try bindText(update, @intCast(i), value);
+        try bindInt(update, 5, file.duration_ms);
+        for ([_]i64{ file.file_size, file.mtime_ns, file.content_hash, file_id, old_hash }, 6..) |value, i| try bindInt64(update, @intCast(i), value);
+        db.verified_move_id = file_id;
+        defer db.verified_move_id = 0;
+        if (c.sqlite3_step(update) != c.SQLITE_DONE) return error.UpdateFailed;
+        if (c.sqlite3_changes(h) == 0) return error.StaleContentIdentity;
+    }
+    if (tiers) |value| try value.restore(h, file_id, file.mtime_ns);
+    try rebindAnalysisOn(h, file_id, old_hash, file.content_hash);
+    {
+        // The update's triggers cleared what described the previous bytes.
+        const details = try prepareOn(h, "UPDATE files SET description=?,ucs_id=?,identity_kind=?,hash_algorithm=? WHERE id=?");
+        defer _ = c.sqlite3_finalize(details);
+        try bindText(details, 1, file.description);
+        if (file.ucs_id) |id| try bindInt64(details, 2, id);
+        try bindInt64(details, 3, @backingInt(file.identity_kind));
+        try bindInt64(details, 4, @backingInt(file.hash_algorithm));
+        try bindInt(details, 5, file_id);
+        if (c.sqlite3_step(details) != c.SQLITE_DONE) return error.UpdateFailed;
+    }
+    if (file.metadata != null) {
+        const metadata = try prepareOn(h, SAVE_METADATA);
+        defer _ = c.sqlite3_finalize(metadata);
+        try bindInt64(metadata, 1, file_id);
+        try bindTechnical(metadata, 2, file.metadata);
+        if (c.sqlite3_step(metadata) != c.SQLITE_DONE) return error.UpdateFailed;
+    }
+    if (file.sha256) |digest| try db.saveMoveDigestOn(h, file_id, digest);
+    try execOn(h, "COMMIT;");
+}
 
 pub fn applyFolderIndex(folder_id: i32, files: []const ScannedFile) !void {
     return applyFolderIndexCancellable(folder_id, files, null);
@@ -567,7 +617,7 @@ fn applyFolderIndexRows(folder_id: i32, files: []const ScannedFile, stage: ?*Ind
     defer _ = c.sqlite3_finalize(update_description);
     const update_metadata_fields = try prepareOn(h, "UPDATE files SET search_text=?1,duration_ms=?2 WHERE id=?3 AND (search_text!=?1 OR duration_ms!=?2)");
     defer _ = c.sqlite3_finalize(update_metadata_fields);
-    const update_metadata = try prepareOn(h, "INSERT INTO file_audio_metadata(file_id,channels,sample_rate,bit_depth,encoding,limited,extraction_version) VALUES(?,?,?,?,?,?," ++ METADATA_EXTRACTION_VERSION ++ ") ON CONFLICT(file_id) DO UPDATE SET channels=excluded.channels,sample_rate=excluded.sample_rate,bit_depth=excluded.bit_depth,encoding=excluded.encoding,limited=excluded.limited,extraction_version=" ++ METADATA_EXTRACTION_VERSION);
+    const update_metadata = try prepareOn(h, SAVE_METADATA);
     defer _ = c.sqlite3_finalize(update_metadata);
     const update_identity = try prepareOn(h, "UPDATE files SET identity_kind=?1,hash_algorithm=?2 WHERE id=?3 AND (identity_kind!=?1 OR hash_algorithm!=?2)");
     defer _ = c.sqlite3_finalize(update_identity);

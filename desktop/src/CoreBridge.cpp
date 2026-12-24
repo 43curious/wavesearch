@@ -378,17 +378,36 @@ bool Engine::renameSelects(uint32_t kind, const std::string& oldName, const std:
     return true;
 }
 
+namespace {
+std::optional<std::string> takeText(char* text, std::string* errorOut, const char* fallback) {
+    if (!text) {
+        assignError(errorOut, fallback);
+        return std::nullopt;
+    }
+    std::string copy(text);
+    ws_selects_json_free_v1(text);
+    return copy;
+}
+} // namespace
+
+std::optional<std::string> Engine::readMetadata(const std::string& path, std::string* errorOut) {
+    return takeText(ws_metadata_read_v1(path.c_str()), errorOut, "Failed to read metadata");
+}
+
+std::optional<std::string> Engine::ucsName(const std::string& path, const std::string& json) {
+    return takeText(ws_metadata_ucs_name_v1(path.c_str(), json.c_str()), nullptr, "");
+}
+
+bool Engine::editMetadata(int fileId, const std::string& json, bool renameToUcs, std::string* errorOut) {
+    if (ws_metadata_edit_v1(fileId, json.c_str(), renameToUcs ? 1 : 0) == 0) return true;
+    assignError(errorOut, "Failed to edit metadata");
+    return false;
+}
+
 std::optional<std::string> Engine::timelineScript(uint32_t editor, const std::vector<TimelineClip>& clips, std::string* errorOut) {
     std::vector<WSTimelineClip> raw;
     for (const auto& clip : clips) raw.push_back({clip.path.c_str(), clip.startSeconds, clip.endSeconds});
-    char* script = ws_timeline_script_v1(editor, raw.data(), static_cast<uint32_t>(raw.size()));
-    if (!script) {
-        assignError(errorOut, "Failed to write the timeline script");
-        return std::nullopt;
-    }
-    std::string copy(script);
-    ws_selects_json_free_v1(script);
-    return copy;
+    return takeText(ws_timeline_script_v1(editor, raw.data(), static_cast<uint32_t>(raw.size())), errorOut, "Failed to write the timeline script");
 }
 
 std::optional<std::string> Engine::exportSelectsJson(std::string* errorOut) const {

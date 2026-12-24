@@ -1,11 +1,13 @@
 const std = @import("std");
 
 pub const version = "8.2.1";
+/// `CatID<tab>CATEGORY<tab>SUBCATEGORY` lines.
+pub const table: [:0]const u8 = @embedFile("data/ucs-8.2.1.tsv");
 pub const Entry = struct { id: []const u8, category: []const u8, subcategory: []const u8 };
 pub const entries: [753]Entry = blk: {
     @setEvalBranchQuota(100_000);
     var result: [753]Entry = undefined;
-    var lines = std.mem.tokenizeScalar(u8, @embedFile("data/ucs-8.2.1.tsv"), '\n');
+    var lines = std.mem.tokenizeScalar(u8, table, '\n');
     var i: usize = 0;
     while (lines.next()) |line| : (i += 1) {
         var fields = std.mem.splitScalar(u8, line, '\t');

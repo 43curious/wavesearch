@@ -8,6 +8,10 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- **Edit Metadata…** writes the description, FX name, UCS category, keywords,
+  notes, library, creator and source into WAV files, one or many, and can rename
+  them with their UCS names. The audio is not touched, and favourites, tags and
+  analysis stay with the file (`WS_CAP_METADATA_EDIT`).
 - **Export…** writes the selected sounds or range as you hear them, with the
   preview's speed and pitch, fades, and a chosen bit depth and sample rate. WAV
   metadata such as the BWF description, time reference and iXML is kept
@@ -496,6 +500,7 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Fixed
 
+- Decode WAV files whose last, odd-length chunk lacks its pad byte.
 - Broad searches no longer stop at 256 results. Both apps load every match while
   scrolling, show how many there are, and say when nothing contains the words and
   they show the closest matches instead.

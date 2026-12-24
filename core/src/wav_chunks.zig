@@ -96,9 +96,9 @@ pub const Walker = struct {
             raw_size;
         const payload = self.position + 8;
         const end = std.math.add(u64, payload, size) catch return error.MalformedChunk;
-        const next_position = std.math.add(u64, end, size & 1) catch return error.MalformedChunk;
-        if (next_position > self.end) return error.TruncatedChunk;
-        return .{ .id = header[0..4].*, .payload = payload, .size = size, .next = next_position };
+        if (end > self.end) return error.TruncatedChunk;
+        // Some writers leave out the last chunk's pad byte.
+        return .{ .id = header[0..4].*, .payload = payload, .size = size, .next = @min(end + (size & 1), self.end) };
     }
 };
 

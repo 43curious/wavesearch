@@ -252,6 +252,7 @@ private struct ResultRow: View {
             if !store.search.selectedIDs.contains(file.id) { store.selectFile(file) }
             store.showsSelects = true
         }
+        Button("Edit Metadata…") { MetadataEditor.shared.editing = store.search.targets(of: file) }
         Button("Export…") { AudioExporter.shared.choosing = store.search.targets(of: file) }
         ForEach(TimelineEditor.installed) { editor in
             Button("Insert in \(editor.name)") {

@@ -52,7 +52,7 @@ Read these references when touching the corresponding behavior:
 | Playback, waveforms, selected-range imports, timeline insertion | [Audio preview](documentation/WAVEFORM_AND_AUDIO_PREVIEW.md); [algorithm and cache](documentation/WAVEFORM_ALGORITHM.md) |
 | Native editor acceptance or import-fixture preparation | [Editor import acceptance](documentation/EDITOR_IMPORT_ACCEPTANCE.md) (opt-in helpers create persistent fixture exports) |
 | Search ranking, storage, or performance | [Search optimization records](documentation/history/SEARCH_OPTIMIZATION_RESULTS.md); [lexical vocabulary](documentation/LEXICAL_SEARCH.md); [benchmarks](documentation/BENCHMARKS.md) |
-| Audio metadata parsing or browsing headers | [Sparse metadata and cache identity](documentation/AUDIO_METADATA.md) |
+| Audio metadata parsing, editing or browsing headers | [Sparse metadata and cache identity](documentation/AUDIO_METADATA.md) |
 | Filesystem scans, watching, or file moves | [Reconciliation and move proofs](documentation/LIBRARY_RECONCILIATION.md); [Operations](documentation/OPERATIONS.md) |
 | Refinement queues, retries, or queue migration | [Durable refinement](documentation/REFINEMENT_QUEUES.md) |
 | CLAP loading, installation, preprocessing, or semantic coverage | [Model contract](core/models/README.md); [relevance acceptance](core/models/RELEVANCE.md); [coverage experiment](documentation/SEMANTIC_COVERAGE_EXPERIMENT.md) |
@@ -134,6 +134,9 @@ historical notes against the implementation before relying on them.
 - Scope bare preview/navigation keys to results focus. Preserve text editing
   and native control keys, and provide keyboard and accessibility alternatives
   to pointer-only interactions. See [accessibility](documentation/ACCESSIBILITY.md).
+- Only an explicit metadata edit may change a user's source file. It goes through
+  `core/src/file_edit.zig`, which never moves or rewrites audio bytes. See
+  [metadata editing](documentation/AUDIO_METADATA.md#editing-metadata).
 - Editor imports default to **Keep the files in place**, passing the full
   original URL even for a selected range. **Copy files to Exports** copies whole
   files unchanged and renders partial selections as PCM24 WAVs. Exports are

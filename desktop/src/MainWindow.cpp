@@ -1,6 +1,8 @@
 #include "MainWindow.hpp"
 
+#include "CoreText.hpp"
 #include "ExportDialog.hpp"
+#include "MetadataDialog.hpp"
 
 #include <QAction>
 #include <QActionGroup>
@@ -14,6 +16,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLocale>
 #include <QMenu>
@@ -167,7 +170,8 @@ void MainWindow::connectWorker() {
                 }
                 if (libraries_.isEmpty()) statusLabel_->setText(tr("Add a library to start"));
                 else if (page.approximate) statusLabel_->setText(tr("%1 that come close; nothing has these words").arg(soundCount(static_cast<int>(total_))));
-                else statusLabel_->setText(soundCount(static_cast<int>(total_)));
+                else statusLabel_->setText(notice_.isEmpty() ? soundCount(static_cast<int>(total_)) : notice_);
+                notice_.clear();
             });
     connect(worker_, &LibraryWorker::categoriesLoaded, this, [this](const std::vector<ws::CategoryFacet>& facets) {
         const QSignalBlocker blocker(categoryBox_);
@@ -179,6 +183,28 @@ void MainWindow::connectWorker() {
         }
     });
     connect(worker_, &LibraryWorker::metadataLoaded, resultsModel_, &ResultsModel::setMetadata);
+    connect(worker_, &LibraryWorker::metadataRead, this, [this](const QByteArray& json, const QString& error) {
+        const auto sounds = std::exchange(metadataSounds_, {});
+        if (sounds.empty()) return;
+        if (error.isEmpty()) showMetadataDialog(sounds, QJsonDocument::fromJson(json).object());
+        else statusLabel_->setText(MetadataDialog::explain(error));
+    });
+    connect(worker_, &LibraryWorker::metadataEdited, this, [this](int changed, int total, const QString& error) {
+        // A renamed sound may no longer match the search, but stays in the player.
+        if (selectedFile_) {
+            const QString path = catalogPath(selectedFile_->fileId);
+            if (!path.isEmpty()) {
+                selectedFile_->path = path.toStdString();
+                selectedFile_->name = QFileInfo(path).fileName().toStdString();
+                titleLabel_->setText(QFileInfo(path).fileName());
+                player_->load(selectedFile_->fileId, path, false);
+            }
+        }
+        const QString result = tr("Changed %1 of %2 files").arg(changed).arg(total);
+        notice_ = result;
+        browse(shown_);
+        if (!error.isEmpty()) QMessageBox::warning(this, tr("Edit Metadata"), tr("%1. %2").arg(result, MetadataDialog::explain(error)));
+    });
     connect(worker_, &LibraryWorker::selectsLoaded, this, [this](const Selects& selects) {
         selects_ = selects;
         updateFavouriteButton();
@@ -245,6 +271,7 @@ void MainWindow::buildMenus() {
     menu->addAction(tr("Remove Selected Library"), this, &MainWindow::removeSelectedLibrary);
     menu->addSeparator();
     menu->addAction(tr("Tags, Collections && Selects…"), this, &MainWindow::openSelectsDialog);
+    metadataAction_ = menu->addAction(tr("Edit Metadata…"), QKeySequence(Qt::CTRL | Qt::Key_I), this, &MainWindow::editMetadata);
     exportAction_ = menu->addAction(tr("Export…"), QKeySequence(Qt::CTRL | Qt::Key_E), this, &MainWindow::exportSelection);
     for (const auto& editor : TimelineEditor::installed()) {
         auto* action = menu->addAction(tr("Insert at the Playhead of %1").arg(editor.name), this, [this, editor] { insertInTimeline(editor); });
@@ -383,6 +410,7 @@ QWidget* MainWindow::buildWorkspace() {
         menu.addAction(tr("Find Similar Sounds"), this, &MainWindow::triggerSimilarSearch);
         menu.addAction(favouriteButton_->isChecked() ? tr("Remove from Favourites") : tr("Add to Favourites"), this, &MainWindow::toggleFavourite);
         menu.addAction(tr("Tags and Collections…"), this, &MainWindow::openSelectsDialog);
+        menu.addAction(metadataAction_);
         menu.addAction(exportAction_);
         menu.addActions(insertActions_);
         menu.addAction(tr("Reveal in File Manager"), this, &MainWindow::revealSelectedFile);
@@ -797,6 +825,33 @@ void MainWindow::exportSelection() {
     if (dialog.exec() != QDialog::Accepted) return;
     exportAction_->setText(tr("Cancel Export"));
     exporter_->start(std::move(jobs), dialog.renderSettings(), dialog.folder());
+}
+
+void MainWindow::editMetadata() {
+    const auto sounds = selection();
+    if (sounds.empty()) {
+        statusLabel_->setText(tr("Select a sound first"));
+        return;
+    }
+    if (sounds.size() > 1) return showMetadataDialog(sounds, {});
+    metadataSounds_ = sounds;
+    onWorker([path = QString::fromStdString(sounds.front().path)](LibraryWorker& w) { w.readMetadata(path); });
+}
+
+void MainWindow::showMetadataDialog(const std::vector<SoundFile>& sounds, const QJsonObject& stored) {
+    MetadataDialog dialog(sounds, stored, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    std::vector<int> ids;
+    for (const auto& sound : sounds) ids.push_back(sound.fileId);
+    applyMetadata(ids, dialog.changes(), dialog.renames());
+}
+
+void MainWindow::applyMetadata(const std::vector<int>& ids, const QJsonObject& changes, bool renameToUcs) {
+    if (changes.isEmpty() && !renameToUcs) return;
+    // Windows cannot rename a file the player holds open; the refreshed list loads it again.
+    if (selectedFile_ && std::ranges::find(ids, selectedFile_->fileId) != ids.end()) player_->clear();
+    statusLabel_->setText(tr("Changing files…"));
+    onWorker([ids, json = QJsonDocument(changes).toJson(QJsonDocument::Compact), renameToUcs](LibraryWorker& w) { w.editMetadata(ids, json, renameToUcs); });
 }
 
 void MainWindow::insertInTimeline(const TimelineEditor& editor) {

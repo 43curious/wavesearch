@@ -319,6 +319,28 @@ struct LibraryWatchCheck {
         precondition(player.currentFile?.path == new.path && player.selection == 0.2...0.8 && player.progress == 0.3,
                      "The selected sound must keep its playhead/range when reopening its moved URL")
         precondition(preferences.stringArray(forKey: "ws_favourites_v1") == [new.path])
+
+        var fields = try await Task.detached { [path = new.path] in try DescriptiveMetadata.read(path) }.value
+        precondition(fields == DescriptiveMetadata() && UCSCategory.all.count == 753)
+        fields.description = " Puerta 雨 "
+        fields.fxName = "Slam"
+        let changes = try fields.changes(from: DescriptiveMetadata())
+        precondition(changes == ["description": "Puerta 雨", "fxName": "Slam"], "Only edited fields are written")
+        precondition(fields.ucsName(for: new.path) == "AIRBlow_Slam_NONE_NONE")
+        let failure = await store.editMetadata([store.selectedFile!], changes: changes, renamesToUCS: true)
+        await store.waitForSearch()
+        let edited = sounds.appendingPathComponent("AIRBlow_Slam_NONE_NONE.wav")
+        precondition(failure == nil && store.selectedFile?.id == file.id && store.selectedFile?.path == edited.path)
+        precondition(store.favouritePaths == [edited.path] && player.currentFile?.path == edited.path && player.selection == 0.2...0.8,
+                     "Favourites and the player follow a file WaveSearch renames")
+        let written = try Data(contentsOf: edited)
+        precondition(written.range(of: bytes.dropFirst(12)) != nil, "Metadata edits keep the audio")
+        let refusal = await store.editMetadata([store.selectedFile!], changes: ["catId": "nope"], renamesToUCS: false)
+        precondition(refusal?.isEmpty == false, "A refused edit is reported")
+        try FileManager.default.moveItem(at: edited, to: new)
+        store.indexFolder(store.folders[0])
+        await store.waitForIndexing()
+        await store.waitForSearch()
         await store.refreshSelects()
         precondition(store.selectsDocument.sources.count == 1)
         let saved = store.selectsDocument.sources[0]

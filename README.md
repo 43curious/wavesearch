@@ -112,6 +112,9 @@ The `xcframework` build step requires a macOS host. Linux and Windows share a
    **Export…** writes what you hear to new WAV files: the range, rate and pitch,
    optional fades, 16-bit, 24-bit or 32-bit float, and another sample rate if you
    want one. It works on several sounds at once and never replaces a file.
+   **Edit Metadata…** writes descriptions, keywords and UCS categories into your
+   WAV files and can give them their UCS names. It changes the original files,
+   never their audio.
 5. Open **Settings → General** to choose how editor imports handle files:
    **Keep the files in place** passes the full original file, including when
    dragging a selected range; trimming and any editor-managed copies happen in
@@ -184,6 +187,7 @@ hidden while blocked or paused; Balanced mode cannot promise a finish time.
 | **i / o** | Set in / out points |
 | **b** | Reveal the selected file in Finder |
 | **⌘⇧C** | Copy the selected sound/range for an editor, using the import preference |
+| **⌘I** | Edit the metadata inside WAV files |
 | **⌘E** | Export the selected sounds or range as you hear them |
 | **⌘⇧T** | Insert the selected sound/range at the playhead of DaVinci Resolve or REAPER |
 | **⌘⇧O** | Add a library |
