@@ -41,6 +41,8 @@ public:
     void noteActivity();
     void stop(); // cancels and joins
     void restart(); // after stop, once the catalog is open again
+    void setClap(ClapPaths clap); // while stopped
+    bool hasClap() const { return clap_.available(); }
 
 signals:
     void statusChanged(const ws::ui::AnalysisStatus &status);
@@ -59,7 +61,7 @@ private:
     bool loadProvider();
     int nextFolder(uint32_t queue);
 
-    const ClapPaths clap_;
+    ClapPaths clap_;
     std::atomic<uint32_t> mode_{WS_REFINEMENT_MODE_BALANCED};
     std::atomic<uint32_t> flags_{0};
     std::atomic<qint64> lastActivityMs_{0};

@@ -80,7 +80,7 @@ endif()
 
 if(WAVESEARCH_BUILD_UI)
     set(OpenGL_GL_PREFERENCE LEGACY) # Many desktops install libGL but not libOpenGL.
-    find_package(Qt6 6.10 REQUIRED COMPONENTS Widgets Multimedia) # 6.10 plays other speeds at the original pitch.
+    find_package(Qt6 6.10 REQUIRED COMPONENTS Widgets Multimedia Network) # 6.10 plays other speeds at the original pitch.
     qt_standard_project_setup(REQUIRES 6.10)
 
     qt_add_executable(wavesearch-desktop WIN32
@@ -90,6 +90,7 @@ if(WAVESEARCH_BUILD_UI)
         src/LibraryMonitor.cpp src/LibraryMonitor.hpp
         src/LibraryWorker.cpp src/LibraryWorker.hpp
         src/MainWindow.cpp src/MainWindow.hpp
+        src/ModelInstaller.cpp src/ModelInstaller.hpp
         src/Pcm.cpp src/Pcm.hpp
         src/PitchShift.cpp src/PitchShift.hpp
         src/PreviewPlayer.cpp src/PreviewPlayer.hpp
@@ -104,7 +105,7 @@ if(WAVESEARCH_BUILD_UI)
     )
     qt_add_resources(wavesearch-desktop icons PREFIX /icons BASE packaging FILES packaging/wavesearch.png)
     target_compile_definitions(wavesearch-desktop PRIVATE WAVESEARCH_VERSION="${PROJECT_VERSION}")
-    target_link_libraries(wavesearch-desktop PRIVATE wavesearch_core_bridge Qt6::Widgets Qt6::Multimedia)
+    target_link_libraries(wavesearch-desktop PRIVATE wavesearch_core_bridge Qt6::Widgets Qt6::Multimedia Qt6::Network)
     set_target_properties(wavesearch-desktop PROPERTIES OUTPUT_NAME "WaveSearch")
 
     if(MSVC)
@@ -132,6 +133,9 @@ if(WAVESEARCH_BUILD_UI)
         if(WAVESEARCH_CORE_RUNTIME)
             install(FILES "${WAVESEARCH_CORE_RUNTIME}" DESTINATION $<IF:$<BOOL:${WIN32}>,${CMAKE_INSTALL_BINDIR},lib>)
         endif()
+        # Downloads need a TLS plugin. Windows' uses the system; Linux' loads the system's OpenSSL 3.
+        install(DIRECTORY ${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}/tls/ DESTINATION plugins/tls
+            FILES_MATCHING PATTERN "libqopensslbackend.so" PATTERN "qschannelbackend.dll")
         # Qt deploys only the default platform plugin. The self-check runs offscreen, and
         # Linux sessions without XWayland need the Wayland one.
         install(DIRECTORY ${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}/platforms/ DESTINATION plugins/platforms

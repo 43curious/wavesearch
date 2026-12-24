@@ -45,7 +45,7 @@ who explicitly agree to the Settings download or invoke
   <https://huggingface.co/muzaiten/clap-htsat-base-onnx>
 - **LAION CLAP**, upstream source/model implementation, Apache License 2.0:
   <https://github.com/LAION-AI/CLAP>
-- **ONNX Runtime 1.32.0**, MIT License. Its release archive contains `LICENSE`
+- **ONNX Runtime 1.32.0** (1.23.2 on Intel Macs), MIT License. Its release archive contains `LICENSE`
   and `ThirdPartyNotices.txt`, which the installer preserves:
   <https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0>
 

@@ -234,7 +234,7 @@ Exact filenames keep priority. See [vocabulary and evaluation limits](documentat
 ## Optional semantic search
 
 CLAP adds offline semantic search to the existing lexical and acoustic search.
-On Apple silicon Macs, open **Settings → General → Optional semantic search**
+On a Mac, open **Settings → General → Optional semantic search**
 to review the terms and start a download. The installer shows progress, supports
 cancel/retry, and verifies files before activation. Allow 1.5 GB of free disk
 space for the roughly 800 MB model pack and runtime. Nothing downloads at startup.
@@ -245,11 +245,10 @@ The CLI installer remains available:
 ./scripts/install-clap-model.sh
 ```
 
-The pinned installer supports macOS arm64, Linux x86_64/aarch64, and Windows
-x86_64/arm64. It installs the verified `muzaiten/clap-htsat-base-onnx` pack and
-dynamically loaded ONNX Runtime 1.32.0. Lexical search remains available during
-installation and when the provider is absent or cannot load. The pinned macOS
-runtime requires Apple silicon.
+On Linux and Windows, use **Library → Semantic Search…**. The CLI installer
+supports macOS arm64/x86_64, Linux x86_64/aarch64, and Windows x86_64/arm64. It installs the verified `muzaiten/clap-htsat-base-onnx` pack and
+dynamically loaded ONNX Runtime. Lexical search remains available during
+installation and when the provider is absent or cannot load.
 
 The CLAP text model understands English. Spanish queries such as
 `perro ladrando` are turned into English prompts from a sound vocabulary

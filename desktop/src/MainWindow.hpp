@@ -2,6 +2,7 @@
 
 #include "LibraryMonitor.hpp"
 #include "LibraryWorker.hpp"
+#include "ModelInstaller.hpp"
 #include "PreviewPlayer.hpp"
 #include "Refinement.hpp"
 #include "ResultsModel.hpp"
@@ -71,6 +72,8 @@ private:
     void restoreBackup(const QString& source);
     void showAnalysis(const AnalysisStatus& status);
     void updateFavouriteButton();
+    void openSemanticDialog();
+    void installSemanticModel();
 
     const QString dataDir_;
     QSettings settings_;
@@ -78,6 +81,7 @@ private:
     LibraryWorker* worker_ = nullptr;
     LibraryMonitor* monitor_ = nullptr;
     Refinement* refinement_ = nullptr;
+    ModelInstaller* installer_ = nullptr;
     PreviewPlayer* player_ = nullptr;
     ResultsModel* resultsModel_ = nullptr;
 

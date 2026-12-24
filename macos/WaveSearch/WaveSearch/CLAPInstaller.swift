@@ -16,7 +16,19 @@ nonisolated struct CLAPArtifact: Sendable {
 nonisolated struct CLAPInstallPlan: Sendable {
     let artifacts: [CLAPArtifact]
     let runtimePath: String
-    let supported: Bool
+
+    /// Microsoft stopped building ONNX Runtime for Intel Macs after 1.23.2.
+    #if arch(arm64)
+    static let runtimeVersion = "1.32.0"
+    private static let runtimeName = "onnxruntime-osx-arm64-1.32.0"
+    private static let runtimeSHA256 = "8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043"
+    private static let runtimeSize: Int64 = 38_721_388
+    #else
+    static let runtimeVersion = "1.23.2"
+    private static let runtimeName = "onnxruntime-osx-x86_64-1.23.2"
+    private static let runtimeSHA256 = "d10359e16347b57d9959f7e80a225a5b4a66ed7d7e007274a15cae86836485a6"
+    private static let runtimeSize: Int64 = 11_676_322
+    #endif
 
     static let pinned: CLAPInstallPlan = {
         let base = "https://huggingface.co/muzaiten/clap-htsat-base-onnx/resolve/d4d4372c9894b975ec118589b4f4328103796e15"
@@ -24,19 +36,14 @@ nonisolated struct CLAPInstallPlan: Sendable {
             .init(path: "model/" + name, url: URL(string: base + "/" + name)!, sha256: sha,
                   size: size, maximumBytes: size ?? 65536)
         }
-        #if arch(arm64)
-        let supported = true
-        #else
-        let supported = false
-        #endif
         return .init(artifacts: [
             model("manifest.json", "520b7ae740d9b634680c1f1af0735ca227b2fc80c9c33c006f53f1b8242ea83e"),
             model("audio.onnx", "9533ed823c150fb13c91ecd7359aa3bff1aa6da7b44099a21ccea10c0adba2d6", 285177239),
             model("text.onnx", "069e323e309284ae9aca6587b884afcd38f943fa1cba260823f4673b18f09a26", 501450229),
             model("tokenizer.json", "2bb1a22cfbe25b8e5a232b7fc4d7fc5073923b45724a5f813b00811bb6620f66", 3558642),
-            .init(path: "runtime.tgz", url: URL(string: "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz")!,
-                  sha256: "8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043", size: 38_721_388, maximumBytes: 64 * 1024 * 1024)
-        ], runtimePath: "onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib", supported: supported)
+            .init(path: "runtime.tgz", url: URL(string: "https://github.com/microsoft/onnxruntime/releases/download/v\(runtimeVersion)/\(runtimeName).tgz")!,
+                  sha256: runtimeSHA256, size: runtimeSize, maximumBytes: 64 * 1024 * 1024)
+        ], runtimePath: runtimeName + "/lib/libonnxruntime.dylib")
     }()
 }
 
@@ -176,7 +183,6 @@ nonisolated struct CLAPInstaller: Sendable {
     /// Complete validation precedes one atomic rename/exchange on the destination
     /// filesystem. Repairs retain the old bundle beside the new installation.
     func install(at root: URL, report: @escaping Report) async throws {
-        guard plan.supported else { throw CLAPInstallFailure(message: String(localized: "The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search.")) }
         try Task.checkCancellation()
         let fm = FileManager.default
         if fm.fileExists(atPath: root.path) {
@@ -244,7 +250,7 @@ nonisolated struct CLAPInstaller: Sendable {
 @MainActor
 final class CLAPInstallationController: ObservableObject {
     enum Phase: Equatable {
-        case checking, absent, present, installed, working, cancelling, failed(String), unsupported
+        case checking, absent, present, installed, working, cancelling, failed(String)
     }
     @Published private(set) var phase: Phase = .checking
     @Published private(set) var progress = CLAPInstallProgress(detail: String(localized: "Checking installation…"))
@@ -262,16 +268,15 @@ final class CLAPInstallationController: ObservableObject {
     func refresh() {
         guard task == nil else { return }
         let root = root
-        let supported = installer.plan.supported
         task = Task {
             let present = await Task.detached { FileManager.default.fileExists(atPath: root.path) }.value
-            phase = supported ? (present ? .present : .absent) : .unsupported
+            phase = present ? .present : .absent
             task = nil
         }
     }
 
     func install(completion: @escaping () -> Void) {
-        guard task == nil, installer.plan.supported else { return }
+        guard task == nil else { return }
         generation = UUID()
         let generation = generation
         let previousPhase: Phase = (phase == .present || phase == .installed) ? .present : .absent

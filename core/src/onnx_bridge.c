@@ -83,6 +83,10 @@ static void unmap_private(unsigned char *bytes, size_t size) { (void)munmap(byte
 #define WS_TEXT_TOKENS 77u
 #define WS_EMBEDDING_SIZE 512u
 
+/* Every call below exists since the first C API, so ask for the oldest version we
+ * test instead of the header's: Microsoft's last Intel Mac runtime is 1.23.2. */
+#define WS_ORT_API_VERSION 23
+
 typedef const OrtApiBase *(ORT_API_CALL *WsOrtGetApiBaseFn)(void);
 
 typedef struct WsSpinLock {
@@ -292,9 +296,9 @@ int ws_onnx_runtime_open(const char *library_path, WsOnnxRuntime **out_runtime,
         free(runtime);
         return WS_ONNX_API_VERSION_UNSUPPORTED;
     }
-    runtime->api = runtime->api_base->GetApi(ORT_API_VERSION);
+    runtime->api = runtime->api_base->GetApi(WS_ORT_API_VERSION);
     if (runtime->api == NULL) {
-        copy_string(error, error_capacity, "ONNX Runtime does not support C API version 29");
+        format_message(error, error_capacity, "ONNX Runtime is too old; 1.23 or later is needed. Installed", runtime->api_base->GetVersionString());
         ws_dl_close(runtime->library);
         free(runtime);
         return WS_ONNX_API_VERSION_UNSUPPORTED;

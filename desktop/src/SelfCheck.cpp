@@ -3,9 +3,12 @@
 #include "MainWindow.hpp"
 
 #include <QApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QProcess>
+#include <QSslSocket>
 #include <QTemporaryDir>
 #include <QtMath>
 #include <algorithm>
@@ -55,6 +58,63 @@ bool writeTone(const QString& path, double seconds, double frequency) {
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
 }
 
+QByteArray contents(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/// Installs a tiny stand-in for the model from local files.
+void checkInstaller(const QString& scratch) {
+    check(QSslSocket::supportsSsl(), "secure downloads are available", QSslSocket::sslLibraryBuildVersionString());
+    const QString source = scratch + QStringLiteral("/Modelo ñ");
+    const QString data = scratch + QStringLiteral("/Datos ñ");
+    QDir().mkpath(source + QStringLiteral("/runtime/lib"));
+    QDir().mkpath(data);
+    const auto write = [](const QString& path, const QByteArray& bytes) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    write(source + QStringLiteral("/manifest.json"), "manifest");
+    write(source + QStringLiteral("/runtime/lib/library"), "runtime");
+#ifdef Q_OS_WIN
+    const QString tar = qEnvironmentVariable("SystemRoot") + QStringLiteral("\\System32\\tar.exe"), archive = QStringLiteral("runtime.zip");
+    const QStringList arguments{QStringLiteral("-a"), QStringLiteral("-cf"), archive, QStringLiteral("runtime")};
+#else
+    const QString tar = QStringLiteral("tar"), archive = QStringLiteral("runtime.tgz");
+    const QStringList arguments{QStringLiteral("-czf"), archive, QStringLiteral("runtime")};
+#endif
+    QProcess pack;
+    pack.setWorkingDirectory(source);
+    pack.start(tar, arguments);
+    pack.waitForFinished();
+    const auto artifact = [&](const QString& name, const QString& path) {
+        const QString file = source + u'/' + name;
+        return ModelArtifact{path, QUrl::fromLocalFile(file), QCryptographicHash::hash(contents(file), QCryptographicHash::Sha256).toHex(), 1024 * 1024};
+    };
+    ModelPlan plan{{artifact(QStringLiteral("manifest.json"), QStringLiteral("model/manifest.json")), artifact(archive, archive)},
+                   QStringLiteral("runtime/lib/library"), QStringLiteral("test")};
+    const auto install = [&](const ModelPlan& wanted) {
+        ModelInstaller installer(data, wanted);
+        std::optional<bool> result;
+        QString problem;
+        QObject::connect(&installer, &ModelInstaller::finished, &installer, [&](bool ok, const QString& error) { result = ok; problem = error; });
+        installer.install();
+        waitFor([&] { return result.has_value(); });
+        return std::pair(result.value_or(false), problem);
+    };
+    const QString bundle = data + QStringLiteral("/wavesearch-clap/");
+    ModelPlan damaged = plan;
+    damaged.files.front().sha256 = QByteArray(64, '0');
+    const auto rejected = install(damaged);
+    check(!rejected.first && !rejected.second.isEmpty() && QDir(data).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot),
+          "a damaged download leaves nothing behind", rejected.second);
+    const auto installed = install(plan);
+    check(installed.first && contents(bundle + plan.runtimeLibrary) == "runtime" && !QFile::exists(bundle + archive), "model installs", installed.second);
+    write(bundle + QStringLiteral("model/manifest.json"), "broken");
+    const auto repaired = install(plan);
+    check(repaired.first && contents(bundle + QStringLiteral("model/manifest.json")) == "manifest", "damaged model is repaired", repaired.second);
+}
+
 } // namespace
 
 int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
@@ -71,6 +131,7 @@ int SelfCheck::run(const QString& fixtures, const QString& screenshot) {
     for (const QFileInfo& source : QDir(fixtures).entryInfoList({QStringLiteral("codec-*")}, QDir::Files))
         expected += QFile::copy(source.filePath(), root + u'/' + source.fileName()) ? 1 : 0;
     check(expected > 2, "fixtures found", fixtures);
+    checkInstaller(scratch.path());
 
     {
         MainWindow window(data);

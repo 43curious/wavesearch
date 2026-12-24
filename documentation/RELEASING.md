@@ -91,9 +91,9 @@ build. Normal developer builds retain their existing ad-hoc signing behavior.
 
 The deployment target is macOS 14.0 for **arm64 and x86_64**; the resulting
 executable and every embedded Mach-O dependency must contain both slices.
-The optional pinned ONNX Runtime installer currently supports Apple silicon
-only. Intel releases retain lexical/acoustic search and waveform functionality;
-universal app support does not imply universal semantic-runtime support.
+The optional semantic installer downloads a runtime for the running architecture:
+ONNX Runtime 1.32.0 on Apple silicon and 1.23.2, Microsoft's last Intel build, on
+Intel Macs.
 
 ## Signing, notarization and outputs
 

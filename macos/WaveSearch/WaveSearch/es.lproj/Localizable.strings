@@ -58,7 +58,7 @@
 "Browse" = "Explorar";
 "Browse Favourites" = "Explorar favoritos";
 "Browse a tag or collection to select its sounds. To edit a saved entry or use its range, select that sound in the results first. Unresolved entries can be linked to the selected indexed sound." = "Explora una etiqueta o colección para seleccionar sus sonidos. Para editar una entrada guardada o usar su rango, selecciona primero el sonido en los resultados. Las referencias sin resolver se pueden vincular al sonido indexado seleccionado.";
-"CLAP adds local sound-description search. Download about 800 MB of model files plus ONNX Runtime; allow 1.5 GB of free disk space. The pinned runtime supports Apple silicon Macs. Lexical search works without it." = "CLAP añade búsqueda local por descripción del sonido. Descarga unos 800 MB de modelos más ONNX Runtime; deja 1,5 GB de espacio libre. La versión de runtime fijada es compatible con Mac con chip de Apple. La búsqueda léxica funciona sin ella.";
+"CLAP adds local sound-description search. Download about 800 MB of model files plus ONNX Runtime; allow 1.5 GB of free disk space. Lexical search works without it." = "CLAP añade búsqueda local por descripción del sonido. Descarga unos 800 MB de modelos más ONNX Runtime; deja 1,5 GB de espacio libre. La búsqueda léxica funciona sin ella.";
 "Cancel" = "Cancelar";
 "Cancel installation" = "Cancelar instalación";
 "Cancelled" = "Cancelado";
@@ -357,7 +357,6 @@
 "The audio ended before its declared length." = "El audio ha terminado antes de su duración declarada.";
 "The catalog is opening…" = "El catálogo se está abriendo…";
 "The decoded example exceeds the 64 MiB limit. Choose a shorter clip." = "El ejemplo decodificado supera el límite de 64 MiB. Elige un clip más corto.";
-"The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search." = "La versión de runtime fijada solo es compatible con Mac con chip de Apple. Los Mac Intel pueden seguir usando la búsqueda léxica.";
 "The selected library folder is unavailable." = "La carpeta de biblioteca seleccionada no está disponible.";
 "The source changed while it was being decoded. Try again." = "El archivo ha cambiado durante la decodificación. Vuelve a intentarlo.";
 "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable." = "No se han podido leer en el último análisis. El resto se ha actualizado, y los sonidos que ya estaban en la biblioteca siguen disponibles en las búsquedas.";
@@ -366,10 +365,9 @@
 "This backup has an unsupported or invalid library manifest." = "Esta copia tiene un manifiesto de bibliotecas no válido o de una versión no compatible.";
 "This deletes generated waveforms and loudness analysis. Waveforms will regenerate when previewed or during background refinement. Freed database space will be reused. Your audio files, index, favourites, and exported clips stay available." = "Esto borra las formas de onda y el análisis de sonoridad generados. Se regenerarán durante la escucha previa o el refinamiento en segundo plano. La base de datos reutilizará el espacio liberado. El audio, el índice, los favoritos y los clips exportados seguirán disponibles.";
 "This exceeds the supported document or annotation limit." = "Se supera el límite admitido para el documento o las anotaciones.";
-"This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime 1.32.0 from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded." = "Esta acción descarga el modelo CLAP fijado desde Hugging Face y ONNX Runtime 1.32.0 de Microsoft. Los archivos se verifican antes de activarlos. Las descargas canceladas se descartan; las reparaciones conservan el paquete anterior. No se sube ningún audio.";
+"This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime %@ from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded." = "Esta acción descarga el modelo CLAP fijado desde Hugging Face y ONNX Runtime %@ de Microsoft. Los archivos se verifican antes de activarlos. Las descargas canceladas se descartan; las reparaciones conservan el paquete anterior. No se sube ningún audio.";
 "This folder is already connected as another library." = "Esta carpeta ya está conectada como otra biblioteca.";
 "This is not a valid WaveSearch selects document." = "Este no es un documento de selecciones de WaveSearch válido.";
-"This pinned runtime is unavailable for Intel Macs. Lexical search remains available." = "La versión de runtime fijada no está disponible para Mac Intel. La búsqueda léxica sigue disponible.";
 "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations." = "Esto sustituye el índice, la lista de bibliotecas y los favoritos actuales. WaveSearch guardará antes una copia de recuperación del catálogo actual. El audio original y los clips exportados permanecerán en sus ubicaciones.";
 "UCS Categories" = "Categorías UCS";
 "Unable to allocate search request" = "No se ha podido crear la solicitud de búsqueda";

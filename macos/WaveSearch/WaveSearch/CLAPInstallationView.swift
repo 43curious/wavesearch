@@ -8,7 +8,7 @@ struct CLAPInstallationView: View {
 
     var body: some View {
         Section("Optional semantic search") {
-            Text("CLAP adds local sound-description search. Download about 800 MB of model files plus ONNX Runtime; allow 1.5 GB of free disk space. The pinned runtime supports Apple silicon Macs. Lexical search works without it.")
+            Text("CLAP adds local sound-description search. Download about 800 MB of model files plus ONNX Runtime; allow 1.5 GB of free disk space. Lexical search works without it.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(status).accessibilityLabel("Semantic installation: \(status)")
@@ -25,7 +25,7 @@ struct CLAPInstallationView: View {
                 } else { ProgressView().controlSize(.small) }
                 Button("Cancel installation") { installer.cancel() }
                     .disabled(installer.phase == .cancelling)
-            } else if installer.phase != .unsupported {
+            } else {
                 Button(actionTitle) { showsTerms = true }
                     .disabled(installer.isBusy || !store.canUseLibrary)
                 if installationFound {
@@ -45,11 +45,11 @@ struct CLAPInstallationView: View {
         .sheet(isPresented: $showsTerms) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Download optional semantic search").font(.headline)
-                Text("This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime 1.32.0 from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded.")
+                Text("This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime \(CLAPInstallPlan.runtimeVersion) from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded.")
                 Text("Review the model card and licensing terms before continuing. WaveSearch does not relicense model weights or their source datasets.")
                 Link("Model card and terms", destination: URL(string: "https://huggingface.co/muzaiten/clap-htsat-base-onnx/tree/d4d4372c9894b975ec118589b4f4328103796e15")!)
                 Link("LAION CLAP · Apache 2.0", destination: URL(string: "https://github.com/LAION-AI/CLAP")!)
-                Link("ONNX Runtime · MIT and third-party notices", destination: URL(string: "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0")!)
+                Link("ONNX Runtime · MIT and third-party notices", destination: URL(string: "https://github.com/microsoft/onnxruntime/releases/tag/v\(CLAPInstallPlan.runtimeVersion)")!)
                 HStack {
                     Spacer()
                     Button("Cancel", role: .cancel) { showsTerms = false }
@@ -75,7 +75,6 @@ struct CLAPInstallationView: View {
         case .installed: String(localized: "Model files verified. Provider loading checks runtime compatibility.")
         case .working: installer.progress.detail
         case .cancelling: String(localized: "Cancelling and cleaning up…")
-        case .unsupported: String(localized: "This pinned runtime is unavailable for Intel Macs. Lexical search remains available.")
         case .failed(let error): error
         }
     }

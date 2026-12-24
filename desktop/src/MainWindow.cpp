@@ -5,6 +5,8 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -16,6 +18,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProcess>
+#include <QProgressBar>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSlider>
@@ -62,6 +65,7 @@ MainWindow::MainWindow(const QString& dataDir, QWidget* parent)
     player_ = new PreviewPlayer(this);
     monitor_ = new LibraryMonitor(this);
     refinement_ = new Refinement(ClapPaths::find(dataDir_), this);
+    installer_ = new ModelInstaller(dataDir_, ModelPlan::pinned(), this);
 
     buildUi();
     connectWorker();
@@ -75,6 +79,7 @@ MainWindow::MainWindow(const QString& dataDir, QWidget* parent)
 MainWindow::~MainWindow() {
     // Stop admission, cancel, join, then close the catalog.
     qApp->removeEventFilter(this);
+    installer_->stop();
     monitor_->stop();
     player_->clear();
     player_->stopAnalysis();
@@ -189,6 +194,12 @@ void MainWindow::connectWorker() {
     connect(monitor_, &LibraryMonitor::watchFailed, this,
             [this](const QString& message) { statusLabel_->setText(tr("Changes are not followed automatically: %1").arg(message)); });
     connect(refinement_, &Refinement::statusChanged, this, &MainWindow::showAnalysis);
+    connect(installer_, &ModelInstaller::finished, this, [this](bool installed, const QString& error) {
+        refinement_->setClap(ClapPaths::find(dataDir_));
+        if (centralWidget()->isEnabled()) refinement_->restart(); // Otherwise a restore will.
+        if (installed) statusLabel_->setText(tr("Semantic search is installed. Sounds are analyzed in the background."));
+        else statusLabel_->setText(error.isEmpty() ? tr("Semantic search installation cancelled") : error);
+    });
 }
 
 void MainWindow::buildUi() {
@@ -241,6 +252,8 @@ void MainWindow::buildMenus() {
         settings_.setValue(QStringLiteral("refinementMode"), action->data());
         refinement_->setMode(action->data().toUInt());
     });
+
+    menu->addAction(tr("Semantic Search…"), this, &MainWindow::openSemanticDialog);
 
     menu->addSeparator();
     menu->addAction(tr("Create Catalog Backup…"), this, [this] {
@@ -724,6 +737,61 @@ void MainWindow::removeSelectedLibrary() {
     onWorker([id](LibraryWorker& w) { w.removeFolder(id); });
 }
 
+void MainWindow::installSemanticModel() {
+    // A loaded model keeps its files open, and restarting picks up the new one.
+    refinement_->stop();
+    installer_->install();
+}
+
+void MainWindow::openSemanticDialog() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Semantic Search"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* text = new QLabel(tr("Find sounds by describing them, even when their names say something else. "
+        "This downloads the CLAP model (about 800 MB) from Hugging Face and ONNX Runtime %1 from Microsoft. "
+        "Every file is verified, and your audio never leaves this computer."
+        "<p><a href=\"https://huggingface.co/muzaiten/clap-htsat-base-onnx/tree/d4d4372c9894b975ec118589b4f4328103796e15\">Model card and terms</a> · "
+        "<a href=\"https://github.com/LAION-AI/CLAP\">LAION CLAP (Apache 2.0)</a> · "
+        "<a href=\"https://github.com/microsoft/onnxruntime/releases/tag/v%1\">ONNX Runtime (MIT)</a></p>").arg(ModelPlan::pinned().runtimeVersion), &dialog);
+    text->setWordWrap(true);
+    text->setOpenExternalLinks(true);
+    text->setMinimumWidth(460);
+    auto* state = new QLabel(&dialog);
+    state->setWordWrap(true);
+    auto* bar = new QProgressBar(&dialog);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    auto* action = buttons->addButton(QString(), QDialogButtonBox::ActionRole);
+    for (QWidget* widget : std::initializer_list<QWidget*>{text, state, bar, buttons}) layout->addWidget(widget);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    const bool customPaths = qEnvironmentVariableIsSet("WS_ORT_LIBRARY") || qEnvironmentVariableIsSet("WS_CLAP_MODEL_DIR");
+    const auto refresh = [=, this](const QString& message) {
+        const bool busy = installer_->isBusy();
+        bar->setVisible(busy);
+        action->setEnabled(installer_->isSupported() && !customPaths);
+        action->setText(busy ? tr("Cancel Download") : installer_->isInstalled() ? tr("Verify or Repair") : tr("Agree and Download"));
+        if (!message.isEmpty()) state->setText(message);
+        else if (!installer_->isSupported()) state->setText(tr("ONNX Runtime is not available for this computer."));
+        else if (customPaths) state->setText(tr("The model location is set by environment variables."));
+        else if (!analysis_.semanticError.isEmpty()) state->setText(tr("Semantic search could not load: %1").arg(analysis_.semanticError));
+        else state->setText(installer_->isInstalled() ? tr("Installed.") : tr("Not installed. 1.5 GB of free disk space is needed."));
+    };
+    connect(action, &QPushButton::clicked, &dialog, [=, this] {
+        if (installer_->isBusy()) installer_->cancel();
+        else installSemanticModel();
+        refresh(installer_->isBusy() ? tr("Starting…") : QString());
+    });
+    connect(installer_, &ModelInstaller::progressed, &dialog, [=](const QString& step, qint64 bytes, qint64 total) {
+        state->setText(step);
+        bar->setVisible(true);
+        bar->setRange(0, total > 0 ? 1000 : 0);
+        if (total > 0) bar->setValue(static_cast<int>(bytes * 1000 / total));
+    });
+    connect(installer_, &ModelInstaller::finished, &dialog, [=](bool, const QString& error) { refresh(error); });
+    refresh({});
+    dialog.exec(); // Closing it leaves a running download going.
+}
+
 void MainWindow::showSkippedFiles(int folderId) {
     QStringList lines;
     quint64 total = 0;
@@ -815,6 +883,7 @@ void MainWindow::showAnalysis(const AnalysisStatus& status) {
     QStringList lines{line(tr("Waveforms"), counts.waveform_ready, counts.waveform_pending),
                       line(tr("Similar sounds"), counts.acoustic_ready, counts.acoustic_pending)};
     if (counts.semantic_available) lines << line(tr("Semantic search"), counts.semantic_ready, counts.semantic_pending);
+    else if (!refinement_->hasClap()) lines << tr("Semantic search: not installed (Library → Semantic Search…)");
     if (!status.semanticError.isEmpty()) lines << tr("Semantic search could not load: %1").arg(status.semanticError);
     analysisLabel_->setToolTip(lines.join(u'\n'));
 }

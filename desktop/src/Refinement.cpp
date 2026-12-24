@@ -142,6 +142,12 @@ void Refinement::restart()
     start(QThread::LowPriority);
 }
 
+void Refinement::setClap(ClapPaths clap)
+{
+    clap_ = std::move(clap);
+    semanticError_.clear();
+}
+
 uint32_t Refinement::blocker() const
 {
     WSRefinementPolicyInput input{};

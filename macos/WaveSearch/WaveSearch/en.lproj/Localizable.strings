@@ -58,7 +58,7 @@
 "Browse" = "Browse";
 "Browse Favourites" = "Browse Favourites";
 "Browse a tag or collection to select its sounds. To edit a saved entry or use its range, select that sound in the results first. Unresolved entries can be linked to the selected indexed sound." = "Browse a tag or collection to select its sounds. To edit a saved entry or use its range, select that sound in the results first. Unresolved entries can be linked to the selected indexed sound.";
-"CLAP adds local sound-description search. Download about 800 MB of model files plus ONNX Runtime; allow 1.5 GB of free disk space. The pinned runtime supports Apple silicon Macs. Lexical search works without it." = "CLAP adds local sound-description search. Download about 800 MB of model files plus ONNX Runtime; allow 1.5 GB of free disk space. The pinned runtime supports Apple silicon Macs. Lexical search works without it.";
+"CLAP adds local sound-description search. Download about 800 MB of model files plus ONNX Runtime; allow 1.5 GB of free disk space. Lexical search works without it." = "CLAP adds local sound-description search. Download about 800 MB of model files plus ONNX Runtime; allow 1.5 GB of free disk space. Lexical search works without it.";
 "Cancel" = "Cancel";
 "Cancel installation" = "Cancel installation";
 "Cancelled" = "Cancelled";
@@ -357,7 +357,6 @@
 "The audio ended before its declared length." = "The audio ended before its declared length.";
 "The catalog is opening…" = "The catalog is opening…";
 "The decoded example exceeds the 64 MiB limit. Choose a shorter clip." = "The decoded example exceeds the 64 MiB limit. Choose a shorter clip.";
-"The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search." = "The pinned runtime supports Apple silicon Macs only. Intel Macs can continue using lexical search.";
 "The selected library folder is unavailable." = "The selected library folder is unavailable.";
 "The source changed while it was being decoded. Try again." = "The source changed while it was being decoded. Try again.";
 "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable." = "These could not be read during the last scan. Everything else was updated, and sounds already in the library stay searchable.";
@@ -366,10 +365,9 @@
 "This backup has an unsupported or invalid library manifest." = "This backup has an unsupported or invalid library manifest.";
 "This deletes generated waveforms and loudness analysis. Waveforms will regenerate when previewed or during background refinement. Freed database space will be reused. Your audio files, index, favourites, and exported clips stay available." = "This deletes generated waveforms and loudness analysis. Waveforms will regenerate when previewed or during background refinement. Freed database space will be reused. Your audio files, index, favourites, and exported clips stay available.";
 "This exceeds the supported document or annotation limit." = "This exceeds the supported document or annotation limit.";
-"This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime 1.32.0 from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded." = "This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime 1.32.0 from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded.";
+"This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime %@ from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded." = "This explicitly downloads the pinned CLAP model from Hugging Face and ONNX Runtime %@ from Microsoft. Files are verified before activation. Cancelled downloads are discarded; repairs retain the previous bundle. No audio is uploaded.";
 "This folder is already connected as another library." = "This folder is already connected as another library.";
 "This is not a valid WaveSearch selects document." = "This is not a valid WaveSearch selects document.";
-"This pinned runtime is unavailable for Intel Macs. Lexical search remains available." = "This pinned runtime is unavailable for Intel Macs. Lexical search remains available.";
 "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations." = "This replaces the current index, library list, and favourites. WaveSearch will first save a recovery copy of the current catalog. Your original audio and exported clips stay in their locations.";
 "UCS Categories" = "UCS Categories";
 "Unable to allocate search request" = "Unable to allocate search request";

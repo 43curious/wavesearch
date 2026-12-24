@@ -66,11 +66,15 @@ case "$UNAME_S:$UNAME_M" in
         ORT_FORMAT=zip
         ;;
     Darwin:x86_64)
-        echo "The pinned ONNX Runtime $ORT_VERSION release has no supported macOS x86_64 artifact; installation aborted." >&2
-        exit 1
+        # Microsoft stopped building ONNX Runtime for Intel Macs after 1.23.2.
+        ORT_VERSION=1.23.2
+        ORT_ARCHIVE="onnxruntime-osx-x86_64-$ORT_VERSION.tgz"
+        ORT_SHA256=d10359e16347b57d9959f7e80a225a5b4a66ed7d7e007274a15cae86836485a6
+        ORT_DIR="onnxruntime-osx-x86_64-$ORT_VERSION"
+        ORT_LIBRARY=lib/libonnxruntime.dylib
         ;;
     *)
-        echo "Unsupported platform: $UNAME_S $UNAME_M (supported: macOS arm64, Linux x86_64/aarch64, Windows x86_64/arm64)" >&2
+        echo "Unsupported platform: $UNAME_S $UNAME_M (supported: macOS arm64/x86_64, Linux x86_64/aarch64, Windows x86_64/arm64)" >&2
         exit 1
         ;;
 esac

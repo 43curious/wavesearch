@@ -35,7 +35,7 @@ struct CLAPInstallerCheck {
             CLAPArtifact(path: path, url: URL(string: "https://example.invalid/" + path)!, sha256: sha(payloads[path]!),
                          size: Int64(payloads[path]!.count), maximumBytes: 1024 * 1024)
         }
-        let plan = CLAPInstallPlan(artifacts: artifacts, runtimePath: runtimePath, supported: true)
+        let plan = CLAPInstallPlan(artifacts: artifacts, runtimePath: runtimePath)
         let probe = DownloadProbe()
         let installer = CLAPInstaller(plan: plan, download: { artifact, target, report in
             precondition(!Thread.isMainThread, "Installation I/O belongs off-main")
@@ -125,16 +125,7 @@ struct CLAPInstallerCheck {
             let stages = try fm.contentsOfDirectory(atPath: base.path).filter { $0.hasPrefix(".wavesearch-clap-") }
             precondition(stages.isEmpty, "Failed/cancelled staging must be removed")
         }
-        // An unsupported platform must reject before filesystem/network work.
-        let unsupported = CLAPInstaller(plan: .init(artifacts: artifacts, runtimePath: runtimePath, supported: false),
-                                        download: { _, _, _ in preconditionFailure("Unsupported download") },
-                                        availableCapacity: { _ in preconditionFailure("Unsupported capacity query") })
-        let unavailable = CLAPInstallationController(root: base.appendingPathComponent("unsupported"), installer: unsupported)
-        unavailable.refresh(); await unavailable.wait()
-        precondition(unavailable.phase == .unsupported)
-        unavailable.install { preconditionFailure("Unsupported activation") }
-        precondition(!fm.fileExists(atPath: unavailable.root.path))
-        print("PASS: absent, partial, corrupt, network-error and unsupported-platform handling")
+        print("PASS: absent, partial, corrupt and network-error handling")
 
         let retryProbe = DownloadProbe()
         let retrying = CLAPInstaller(plan: plan, download: { artifact, destination, _ in

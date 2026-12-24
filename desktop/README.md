@@ -32,10 +32,10 @@ mains power (the default), always, or never.
 
 Data lives in `~/.local/share/WaveSearch` on Linux and
 `%LOCALAPPDATA%\WaveSearch` on Windows. Set `WAVESEARCH_DATA_DIR` to use another
-folder. Semantic search needs the separately installed
-[CLAP model and ONNX Runtime](../core/models/README.md), either as
-`wavesearch-clap/model` and `wavesearch-clap/onnxruntime-*` in the data folder
-or through `WS_CLAP_MODEL_DIR` and `WS_ORT_LIBRARY`.
+folder. **Library → Semantic Search…** downloads and verifies the optional
+[CLAP model and ONNX Runtime](../core/models/README.md) there;
+`WS_CLAP_MODEL_DIR` and `WS_ORT_LIBRARY` select another copy.
+**Library → Skipped Files…** lists what the last scan could not read.
 
 ## Architecture
 

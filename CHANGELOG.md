@@ -8,6 +8,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Added
 
+- Semantic search installs from the app on Linux and Windows (**Library → Semantic
+  Search…**), with the same pinned and verified files as the Mac app, and on Intel
+  Macs, which use ONNX Runtime 1.23.2.
 - Skipped-file lists in both apps, with the reason for each file or folder a scan
   could not read (`WS_CAP_SCAN_ISSUES`, `ws_scan_issue_v1`).
 - Root [MIT License](LICENSE) and GitHub repository topics; updated

@@ -268,10 +268,8 @@ final class AppStore: ObservableObject {
         let environment = ProcessInfo.processInfo.environment
         let modelDirectory = environment["WS_CLAP_MODEL_DIR"]
             ?? URL(fileURLWithPath: semanticInstallRoot).appendingPathComponent("model").path
-        let defaultRuntime = CLAPInstallPlan.pinned.supported
-            ? URL(fileURLWithPath: semanticInstallRoot).appendingPathComponent(CLAPInstallPlan.pinned.runtimePath).path
-            : ""
-        let runtime = environment["WS_ORT_LIBRARY"] ?? defaultRuntime
+        let runtime = environment["WS_ORT_LIBRARY"]
+            ?? URL(fileURLWithPath: semanticInstallRoot).appendingPathComponent(CLAPInstallPlan.pinned.runtimePath).path
         let configuredThreads = Int32(environment["WS_CLAP_THREADS"] ?? "")
         let threads = max(1, configuredThreads ?? 2)
         refinementCoordinator.start(

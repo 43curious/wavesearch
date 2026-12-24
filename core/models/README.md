@@ -6,7 +6,8 @@ bundled, or downloaded automatically. Normal builds and tests need neither.
 
 ## Explicit installation
 
-On Apple silicon Macs, use **Settings → General → Optional semantic search**.
+On a Mac, use **Settings → General → Optional semantic search**. In the Linux
+and Windows app, use **Library → Semantic Search…** ([below](#linux-and-windows-app)).
 Review the linked model/runtime terms, then choose **Agree and download**.
 The native installer shows per-file download progress, verifies the same pinned
 SHA-256 values as the CLI, and unpacks only the verified runtime archive.
@@ -17,8 +18,8 @@ resuming partial bytes. Startup only checks whether the installation exists.
 Model files download directly from the pinned Hugging Face revision and runtime
 files from Microsoft's pinned GitHub release. No audio is uploaded. The sandbox
 has outgoing-network permission for this explicitly invoked flow. Allow 1.5 GB
-of free disk space for staging. The UI does not offer the pinned runtime on Intel
-Macs. Linux hosts retain the CLI path below.
+of free disk space for staging. Intel Macs get ONNX Runtime 1.23.2, the last
+release Microsoft built for them; Apple silicon gets 1.32.0.
 
 Before staging a download or repair, the native installer checks the destination
 volume for the advertised 1.5 GB (1,500,000,000-byte) free-space allowance. It
@@ -58,10 +59,9 @@ For terminal installation, review and explicitly run:
 # Pass an explicit directory to use environment-variable configuration instead.
 ```
 
-Supported pinned runtime platforms are macOS arm64, Linux x86_64/aarch64, and
-Windows x86_64/arm64. The script fails clearly on macOS x86_64 because the
-pinned ONNX Runtime release does not provide an Intel macOS artifact. Downloads
-use a pinned Hugging Face commit and ONNX Runtime 1.32.0, verify hardcoded
+Supported pinned runtime platforms are macOS arm64/x86_64, Linux x86_64/aarch64,
+and Windows x86_64/arm64. Downloads use a pinned Hugging Face commit and ONNX
+Runtime 1.32.0 (1.23.2 on Intel Macs), verify hardcoded
 SHA-256 values, stage on the destination filesystem, and atomically rename the
 completed installation.
 
@@ -74,14 +74,33 @@ Chunked hashing still enforces byte limits if a file grows after opening.
 The privacy manifest declares app-container metadata access (`C617.1`) under
 Apple's [file metadata API reasons](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype).
 
+On 2026-12-24 the Intel runtime, run through Rosetta on an Apple silicon Mac,
+indexed 24 ESC-50 clips with the real model and returned exactly the rankings of
+the arm64 1.32.0 runtime for five English and Spanish queries. A physical Intel
+Mac has not been tested.
+
+### Linux and Windows app
+
+**Library → Semantic Search…** shows the terms, downloads the same pinned files
+over HTTPS, checks each SHA-256 while nothing else is in place, unpacks the
+runtime with the system's `tar`, and renames the finished folder to
+`wavesearch-clap` in the data directory. Closing the dialog leaves the download
+running; quitting cancels it and removes its staging folder. **Verify or Repair**
+hashes the model files and keeps a replaced installation as
+`wavesearch-clap.previous-<UUID>`. The analysis thread, which holds the loaded
+model, is stopped during installation. Linux needs the system's OpenSSL 3 for the
+download. The app's `--self-check` installs, rejects and repairs a small stand-in
+from local files, and checks that secure downloads are available in the package.
+
 ### Runtime download availability
 
-Both the macOS Settings installer and `scripts/install-clap-model.sh` pin
-official **ONNX Runtime 1.32.0** release archives from Microsoft GitHub (loaded
-through `ORT_API_VERSION = 29` via `OrtGetApiBase()->GetApi(29)`, verified live
-on 2026-12-23):
+The macOS Settings installer, the desktop installer and `scripts/install-clap-model.sh` pin
+official **ONNX Runtime** release archives from Microsoft GitHub. The bridge asks
+for C API version 23, which every runtime since 1.23 provides and which already
+has every call it makes:
 
 - macOS arm64: `onnxruntime-osx-arm64-1.32.0.tgz` (38,721,388 bytes)
+- macOS x86_64: `onnxruntime-osx-x86_64-1.23.2.tgz` (11,676,322 bytes)
 - Linux x86_64: `onnxruntime-linux-x64-1.32.0.tgz` (13,425,244 bytes)
 - Linux aarch64: `onnxruntime-linux-aarch64-1.32.0.tgz` (11,167,120 bytes)
 - Windows x86_64: `onnxruntime-win-x64-1.32.0.zip` (96,945,131 bytes)
