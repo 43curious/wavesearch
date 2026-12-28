@@ -16,7 +16,7 @@ cask "wavesearch" do
   app "WaveSearch.app"
 
   zap trash: [
-    "~/Library/Containers/SPL.WaveSearch",
+    "~/Library/Containers/eus.castro.wavesearch",
   ]
 
   caveats <<~EOS

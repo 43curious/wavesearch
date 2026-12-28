@@ -17,7 +17,7 @@ if [ "$#" -eq 1 ]; then
 elif [ "$UNAME_S" = Darwin ]; then
     # WaveSearch is sandboxed; its writable/readable Application Support lives
     # inside the app container. The app auto-discovers this default location.
-    DEST="$HOME/Library/Containers/SPL.WaveSearch/Data/Library/Application Support/WaveSearch"
+    DEST="$HOME/Library/Containers/eus.castro.wavesearch/Data/Library/Application Support/WaveSearch"
 elif [ -n "${LOCALAPPDATA:-}" ]; then
     DEST="$LOCALAPPDATA/WaveSearch"
 else

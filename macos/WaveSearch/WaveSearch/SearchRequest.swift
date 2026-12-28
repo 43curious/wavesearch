@@ -56,7 +56,7 @@ nonisolated struct HybridSearchStage: Sendable {
 /// Immutable request + one atomic C cancellation flag. Every operation and
 /// canceller retains this owner, so destroy cannot race either of them.
 nonisolated final class SearchRequest: @unchecked Sendable {
-    private static let exampleLogger = Logger(subsystem: "SPL.WaveSearch", category: "ExampleSearch")
+    private static let exampleLogger = Logger(subsystem: "eus.castro.wavesearch", category: "ExampleSearch")
 
     enum ExampleSource: Sendable {
         case indexed(Int32)

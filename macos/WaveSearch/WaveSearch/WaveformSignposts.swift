@@ -2,7 +2,7 @@ import Foundation
 import OSLog
 
 nonisolated enum WaveformSignposts {
-    private static let log = OSLog(subsystem: "SPL.WaveSearch", category: "Waveform")
+    private static let log = OSLog(subsystem: "eus.castro.wavesearch", category: "Waveform")
 
     static func event(_ name: StaticString, fileID: Int) {
         os_signpost(.event, log: log, name: name, "%{public}d", fileID)

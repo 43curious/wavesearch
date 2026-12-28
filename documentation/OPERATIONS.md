@@ -166,6 +166,22 @@ available and refuses to scan a mountpoint on a different volume; explicit
 Reconnect adopts the selected volume. The core rejects root replacement during
 enumeration before publishing removals.
 
+### Moving from an earlier app identifier
+
+Builds before the public `0.0.1` used `SPL.WaveSearch`. macOS keeps a separate
+container for each identifier, so the renamed app starts with an empty catalog and
+does not read the old one. To move:
+
+1. In the old app, choose **Settings → Storage & Recovery** and save a backup
+   outside the app's own folders, for example in Documents. Quit the old app.
+2. Open the new app and restore that backup.
+3. Use **Reconnect Library…** on each library to grant folder access again.
+
+The backup carries the index, analysis, tags, collections and favourites. Settings,
+saved and recent searches, and semantic models do not move; install the models again
+if you use them. Keep `~/Library/Containers/SPL.WaveSearch`: its `Exports` folder may
+hold audio that editing projects use, and it is the fallback copy of the catalog.
+
 ## Background refinement modes
 
 Install optional semantic search through **Settings → General → Optional semantic

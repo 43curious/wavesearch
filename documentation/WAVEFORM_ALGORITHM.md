@@ -587,7 +587,7 @@ waveform backlog no longer prevents their progress. See
 
 ## 21. Instrumentation
 
-The `SPL.WaveSearch/Waveform` Points of Interest category emits:
+The `eus.castro.wavesearch/Waveform` Points of Interest category emits:
 
 - `FileSelected`
 - `FirstWaveform`

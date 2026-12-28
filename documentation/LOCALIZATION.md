@@ -25,7 +25,7 @@ path in each language using a disposable catalog.
 
 Search-by-example failures from the core and macOS decoders show translated
 guidance that includes the original filename. Technical diagnostic details are
-recorded privately in the `SPL.WaveSearch` unified log under `ExampleSearch`.
+recorded privately in the `eus.castro.wavesearch` unified log under `ExampleSearch`.
 The localization check sends malformed WAV and MP3 files through the production
 request path in both languages.
 

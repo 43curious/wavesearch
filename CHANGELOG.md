@@ -6,6 +6,12 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ## Unreleased
 
+## 0.0.1 — 2026-12-28
+
+First public alpha, build **1**: an unsigned macOS DMG that needs manual
+first-launch approval. The number replaces the 0.2.0 below, which was never
+published. The window and Settings checks have not run on this version.
+
 ### Added
 
 - Listen to one channel alone and export it as a mono file. The channel menu
@@ -169,6 +175,9 @@ explicitly assigned. Entries describe changes, not planned features.
 
 ### Changed
 
+- The Mac app's identifier is now `eus.castro.wavesearch`, which macOS treats as a
+  different app from earlier builds. Move a catalog over with a
+  [backup](documentation/OPERATIONS.md#moving-from-an-earlier-app-identifier).
 - The Linux and Windows app scans libraries on solid-state drives with four
   workers, as the Mac app already did. Hard drives and network shares are still
   read one file at a time.
