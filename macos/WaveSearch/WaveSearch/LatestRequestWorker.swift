@@ -30,6 +30,10 @@ final class LatestRequestWorker<Input: Sendable, Output: Sendable> {
         self.onActivityChange = onActivityChange
     }
 
+    // Without this, Xcode 26's optimizer crashes on a generic main-actor class when
+    // the target is below macOS 15.4 (https://github.com/swiftlang/swift/issues/90150).
+    deinit {}
+
     /// Superseded requests receive cancellation once, including requests not yet started.
     func submit(
         _ input: Input,
