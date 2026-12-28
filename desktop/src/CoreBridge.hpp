@@ -88,7 +88,7 @@ struct SearchPage {
 
 struct PageRequest {
     uint32_t scope = WS_PAGE_SEARCH;
-    std::string text; // The query, or a tag or collection name.
+    std::string text{}; // The query, or a tag or collection name.
     int folderId = -1;
     uint32_t sort = WS_SORT_RELEVANCE;
     bool descending = false;
