@@ -171,28 +171,39 @@ nonisolated private func pitchedFrames(of file: AVAudioFile, from first: AVAudio
     }
 }
 
+/// The converter asks for input inside `convert`, on the calling thread, so this
+/// state is never shared. Xcode 26's SDK marks the input block `@Sendable`.
+nonisolated private final class ConverterInput: @unchecked Sendable {
+    private let source: FrameSource
+    private(set) var failure: Error?
+
+    init(_ source: @escaping FrameSource) { self.source = source }
+
+    func next() -> AVAudioPCMBuffer? {
+        do { return try source() } catch {
+            failure = error
+            return nil
+        }
+    }
+}
+
 nonisolated private func converted(_ source: @escaping FrameSource, from format: AVAudioFormat, to sampleRate: Double) throws -> FrameSource {
     guard let output = format.channelLayout.map({ AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, interleaved: false, channelLayout: $0) })
             ?? AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: format.channelCount, interleaved: false),
           let converter = AVAudioConverter(from: format, to: output) else { throw CocoaError(.featureUnsupported) }
     converter.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Mastering
     converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
-    var failure: Error?
+    let input = ConverterInput(source)
     var finished = false
     return {
         guard !finished, let buffer = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: 32_768) else { return nil }
         var problem: NSError?
         let status = converter.convert(to: buffer, error: &problem) { _, status in
-            do {
-                if let input = try source() {
-                    status.pointee = .haveData
-                    return input
-                }
-            } catch { failure = error }
-            status.pointee = .endOfStream
-            return nil
+            let next = input.next()
+            status.pointee = next == nil ? .endOfStream : .haveData
+            return next
         }
-        if let error = failure ?? problem { throw error }
+        if let error = input.failure ?? problem { throw error }
         finished = status == .endOfStream
         return buffer.frameLength > 0 ? buffer : nil
     }

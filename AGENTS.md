@@ -168,6 +168,8 @@ fetches the checksum-verified pin when `RUNNER_TEMP`, `GITHUB_PATH` and
   run GUI checks sequentially so they do not compete for focus.
   Import defining modules explicitly (for example, Combine for `@Published`);
   all-source headless compilation can hide imports missing from Xcode's batches.
+  GitHub's Macs have Xcode 26.3, whose SDK marks some callbacks `@Sendable` that
+  newer ones do not; a local build does not prove that the code compiles there.
   For GUI fixture focus and native accessibility traversal, read the
   [accessibility validation notes](documentation/ACCESSIBILITY.md#validation-and-limits).
 - Desktop (`desktop/`) changes: build with Qt 6.10+, then run `ctest` and the
